@@ -753,5 +753,94 @@ test('shot requests, life and seam frames survive relay and acknowledgements sur
   assert.equal(snap.shotProtocol,1);
   const state=snap.players.find(p=>p.id===g.slotId);assert.equal(state.shotAck,1);assert.equal(state.motionEpoch,3);assert.deepEqual(state.up,{x:1,y:0,z:0});assert.deepEqual(state.aim,{x:1,y:0,z:0});
   const changed=await guest.waitFor(m=>m.type==='hostChanged'&&m.isHost,2000);
+  assert.equal(changed.mapId, 'bloom');
   assert.equal(changed.snapshot.players.find(p=>p.id===g.slotId).shotAck,1);
+});
+
+test('compact inputs, Sanctum portal teleports, and WebRTC rtcSignal relay work end to end', {
+  skip: typeof WebSocket === 'undefined' ? 'Requires Node WebSocket' : false,
+}, async (t) => {
+  const port = await freePort();
+  const server = await startServer(port);
+  const clients = [];
+  t.after(async () => {
+    for (const c of clients) c.close();
+    server.kill('SIGTERM');
+    await once(server, 'exit').catch(() => {});
+  });
+  const url = `ws://127.0.0.1:${port}/ws`;
+  const host = new TestClient(url, 'Host', 'p2p_host_token_12345678');
+  clients.push(host);
+  const h = await host.joined;
+  const guest = new TestClient(url, 'Guest', 'p2p_guest_token_1234567');
+  clients.push(guest);
+  const g = await guest.joined;
+
+  host.send({ type: 'voteMap', mapId: 'sanctum' });
+  guest.send({ type: 'voteMap', mapId: 'sanctum' });
+  const playing = await host.waitFor(m => m.type === 'phaseChanged' && m.phase === 'playing', 4000);
+  const epoch = playing.authorityEpoch;
+  const guestConnId = playing.slots.find(s => s.id === g.slotId).connId;
+
+  // Compact packed input at Sanctum NE portal entrance, then immediate portal jump to SW exit.
+  host.send({
+    type: 'hostSnapshot',
+    authorityEpoch: epoch,
+    seq: 1,
+    snapshot: {
+      players: [
+        { id: h.slotId, pos: { x: 0, y: 0.1, z: 0 }, hp: 100, alive: true },
+        { id: g.slotId, pos: { x: 28, y: 0.1, z: 45.8 }, hp: 100, alive: true },
+      ],
+      events: [],
+      drops: [],
+    },
+  });
+  await guest.waitFor(m => m.type === 'snapshot' && m.seq === 1);
+
+  guest.send({
+    t: 'i',
+    e: epoch,
+    q: 1,
+    p: [28, 0.1, 45.9],
+    v: [0, 0, 8],
+    y: 0,
+    pi: 0,
+    a: [0, 0, -1],
+    s: Date.now(),
+    w: 'blaster',
+    l: 0,
+  });
+  const firstIn = await host.waitFor(m => m.type === 'remoteInput' && m.input.seq === 1);
+  assert.equal(firstIn.input.pos.x, 28);
+
+  // Jump ~106m immediately through the Sanctum corner portal; server must accept without stalling.
+  guest.send({
+    t: 'i',
+    e: epoch,
+    q: 2,
+    p: [-28, 0.1, -44.5],
+    v: [0, 0, 0],
+    y: 0,
+    pi: 0,
+    a: [0, 0, -1],
+    s: Date.now(),
+    w: 'blaster',
+    l: 0,
+    me: 1,
+  });
+  const portalIn = await host.waitFor(m => m.type === 'remoteInput' && m.input.seq === 2);
+  assert.equal(portalIn.input.pos.x, -28);
+  assert.equal(portalIn.input.motionEpoch, 1);
+
+  // WebRTC signaling relay between host and guest.
+  host.send({
+    type: 'rtcSignal',
+    to: guestConnId,
+    authorityEpoch: epoch,
+    signal: { kind: 'offer', sdp: { type: 'offer', sdp: 'v=0' } },
+  });
+  const offer = await guest.waitFor(m => m.type === 'rtcSignal' && m.signal?.kind === 'offer');
+  assert.equal(offer.fromSlotId, h.slotId);
+  assert.equal(offer.signal.sdp.sdp, 'v=0');
 });

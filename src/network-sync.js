@@ -1,5 +1,9 @@
 export const REMOTE_EXTRAPOLATION_LIMIT_SECONDS = 0.18;
 export const MAX_COALESCED_SNAPSHOT_EVENTS = 96;
+export const MAX_LAG_COMP_SECONDS = 0.25;
+export const MAX_PROJECTILE_ADVANCE_SECONDS = 0.16;
+export const REMOTE_INTERP_BASE_DELAY_SECONDS = 0.055;
+export const REMOTE_INTERP_MAX_DELAY_SECONDS = 0.18;
 const DURABLE_WORLD_EVENT_TYPES = new Set([
   "meteor",
   "comet-spawn",
@@ -91,9 +95,11 @@ export function freshInput(input, now) {
 // Render other players slightly in the past. On underflow, hold the last
 // confirmed point instead of inventing motion through a wall or across a seam.
 export class RemoteTimeline {
-  constructor() {
+  constructor(baseDelay = 0.1, maxDelay = 0.22) {
     this.samples = [];
-    this.delay = 0.1;
+    this.baseDelay = baseDelay;
+    this.maxDelay = Math.max(baseDelay, maxDelay);
+    this.delay = baseDelay;
     this.cursor = -Infinity;
   }
   push(sample) {
@@ -116,7 +122,7 @@ export class RemoteTimeline {
       const jitter = Math.abs(
         sample.received - last.received - (sample.time - last.time),
       );
-      const wanted = Math.min(0.22, 0.1 + jitter);
+      const wanted = Math.min(this.maxDelay, this.baseDelay + jitter);
       this.delay += (wanted - this.delay) * (wanted > this.delay ? 0.5 : 0.025);
     }
     this.samples.push(sample);
@@ -185,4 +191,122 @@ export function mergeShotRequests(current, incoming, ack = 0) {
     if (Number.isSafeInteger(s.seq) && s.seq > ack && !bySeq.has(s.seq))
       bySeq.set(s.seq, s);
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq).slice(0, 64);
+}
+
+// Ring buffer of authoritative character poses used by the host for
+// lag-compensated hit detection (hitbox rewind).
+export class PoseHistory {
+  constructor(maxSamples = 64) {
+    this.maxSamples = maxSamples;
+    this.samples = [];
+  }
+
+  record(time, pos, up = null, alive = true, epoch = 0) {
+    if (!Number.isFinite(time) || !pos) return;
+    const last = this.samples.at(-1);
+    if (last && time <= last.time) {
+      if (time === last.time) {
+        last.pos.x = pos.x; last.pos.y = pos.y; last.pos.z = pos.z;
+        if (up) { last.up.x = up.x; last.up.y = up.y; last.up.z = up.z; }
+        last.alive = alive;
+        last.epoch = epoch;
+      }
+      return;
+    }
+    this.samples.push({
+      time,
+      pos: { x: pos.x, y: pos.y, z: pos.z },
+      up: up ? { x: up.x, y: up.y, z: up.z } : { x: 0, y: 1, z: 0 },
+      alive: !!alive,
+      epoch,
+    });
+    if (this.samples.length > this.maxSamples) this.samples.shift();
+  }
+
+  clear() {
+    this.samples.length = 0;
+  }
+
+  sampleAt(targetTime, maxRewindSeconds = MAX_LAG_COMP_SECONDS) {
+    const len = this.samples.length;
+    if (!len) return null;
+    const latest = this.samples[len - 1];
+    const minTime = latest.time - Math.max(0, maxRewindSeconds);
+    const clamped = Math.max(minTime, Math.min(latest.time, targetTime));
+    if (clamped >= latest.time || len === 1) return latest;
+    if (clamped <= this.samples[0].time) return this.samples[0];
+
+    let hi = len - 1;
+    let lo = 0;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.samples[mid].time <= clamped) lo = mid;
+      else hi = mid;
+    }
+    const a = this.samples[lo];
+    const b = this.samples[hi];
+    const jump = Math.hypot(
+      b.pos.x - a.pos.x,
+      b.pos.y - a.pos.y,
+      b.pos.z - a.pos.z,
+    );
+    if (a.epoch !== b.epoch || a.alive !== b.alive || jump > 20) {
+      const chosen = a.time < minTime ? b : (clamped - a.time <= b.time - clamped ? a : b);
+      return chosen;
+    }
+    const span = b.time - a.time;
+    const t = span > 1e-6 ? Math.max(0, Math.min(1, (clamped - a.time) / span)) : 0;
+    const ux = a.up.x + (b.up.x - a.up.x) * t;
+    const uy = a.up.y + (b.up.y - a.up.y) * t;
+    const uz = a.up.z + (b.up.z - a.up.z) * t;
+    const uLen = Math.hypot(ux, uy, uz) || 1;
+    return {
+      time: clamped,
+      pos: {
+        x: a.pos.x + (b.pos.x - a.pos.x) * t,
+        y: a.pos.y + (b.pos.y - a.pos.y) * t,
+        z: a.pos.z + (b.pos.z - a.pos.z) * t,
+      },
+      up: { x: ux / uLen, y: uy / uLen, z: uz / uLen },
+      alive: a.alive,
+      epoch: a.epoch,
+    };
+  }
+}
+
+export function withRewoundPoses(characters, shooter, targetTime, fn, maxRewindSeconds = MAX_LAG_COMP_SECONDS) {
+  const saved = [];
+  for (const ch of characters || []) {
+    if (!ch || ch === shooter || !ch.alive || !ch.poseHistory) continue;
+    const historical = ch.poseHistory.sampleAt(targetTime, maxRewindSeconds);
+    if (!historical || !historical.alive) continue;
+    saved.push({
+      ch,
+      px: ch.pos.x, py: ch.pos.y, pz: ch.pos.z,
+      hasUp: !!ch.up,
+      ux: ch.up?.x ?? 0, uy: ch.up?.y ?? 1, uz: ch.up?.z ?? 0,
+    });
+    ch.pos.x = historical.pos.x;
+    ch.pos.y = historical.pos.y;
+    ch.pos.z = historical.pos.z;
+    if (ch.up && historical.up) {
+      ch.up.x = historical.up.x;
+      ch.up.y = historical.up.y;
+      ch.up.z = historical.up.z;
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    for (const entry of saved) {
+      entry.ch.pos.x = entry.px;
+      entry.ch.pos.y = entry.py;
+      entry.ch.pos.z = entry.pz;
+      if (entry.hasUp && entry.ch.up) {
+        entry.ch.up.x = entry.ux;
+        entry.ch.up.y = entry.uy;
+        entry.ch.up.z = entry.uz;
+      }
+    }
+  }
 }

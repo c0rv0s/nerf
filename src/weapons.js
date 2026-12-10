@@ -8,6 +8,7 @@ import {
 import { aiTex, onTextureReady } from './maps.js';
 import { sfx } from './audio.js';
 import { HORSE_HEIGHT_DELTA } from './mount.js';
+import { MAX_PROJECTILE_ADVANCE_SECONDS } from './network-sync.js';
 
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 const BEAM_SAMPLE_HEIGHTS = [0.35, 0.55, 0.8];
@@ -1133,52 +1134,7 @@ export class ProjectileSystem {
         cursor += seg.len;
       }
       for (const [ch, t] of b.hitCooldowns) b.hitCooldowns.set(ch, Math.max(0, t - dt));
-      if (!b.visualOnly) {
-        for (const ch of characters) {
-          if (!ch.alive || ch === b.owner || ch.team === b.owner.team) continue;
-          if ((b.hitCooldowns.get(ch) || 0) > 0) continue;
-          let hitSegment = null;
-          for (const seg of b.segments) {
-            if (!seg.group.visible ||
-                !this.characterTouchesSegment(ch, seg.activeStart, seg.activeEnd)) continue;
-            if (!hitSegment || (seg.damage ?? b.weapon.dmg) > (hitSegment.damage ?? b.weapon.dmg)) {
-              hitSegment = seg;
-            }
-          }
-          if (hitSegment) {
-            this.fx.onDamage(
-              ch,
-              (hitSegment.damage ?? b.weapon.dmg) * b.owner.damageMult,
-              b.owner,
-              { shotGroup: b.shotGroup },
-            );
-            const hitPos = ch.pos.clone().addScaledVector(ch.up || new THREE.Vector3(0, 1, 0), ch.height * 0.55);
-            this.fx.spawnPuff(hitPos, hitSegment.color || b.weapon.color, 0.45);
-            b.hitCooldowns.set(ch, b.weapon.beamDamageInterval || 0.4);
-          }
-        }
-        for (const target of this.shootableTargets()) {
-          if ((b.hitCooldowns.get(target) || 0) > 0) continue;
-          let hitSegment = null;
-          for (const seg of b.segments) {
-            if (!seg.group.visible ||
-                !this.segmentTouchesTarget(target, seg.activeStart, seg.activeEnd, 0.18)) continue;
-            if (!hitSegment || (seg.damage ?? b.weapon.dmg) > (hitSegment.damage ?? b.weapon.dmg)) {
-              hitSegment = seg;
-            }
-          }
-          if (hitSegment) {
-            this.fx.onTargetDamage?.(
-              target,
-              (hitSegment.damage ?? b.weapon.dmg) * b.owner.damageMult,
-              b.owner,
-              { shotGroup: b.shotGroup },
-            );
-            this.fx.spawnPuff(target.pos, hitSegment.color || b.weapon.color, 0.72);
-            b.hitCooldowns.set(target, b.weapon.beamDamageInterval || 0.4);
-          }
-        }
-      }
+      if (!b.visualOnly) this.evaluateBeamHits(b, characters);
       if (b.age >= b.life) {
         for (const seg of b.segments) {
           this.scene.remove(seg.group);
@@ -1189,134 +1145,201 @@ export class ProjectileSystem {
     }
   }
 
+  evaluateBeamHits(b, characters) {
+    if (!b || b.visualOnly) return;
+    for (const ch of characters) {
+      if (!ch.alive || ch === b.owner || ch.team === b.owner.team) continue;
+      if ((b.hitCooldowns.get(ch) || 0) > 0) continue;
+      let hitSegment = null;
+      for (const seg of b.segments) {
+        if (!seg.group.visible ||
+            !this.characterTouchesSegment(ch, seg.activeStart, seg.activeEnd)) continue;
+        if (!hitSegment || (seg.damage ?? b.weapon.dmg) > (hitSegment.damage ?? b.weapon.dmg)) {
+          hitSegment = seg;
+        }
+      }
+      if (hitSegment) {
+        this.fx.onDamage(
+          ch,
+          (hitSegment.damage ?? b.weapon.dmg) * b.owner.damageMult,
+          b.owner,
+          { shotGroup: b.shotGroup },
+        );
+        const hitPos = ch.pos.clone().addScaledVector(ch.up || new THREE.Vector3(0, 1, 0), ch.height * 0.55);
+        this.fx.spawnPuff(hitPos, hitSegment.color || b.weapon.color, 0.45);
+        b.hitCooldowns.set(ch, b.weapon.beamDamageInterval || 0.4);
+      }
+    }
+    for (const target of this.shootableTargets()) {
+      if ((b.hitCooldowns.get(target) || 0) > 0) continue;
+      let hitSegment = null;
+      for (const seg of b.segments) {
+        if (!seg.group.visible ||
+            !this.segmentTouchesTarget(target, seg.activeStart, seg.activeEnd, 0.18)) continue;
+        if (!hitSegment || (seg.damage ?? b.weapon.dmg) > (hitSegment.damage ?? b.weapon.dmg)) {
+          hitSegment = seg;
+        }
+      }
+      if (hitSegment) {
+        this.fx.onTargetDamage?.(
+          target,
+          (hitSegment.damage ?? b.weapon.dmg) * b.owner.damageMult,
+          b.owner,
+          { shotGroup: b.shotGroup },
+        );
+        this.fx.spawnPuff(target.pos, hitSegment.color || b.weapon.color, 0.72);
+        b.hitCooldowns.set(target, b.weapon.beamDamageInterval || 0.4);
+      }
+    }
+  }
+
+  // Advance newly spawned beams/projectiles for a lag-compensated remote shot
+  // while target characters are temporarily rewound to the shooter's view time.
+  advanceLagCompensatedShot(startProjectileCount, startBeamCount, ageSeconds, characters) {
+    for (let bi = startBeamCount; bi < this.beams.length; bi++) {
+      this.evaluateBeamHits(this.beams[bi], characters);
+    }
+    const clampedAge = Math.max(0, Math.min(MAX_PROJECTILE_ADVANCE_SECONDS, Number(ageSeconds) || 0));
+    if (clampedAge <= 1e-4 || this.projectiles.length <= startProjectileCount) return;
+    const shootableTargets = this.shootableTargets();
+    for (let pi = this.projectiles.length - 1; pi >= startProjectileCount; pi--) {
+      this.stepProjectileAt(pi, clampedAge, characters, shootableTargets);
+    }
+  }
+
   // Characters: array of {pos, height, radius, alive, team, ...}
   update(dt, characters) {
     this.updateLightningArcs(dt);
     this.updateBeams(dt, characters);
+    const shootableTargets = this.projectiles.length ? this.shootableTargets() : null;
+    for (let pi = this.projectiles.length - 1; pi >= 0; pi--) {
+      this.stepProjectileAt(pi, dt, characters, shootableTargets);
+    }
+  }
+
+  stepProjectileAt(pi, dt, characters, shootableTargets) {
     const step = this._step;
     const prev = this._previous;
     const probe = this._probe;
-    const shootableTargets = this.projectiles.length ? this.shootableTargets() : null;
-    for (let pi = this.projectiles.length - 1; pi >= 0; pi--) {
-      const p = this.projectiles[pi];
-      p.life -= dt;
-      if (p.weapon.gravity) p.vel.y -= this.world.gravity * 0.9 * dt;
-      this.steerHomingProjectile(p, characters, dt);
-      if (p.weapon.trail) {
-        p.trailT += dt;
-        if (p.trailT > 0.05) {
-          p.trailT = 0;
-          this.fx.spawnPuff(p.pos, p.currentColor || p.weapon.color, 0.25 * Math.sqrt(p.recursionScale || 1));
-        }
+    const p = this.projectiles[pi];
+    if (!p) return;
+    p.life -= dt;
+    if (p.weapon.gravity) p.vel.y -= this.world.gravity * 0.9 * dt;
+    this.steerHomingProjectile(p, characters, dt);
+    if (p.weapon.trail) {
+      p.trailT += dt;
+      if (p.trailT > 0.05) {
+        p.trailT = 0;
+        this.fx.spawnPuff(p.pos, p.currentColor || p.weapon.color, 0.25 * Math.sqrt(p.recursionScale || 1));
+      }
+    }
+
+    // The spatial broad phase keeps these checks cheap enough to sample at
+    // half-metre intervals, preventing small rounds from skipping most thin
+    // railings and deck lips. Recomputing the time slice after each movement
+    // is important in recursive space: only the substep that crosses a seam
+    // is rescaled into the new chart, while future motion keeps the weapon's
+    // authored speed just like character movement does.
+    let remainingDt = dt;
+    let substepGuard = 0;
+    let dead = p.life <= 0;
+    while (remainingDt > 1e-6 && !dead) {
+      if (++substepGuard > 512) {
+        // A malformed recursive traversal is expendable after this bounded
+        // guard; never trade a frame hitch for another copy.
+        p.life = 0;
+        dead = true;
+        break;
+      }
+      const speed = p.vel.length();
+      const requestedStepDistance = this.world.projectileStepDistance?.(p);
+      const maxStepDistance = Number.isFinite(requestedStepDistance) && requestedStepDistance > 0
+        ? Math.min(0.5, requestedStepDistance)
+        : 0.5;
+      const stepDt = speed > 1e-6 ? Math.min(remainingDt, maxStepDistance / speed) : remainingDt;
+      remainingDt -= stepDt;
+      step.copy(p.vel).multiplyScalar(stepDt);
+      p.travelDistance += step.length();
+      prev.copy(p.pos);
+      p.pos.add(step);
+      const traversalResult = this.world.postProjectileMove?.(p, prev);
+      if (traversalResult === false || p.life <= 0) {
+        dead = true;
+        break;
+      }
+      if (Number.isFinite(traversalResult) && traversalResult !== 1) {
+        // Bounce rollback/probes below must operate in the same recursive
+        // chart as the transformed projectile position.
+        prev.multiplyScalar(traversalResult);
+        step.multiplyScalar(traversalResult);
       }
 
-      // The spatial broad phase keeps these checks cheap enough to sample at
-      // half-metre intervals, preventing small rounds from skipping most thin
-      // railings and deck lips. Recomputing the time slice after each movement
-      // is important in recursive space: only the substep that crosses a seam
-      // is rescaled into the new chart, while future motion keeps the weapon's
-      // authored speed just like character movement does.
-      let remainingDt = dt;
-      let substepGuard = 0;
-      let dead = p.life <= 0;
-      while (remainingDt > 1e-6 && !dead) {
-        if (++substepGuard > 512) {
-          // A malformed recursive traversal is expendable after this bounded
-          // guard; never trade a frame hitch for another copy.
-          p.life = 0;
-          dead = true;
-          break;
-        }
-        const speed = p.vel.length();
-        const requestedStepDistance = this.world.projectileStepDistance?.(p);
-        const maxStepDistance = Number.isFinite(requestedStepDistance) && requestedStepDistance > 0
-          ? Math.min(0.5, requestedStepDistance)
-          : 0.5;
-        const stepDt = speed > 1e-6 ? Math.min(remainingDt, maxStepDistance / speed) : remainingDt;
-        remainingDt -= stepDt;
-        step.copy(p.vel).multiplyScalar(stepDt);
-        p.travelDistance += step.length();
-        prev.copy(p.pos);
-        p.pos.add(step);
-        const traversalResult = this.world.postProjectileMove?.(p, prev);
-        if (traversalResult === false || p.life <= 0) {
-          dead = true;
-          break;
-        }
-        if (Number.isFinite(traversalResult) && traversalResult !== 1) {
-          // Bounce rollback/probes below must operate in the same recursive
-          // chart as the transformed projectile position.
-          prev.multiplyScalar(traversalResult);
-          step.multiplyScalar(traversalResult);
-        }
-
-        // hit a character?
-        for (const ch of characters) {
-          if (!ch.alive || ch === p.owner || ch.team === p.owner.team ||
-              p.pierced?.has(ch) || p.ignore?.has(ch) || this.hitLimitReached(p, ch)) continue;
-          const hit = this.projectileHitCharacter(ch, p);
-          if (hit) {
-            if (p.limitedTarget === ch) p.limitedTargetHits.count++;
-            p.directTarget = ch;
-            const baseDamage = hit.headshot ? p.weapon.headshotDmg : p.damage;
-            this.fx.onDamage(ch, baseDamage * p.owner.damageMult, p.owner, {
-              shotGroup: p.shotGroup,
-              headshot: hit.headshot,
-              shotDistance: p.travelDistance,
-            });
-            if (p.weapon.lightning) p.chainPrimary = ch;
-            this.fx.spawnPuff(p.pos, p.currentColor || p.weapon.color, 0.6 * Math.sqrt(p.recursionScale || 1));
-            if (p.weapon.split && !p.noSplit) {
-              this.splitParasite(p, ch);
-              dead = true;
-            } else if (p.weapon.pierce && p.pierced.size < p.weapon.pierce) {
-              p.pierced.add(ch);
-            } else {
-              dead = true;
-            }
-            break;
-          }
-        }
-        // Map-specific shootables (comets and score posters) use the same
-        // sub-stepped collision path as characters, so Hyperstrike and other
-        // fast rounds cannot tunnel through them between frames.
-        if (!dead) {
-          for (const target of shootableTargets) {
-            if (!target || target.active === false || target.destroyed === true) continue;
-            if (p.pierced?.has(target) || p.ignore?.has(target)) continue;
-            if (!this.projectileTouchesTarget(target, p, prev)) continue;
-            this.fx.onTargetDamage?.(
-              target, p.damage * p.owner.damageMult, p.owner, { shotGroup: p.shotGroup });
-            this.fx.spawnPuff(p.pos, p.currentColor || p.weapon.color, 0.72 * Math.sqrt(p.recursionScale || 1));
-            if (p.weapon.pierce && p.pierced.size < p.weapon.pierce) p.pierced.add(target);
-            else dead = true;
-            break;
-          }
-        }
-        if (!dead && pointHitsWorld(p.pos, (p.projectileSize || p.weapon.size) * 0.6, this.world)) {
-          if (p.bounceLimit && p.bounced < p.bounceLimit) {
-            // Reflect off whichever axis is blocked. Sidewinder keeps its
-            // near-elastic ricochet; Loophole uses a lower vertical response
-            // and preserves planar speed so its orb skips along the ground.
-            applyProjectileBounce(p, prev, step, probe, this.world);
-            this.fx.spawnPuff(p.pos, p.currentColor || p.weapon.color, 0.3);
+      // hit a character?
+      for (const ch of characters) {
+        if (!ch.alive || ch === p.owner || ch.team === p.owner.team ||
+            p.pierced?.has(ch) || p.ignore?.has(ch) || this.hitLimitReached(p, ch)) continue;
+        const hit = this.projectileHitCharacter(ch, p);
+        if (hit) {
+          if (p.limitedTarget === ch) p.limitedTargetHits.count++;
+          p.directTarget = ch;
+          const baseDamage = hit.headshot ? p.weapon.headshotDmg : p.damage;
+          this.fx.onDamage(ch, baseDamage * p.owner.damageMult, p.owner, {
+            shotGroup: p.shotGroup,
+            headshot: hit.headshot,
+            shotDistance: p.travelDistance,
+          });
+          if (p.weapon.lightning) p.chainPrimary = ch;
+          this.fx.spawnPuff(p.pos, p.currentColor || p.weapon.color, 0.6 * Math.sqrt(p.recursionScale || 1));
+          if (p.weapon.split && !p.noSplit) {
+            this.splitParasite(p, ch);
+            dead = true;
+          } else if (p.weapon.pierce && p.pierced.size < p.weapon.pierce) {
+            p.pierced.add(ch);
           } else {
             dead = true;
           }
+          break;
         }
-        if (!dead && p.pos.y < this.world.killY) dead = true;
       }
-
-      if (dead) {
-        if (p.weapon.lightning && p.life > 0) this.dischargeThunderbolt(p, p.chainPrimary, characters);
-        if (p.weapon.splash && (p.life > 0 || p.weapon.explodeOnExpiry)) this.explode(p);
-        else if (p.life > 0) this.fx.spawnPuff(p.pos, p.currentColor || p.weapon.color, 0.5);
-        this.scene.remove(p.mesh);
-        this.projectiles.splice(pi, 1);
-        continue;
+      // Map-specific shootables (comets and score posters) use the same
+      // sub-stepped collision path as characters, so Hyperstrike and other
+      // fast rounds cannot tunnel through them between frames.
+      if (!dead && shootableTargets) {
+        for (const target of shootableTargets) {
+          if (!target || target.active === false || target.destroyed === true) continue;
+          if (p.pierced?.has(target) || p.ignore?.has(target)) continue;
+          if (!this.projectileTouchesTarget(target, p, prev)) continue;
+          this.fx.onTargetDamage?.(
+            target, p.damage * p.owner.damageMult, p.owner, { shotGroup: p.shotGroup });
+          this.fx.spawnPuff(p.pos, p.currentColor || p.weapon.color, 0.72 * Math.sqrt(p.recursionScale || 1));
+          if (p.weapon.pierce && p.pierced.size < p.weapon.pierce) p.pierced.add(target);
+          else dead = true;
+          break;
+        }
       }
-      p.mesh.position.copy(p.pos);
+      if (!dead && pointHitsWorld(p.pos, (p.projectileSize || p.weapon.size) * 0.6, this.world)) {
+        if (p.bounceLimit && p.bounced < p.bounceLimit) {
+          // Reflect off whichever axis is blocked. Sidewinder keeps its
+          // near-elastic ricochet; Loophole uses a lower vertical response
+          // and preserves planar speed so its orb skips along the ground.
+          applyProjectileBounce(p, prev, step, probe, this.world);
+          this.fx.spawnPuff(p.pos, p.currentColor || p.weapon.color, 0.3);
+        } else {
+          dead = true;
+        }
+      }
+      if (!dead && p.pos.y < this.world.killY) dead = true;
     }
+
+    if (dead) {
+      if (p.weapon.lightning && p.life > 0) this.dischargeThunderbolt(p, p.chainPrimary, characters);
+      if (p.weapon.splash && (p.life > 0 || p.weapon.explodeOnExpiry)) this.explode(p);
+      else if (p.life > 0) this.fx.spawnPuff(p.pos, p.currentColor || p.weapon.color, 0.5);
+      this.scene.remove(p.mesh);
+      this.projectiles.splice(pi, 1);
+      return;
+    }
+    p.mesh.position.copy(p.pos);
   }
 
   explode(p) {

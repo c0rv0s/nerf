@@ -4,12 +4,24 @@ import * as THREE from 'three';
 import { canVoteForMap } from './secret-maps.js';
 import { DEFAULT_MAP_PLAYER_LIMIT, mapPlayerLimit } from './map-rules.js';
 import { coalesceSnapshotEvents } from './network-sync.js';
+import {
+  packInput,
+  unpackInput,
+  SnapshotDeltaEncoder,
+  SnapshotDeltaDecoder,
+} from './net-codec.js';
+import { sanitizeP2PInput } from './multiplayer-session.js';
 
 const WS_PATH = '/ws';
 const MAX_BUFFERED_STATE_BYTES = 64 * 1024;
 const PING_INTERVAL_MS = 5000;
 const PONG_TIMEOUT_MS = 15000;
 const PING_TIMER_STALL_GRACE_MS = 2000;
+const SERVER_HEARTBEAT_SNAPSHOT_MS = 500;
+const RTC_ICE_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+];
 
 class MultiplayerClient extends EventTarget {
   constructor() {
@@ -52,6 +64,14 @@ class MultiplayerClient extends EventTarget {
     this.oldestUnansweredPingAt = 0;
     this.droppedInputs = 0;
     this.droppedSnapshots = 0;
+    this.rtcPeers = new Map();
+    this.deltaEncoder = new SnapshotDeltaEncoder(20);
+    this.deltaDecoder = new SnapshotDeltaDecoder();
+    this.lastServerSnapshotAt = 0;
+    this.p2pSnapshotsSent = 0;
+    this.p2pSnapshotsReceived = 0;
+    this.p2pInputsSent = 0;
+    this.p2pInputsReceived = 0;
     this.intentionalClose = false;
     this.reconnecting = false;
     this.reconnectAttempts = 0;
@@ -92,6 +112,7 @@ class MultiplayerClient extends EventTarget {
     this.ws.addEventListener('close', () => {
       this._stopPingLoop();
       this._clearPendingSnapshot();
+      this._closeAllPeers();
       this.connected = false;
       this.ws = null;
       if (this.intentionalClose) {
@@ -132,9 +153,13 @@ class MultiplayerClient extends EventTarget {
     }
   }
 
-  recordShot(weapon, aim, up, life = 0, vrMuzzle = null, handSide = null) {
+  recordShot(weapon, aim, up, life = 0, vrMuzzle = null, handSide = null, pos = null, interpDelay = 0.06) {
     const shot = { seq: ++this.shotSeq, weapon, life, sampledAt: this.serverNow(),
-      aim: {x:aim.x,y:aim.y,z:aim.z}, up: {x:up.x,y:up.y,z:up.z} };
+      aim: {x:aim.x,y:aim.y,z:aim.z}, up: {x:up.x,y:up.y,z:up.z},
+      interpDelay: Math.max(0, Math.min(0.22, Number(interpDelay) || 0.06)) };
+    if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y) && Number.isFinite(pos.z)) {
+      shot.pos = { x: pos.x, y: pos.y, z: pos.z };
+    }
     const muzzle = boundedVRMuzzle(vrMuzzle);
     if (muzzle) shot.vrMuzzle = muzzle;
     if (handSide === -1 || handSide === 1) shot.handSide = handSide;
@@ -152,15 +177,11 @@ class MultiplayerClient extends EventTarget {
 
   sendInput(player) {
     if (!player || !this.connected || !this.slotId) return false;
-    if ((this.ws?.bufferedAmount || 0) > MAX_BUFFERED_STATE_BYTES) {
-      this.droppedInputs++;
-      return false;
-    }
     const aim = new THREE.Vector3(0, 0, -1);
     player.camera?.getWorldDirection?.(aim);
     if (player.xrAim) aim.copy(player.xrAim.dir);
     this.seq++;
-    return this.send({
+    const payload = {
       type: 'input',
       authorityEpoch: this.authorityEpoch,
       seq: this.seq,
@@ -171,7 +192,7 @@ class MultiplayerClient extends EventTarget {
       firing: !!player.firing,
       warmupRemaining: player.warmupWeapon === player.weapon ? Math.max(0, player.warmupT || 0) : 0,
       ...(this.lastSnapshot?.shotProtocol === 1 ? {shots: this.pendingShots.slice(0, 32)} : {}),
-      motionEpoch: player._bloomRecursionLevel || 0,
+      motionEpoch: (player._bloomRecursionLevel || 0) + (player._portalEpoch || 0),
       life: player.deaths || 0,
       weapon: player.weapon || 'blaster',
       jetpackActive: !!player.jetpack?.active,
@@ -182,7 +203,28 @@ class MultiplayerClient extends EventTarget {
       pos: { x: player.pos.x, y: player.pos.y, z: player.pos.z },
       vel: player.vel ? { x: player.vel.x, y: player.vel.y, z: player.vel.z } : { x: 0, y: 0, z: 0 },
       alive: player.alive !== false,
-    });
+    };
+    const compact = packInput(payload);
+    // Prefer direct P2P WebRTC UDP DataChannel to the host when open
+    // (single hop, zero TCP head-of-line blocking). Fall back to WS relay.
+    const hostPeer = this.hostId ? this.rtcPeers.get(this.hostId) : null;
+    const dc = hostPeer?.stateChannel;
+    if (dc && dc.readyState === 'open') {
+      if (dc.bufferedAmount > MAX_BUFFERED_STATE_BYTES) {
+        this.droppedInputs++;
+        return false;
+      }
+      try {
+        dc.send(JSON.stringify(compact));
+        this.p2pInputsSent++;
+        return true;
+      } catch {}
+    }
+    if ((this.ws?.bufferedAmount || 0) > MAX_BUFFERED_STATE_BYTES) {
+      this.droppedInputs++;
+      return false;
+    }
+    return this.send(compact);
   }
 
   vote(mapId) {
@@ -211,6 +253,7 @@ class MultiplayerClient extends EventTarget {
     this.slots = [];
     this.lastSnapshot = null;
     this._clearPendingSnapshot();
+    this._closeAllPeers();
     this._clearChat();
   }
 
@@ -273,6 +316,7 @@ class MultiplayerClient extends EventTarget {
       this.slots = msg.slots || [];
       this._clearReconnect();
       this.closeOverlay();
+      this._syncPeers();
       this.dispatchEvent(new CustomEvent('joined', { detail: msg }));
       if (wasReconnecting) this.dispatchEvent(new CustomEvent('reconnected', { detail: msg }));
       this._renderPhase();
@@ -285,6 +329,7 @@ class MultiplayerClient extends EventTarget {
       this.isHost = !!msg.isHost;
       this.hostId = msg.hostId || null;
       this.slots = msg.slots || [];
+      this._syncPeers();
       this.dispatchEvent(new CustomEvent('hostChanged', { detail: msg }));
     } else if (msg.type === 'lobbyList') {
       this._renderLobbyList(msg);
@@ -296,6 +341,7 @@ class MultiplayerClient extends EventTarget {
       this.phaseEndsAt = msg.phaseEndsAt;
       this.hostId = msg.hostId || this.hostId;
       this.slots = msg.slots || this.slots;
+      this._syncPeers();
       this._renderPhase(msg.votes, msg.modeVotes);
       this.dispatchEvent(new CustomEvent('meta', { detail: msg }));
     } else if (msg.type === 'phaseChanged') {
@@ -307,9 +353,12 @@ class MultiplayerClient extends EventTarget {
       this.phaseEndsAt = msg.phaseEndsAt;
       this.hostId = msg.hostId || this.hostId;
       this.slots = msg.slots || this.slots;
+      this._syncPeers();
       this.closeOverlay();
       this._renderPhase();
       this.dispatchEvent(new CustomEvent('phase', { detail: msg }));
+    } else if (msg.type === 'rtcSignal') {
+      this._handleRtcSignal(msg);
     } else if (msg.type === 'remoteInput') {
       if (msg.authorityEpoch !== this.authorityEpoch) return;
       this.dispatchEvent(new CustomEvent('remoteInput', { detail: msg }));
@@ -340,17 +389,278 @@ class MultiplayerClient extends EventTarget {
   }
 
   sendHostSnapshot(snapshot) {
-    if (!this.connected || (this.ws?.bufferedAmount || 0) > MAX_BUFFERED_STATE_BYTES) {
+    if (!this.connected) {
       this.droppedSnapshots++;
       return false;
     }
     this.hostSnapshotSeq++;
-    return this.send({
+    const fullSnap = {
+      ...snapshot,
+      authorityEpoch: this.authorityEpoch,
+      seq: this.hostSnapshotSeq,
+      phase: this.phase,
+      phaseEndsAt: this.phaseEndsAt,
+      mapId: this.mapId,
+      mode: this.mode || 'ffa',
+      sampledAt: this.serverNow(),
+    };
+    const otherHumans = (this.slots || []).filter(
+      s => s.human && s.connId && s.connId !== this.playerId,
+    );
+    let p2pRecipients = 0;
+    let needsWsRelay = false;
+    const hasCriticalEvents = Array.isArray(fullSnap.events) &&
+      fullSnap.events.some(ev => ev?.type && ev.type !== 'shot');
+
+    if (otherHumans.length && this.rtcPeers.size) {
+      const encoded = this.deltaEncoder.encode(fullSnap, false);
+      const wire = JSON.stringify(encoded);
+      const isKeyframe = encoded.t === 'sk';
+      for (const slot of otherHumans) {
+        const peer = this.rtcPeers.get(slot.connId);
+        const preferred = (isKeyframe || hasCriticalEvents) && peer?.eventsChannel?.readyState === 'open'
+          ? peer.eventsChannel
+          : peer?.stateChannel;
+        if (preferred && preferred.readyState === 'open') {
+          if (preferred.bufferedAmount <= MAX_BUFFERED_STATE_BYTES) {
+            try {
+              preferred.send(wire);
+              p2pRecipients++;
+              this.p2pSnapshotsSent++;
+              continue;
+            } catch {}
+          }
+        }
+        needsWsRelay = true;
+      }
+    } else if (otherHumans.length) {
+      needsWsRelay = true;
+    }
+
+    // Always keep the server updated at >= 2 Hz for host-staleness watchdog,
+    // host-failover handoff snapshots, and final podium rankings—and at full
+    // rate whenever any guest is still on the WebSocket fallback.
+    const now = performance.now();
+    const serverHeartbeatDue = !this.lastServerSnapshotAt ||
+      now - this.lastServerSnapshotAt >= SERVER_HEARTBEAT_SNAPSHOT_MS;
+    const shouldSendToServer = needsWsRelay || serverHeartbeatDue || this.hostSnapshotSeq === 1;
+    if (!shouldSendToServer) return p2pRecipients > 0;
+
+    if ((this.ws?.bufferedAmount || 0) > MAX_BUFFERED_STATE_BYTES) {
+      this.droppedSnapshots++;
+      return p2pRecipients > 0;
+    }
+    this.lastServerSnapshotAt = now;
+    const sentWs = this.send({
       type: 'hostSnapshot',
       authorityEpoch: this.authorityEpoch,
       seq: this.hostSnapshotSeq,
-      snapshot: { ...snapshot, sampledAt: this.serverNow() },
+      snapshot: { ...snapshot, sampledAt: fullSnap.sampledAt },
     });
+    return sentWs || p2pRecipients > 0;
+  }
+
+  getP2PStats() {
+    let openPeers = 0;
+    for (const peer of this.rtcPeers.values()) {
+      if (peer.stateChannel?.readyState === 'open') openPeers++;
+    }
+    return {
+      transport: openPeers > 0 ? 'webrtc' : 'ws',
+      p2pOpenPeers: openPeers,
+      p2pTotalPeers: this.rtcPeers.size,
+      p2pSnapshotsSent: this.p2pSnapshotsSent,
+      p2pSnapshotsReceived: this.p2pSnapshotsReceived,
+      p2pInputsSent: this.p2pInputsSent,
+      p2pInputsReceived: this.p2pInputsReceived,
+    };
+  }
+
+  _sanitizeP2PInput(input) {
+    return sanitizeP2PInput(input, this.serverNow());
+  }
+
+  _closePeer(connId) {
+    const peer = this.rtcPeers.get(connId);
+    if (!peer) return;
+    this.rtcPeers.delete(connId);
+    try { peer.stateChannel?.close(); } catch {}
+    try { peer.eventsChannel?.close(); } catch {}
+    try { peer.pc?.close(); } catch {}
+  }
+
+  _closeAllPeers() {
+    for (const id of [...this.rtcPeers.keys()]) this._closePeer(id);
+    this.deltaEncoder.reset();
+    this.deltaDecoder.reset();
+  }
+
+  _syncPeers() {
+    if (typeof RTCPeerConnection !== 'function') return;
+    if (!this.connected || this.phase !== 'playing' || !this.authorityEpoch) {
+      this._closeAllPeers();
+      return;
+    }
+    if (this.shouldHost()) {
+      const want = new Map();
+      for (const slot of this.slots || []) {
+        if (slot.human && slot.connId && slot.connId !== this.playerId) {
+          want.set(slot.connId, slot);
+        }
+      }
+      for (const [id, peer] of [...this.rtcPeers.entries()]) {
+        if (!want.has(id) || peer.authorityEpoch !== this.authorityEpoch) this._closePeer(id);
+      }
+      for (const [connId, slot] of want) {
+        if (!this.rtcPeers.has(connId)) this._startHostPeer(connId, slot);
+      }
+    } else {
+      for (const [id, peer] of [...this.rtcPeers.entries()]) {
+        if (id !== this.hostId || peer.authorityEpoch !== this.authorityEpoch) this._closePeer(id);
+      }
+    }
+  }
+
+  _createPeerRecord(remoteConnId, slotId = null, name = 'Player') {
+    const pc = new RTCPeerConnection({ iceServers: RTC_ICE_SERVERS });
+    const peer = {
+      connId: remoteConnId,
+      slotId,
+      name,
+      authorityEpoch: this.authorityEpoch,
+      pc,
+      stateChannel: null,
+      eventsChannel: null,
+      lastInputSeq: -1,
+      pendingIce: [],
+    };
+    pc.onicecandidate = (e) => {
+      if (!e.candidate || !this.connected || peer.authorityEpoch !== this.authorityEpoch) return;
+      this.send({
+        type: 'rtcSignal',
+        to: remoteConnId,
+        authorityEpoch: this.authorityEpoch,
+        signal: { kind: 'ice', candidate: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate },
+      });
+    };
+    pc.onconnectionstatechange = () => {
+      const st = pc.connectionState;
+      if (st === 'failed' || st === 'closed') {
+        if (this.rtcPeers.get(remoteConnId) === peer) this._closePeer(remoteConnId);
+      }
+    };
+    this.rtcPeers.set(remoteConnId, peer);
+    return peer;
+  }
+
+  _attachDataChannel(peer, channel) {
+    if (channel.label === 'state') peer.stateChannel = channel;
+    else if (channel.label === 'events') peer.eventsChannel = channel;
+    channel.onopen = () => {
+      if (this.shouldHost() && channel.label === 'events') {
+        // Force a fresh keyframe on the next snapshot so this new peer can
+        // immediately decode subsequent UDP deltas.
+        this.deltaEncoder.reset();
+      }
+    };
+    channel.onmessage = (e) => {
+      if (peer.authorityEpoch !== this.authorityEpoch) return;
+      let pkt;
+      try { pkt = JSON.parse(e.data); } catch { return; }
+      if (!pkt || typeof pkt !== 'object') return;
+      if (this.shouldHost()) {
+        if (pkt.t !== 'i' && pkt.type !== 'input') return;
+        const input = this._sanitizeP2PInput(pkt.t === 'i' ? unpackInput(pkt) : pkt);
+        if (!input || input.authorityEpoch !== this.authorityEpoch) return;
+        const seq = Math.floor(Number(input.seq));
+        if (!Number.isFinite(seq) || seq <= peer.lastInputSeq) return;
+        peer.lastInputSeq = seq;
+        this.p2pInputsReceived++;
+        this.dispatchEvent(new CustomEvent('remoteInput', {
+          detail: {
+            authorityEpoch: this.authorityEpoch,
+            slotId: peer.slotId,
+            name: peer.name,
+            input,
+          },
+        }));
+      } else {
+        const snap = (pkt.t === 'sk' || pkt.t === 'sd') ? this.deltaDecoder.decode(pkt) : pkt;
+        if (!snap || snap.type !== 'snapshot') return;
+        if (!this._acceptSnapshot(snap)) return;
+        this.p2pSnapshotsReceived++;
+        this.lastSnapshot = snap;
+        this.snapshotCount++;
+        this.lastSnapshotAt = performance.now();
+        this._queueSnapshot(snap);
+      }
+    };
+  }
+
+  async _startHostPeer(remoteConnId, slot) {
+    const peer = this._createPeerRecord(remoteConnId, slot.id, slot.name);
+    const stateChannel = peer.pc.createDataChannel('state', { ordered: false, maxRetransmits: 0 });
+    const eventsChannel = peer.pc.createDataChannel('events', { ordered: true });
+    this._attachDataChannel(peer, stateChannel);
+    this._attachDataChannel(peer, eventsChannel);
+    try {
+      const offer = await peer.pc.createOffer();
+      if (this.rtcPeers.get(remoteConnId) !== peer) return;
+      await peer.pc.setLocalDescription(offer);
+      this.send({
+        type: 'rtcSignal',
+        to: remoteConnId,
+        authorityEpoch: this.authorityEpoch,
+        signal: { kind: 'offer', sdp: peer.pc.localDescription },
+      });
+    } catch {
+      this._closePeer(remoteConnId);
+    }
+  }
+
+  async _handleRtcSignal(msg) {
+    if (typeof RTCPeerConnection !== 'function') return;
+    if (msg.authorityEpoch !== this.authorityEpoch || this.phase !== 'playing') return;
+    const from = String(msg.from || '');
+    const sig = msg.signal;
+    if (!from || !sig || typeof sig !== 'object') return;
+    try {
+      if (sig.kind === 'offer' && !this.shouldHost() && from === this.hostId) {
+        this._closePeer(from);
+        const peer = this._createPeerRecord(from, msg.fromSlotId || null, 'Host');
+        peer.pc.ondatachannel = (e) => this._attachDataChannel(peer, e.channel);
+        await peer.pc.setRemoteDescription(new RTCSessionDescription(sig.sdp));
+        for (const cand of peer.pendingIce.splice(0)) {
+          await peer.pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+        }
+        const answer = await peer.pc.createAnswer();
+        if (this.rtcPeers.get(from) !== peer) return;
+        await peer.pc.setLocalDescription(answer);
+        this.send({
+          type: 'rtcSignal',
+          to: from,
+          authorityEpoch: this.authorityEpoch,
+          signal: { kind: 'answer', sdp: peer.pc.localDescription },
+        });
+      } else if (sig.kind === 'answer' && this.shouldHost()) {
+        const peer = this.rtcPeers.get(from);
+        if (!peer || peer.pc.signalingState !== 'have-local-offer') return;
+        await peer.pc.setRemoteDescription(new RTCSessionDescription(sig.sdp));
+        for (const cand of peer.pendingIce.splice(0)) {
+          await peer.pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+        }
+      } else if (sig.kind === 'ice' && sig.candidate) {
+        const peer = this.rtcPeers.get(from);
+        if (!peer) return;
+        if (peer.pc.remoteDescription) {
+          await peer.pc.addIceCandidate(new RTCIceCandidate(sig.candidate)).catch(() => {});
+        } else if (peer.pendingIce.length < 32) {
+          peer.pendingIce.push(sig.candidate);
+        }
+      }
+    } catch {
+      this._closePeer(from);
+    }
   }
 
   serverNow() {
@@ -410,7 +720,9 @@ class MultiplayerClient extends EventTarget {
     this.hostSnapshotSeq = 0;
     this.lastSnapshotSeq = -1;
     this.lastSnapshot = null;
+    this.lastServerSnapshotAt = 0;
     this._clearPendingSnapshot();
+    this._closeAllPeers();
   }
 
   _acceptSnapshot(msg) {

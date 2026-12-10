@@ -1,4 +1,5 @@
 import { boundedVRMuzzle } from '../src/vr-input.js';
+import { unpackInput } from '../src/net-codec.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -7,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import {
   DEFAULT_MAP_PLAYER_LIMIT, mapPlayerLimit, RED_ROCK_RANGE_BOUNDS,
+  SANCTUM_PORTALS, WEAPON_IDS, WORLD_EVENT_IDS,
 } from '../src/map-rules.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -45,7 +47,7 @@ const PODIUM_TIME = envSeconds('PODIUM_TIME', 15);
 const MAX_LOBBIES = 5;
 const SLOTS = DEFAULT_MAP_PLAYER_LIMIT;
 const TICK_HZ = 30;
-const SNAPSHOT_HZ = 20;
+const SNAPSHOT_HZ = 40;
 const RESPAWN_TIME = 3;
 const STALE_CONNECTION_MS = 3 * 60 * 1000;
 const EMPTY_LOBBY_GRACE_MS = 60 * 1000;
@@ -55,9 +57,10 @@ const HOST_INITIAL_SNAPSHOT_TIMEOUT_MS = Math.max(
   Number(process.env.HOST_INITIAL_SNAPSHOT_TIMEOUT_MS) || 20000,
 );
 const RECONNECT_GRACE_MS = 12 * 1000;
-const MAX_INPUTS_PER_SECOND = 75;
-const MAX_SNAPSHOTS_PER_SECOND = 30;
+const MAX_INPUTS_PER_SECOND = 140;
+const MAX_SNAPSHOTS_PER_SECOND = 75;
 const MAX_CONTROL_MESSAGES_PER_SECOND = 12;
+const MAX_SIGNAL_MESSAGES_PER_SECOND = 40;
 const MAX_CHAT_MESSAGES_PER_SECOND = 3;
 const MAX_OUTBOUND_STATE_BUFFER_BYTES = Math.max(
   16 * 1024,
@@ -68,15 +71,12 @@ const DURABLE_WORLD_EVENT_TYPES = new Set(['meteor', 'comet-spawn', 'comet-impac
 const CHAT_MAX_LENGTH = 120;
 const INPUT_POSITION_SLOP = 3;
 const INPUT_MAX_METERS_PER_SECOND = 140;
+const SHOT_ORIGIN_MAX_OFFSET = 12;
 const BOT_NAMES = ['Whiplash', 'Tornado', 'Cyclone', 'Vortex', 'Blitz', 'Comet', 'Turbo', 'Zapper'];
 const COLORS = ['#5cb3ff', '#ff5c5c', '#6dff6d', '#ff8ce6', '#4dffd2', '#ff9c40', '#b06dff', '#e8e8f0'];
 const MODES = ['ffa', 'tdm'];
 const DEFAULT_MODE = 'ffa';
 const TEAM_COLORS = { blue: '#5cb3ff', red: '#ff5c5c' };
-const WEAPON_IDS = new Set(['blaster', 'scatter', 'pulsar', 'sidewinder', 'zooka', 'whomper', 'hyper', 'parasite', 'loophole', 'refractor', 'thunderbolt']);
-const WORLD_EVENT_IDS = new Set([
-  'lava', 'water', 'storm', 'void', 'meteor', 'comet', 'gator', 'shark', 'solar',
-]);
 const PROFANITY = /\b(?:asshole|bastard|bitch|bullshit|cock|cunt|damn|dick|fuck(?:er|ing)?|motherfucker|nigg(?:er|a)|piss|shit|slut|wanker|whore)\b/gi;
 const MAPS = [
   { id: 'orrery', name: 'THE ORRERY', bounds: 65, spawns: [[-50,.1,10],[-50,.1,-10],[-46,.1,0],[-14,10.1,-8],[50,.1,10],[50,.1,-10],[46,.1,0],[14,10.1,8],[10,.1,51],[-8,.1,-52],[0,10.1,44.5],[0,10.1,-44.5]] },
@@ -418,6 +418,7 @@ httpServer.on('upgrade', (req, socket) => {
   const accept = createHash('sha1')
     .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
     .digest('base64');
+  socket.setNoDelay?.(true);
   socket.write([
     'HTTP/1.1 101 Switching Protocols',
     'Upgrade: websocket',
@@ -523,13 +524,16 @@ function disconnect(conn) {
   connections.delete(conn.id);
 }
 
-function handleMessage(conn, msg) {
-  if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return;
+function handleMessage(conn, rawMsg) {
+  if (!rawMsg || typeof rawMsg !== 'object') return;
+  const msg = rawMsg.t === 'i' ? unpackInput(rawMsg) : rawMsg;
+  if (!msg || typeof msg.type !== 'string') return;
   conn.lastSeen = Date.now();
   const rateLimit = msg.type === 'input' ? MAX_INPUTS_PER_SECOND
     : msg.type === 'hostSnapshot' ? MAX_SNAPSHOTS_PER_SECOND
-      : msg.type === 'chat' ? MAX_CHAT_MESSAGES_PER_SECOND
-      : MAX_CONTROL_MESSAGES_PER_SECOND;
+      : msg.type === 'rtcSignal' ? MAX_SIGNAL_MESSAGES_PER_SECOND
+        : msg.type === 'chat' ? MAX_CHAT_MESSAGES_PER_SECOND
+          : MAX_CONTROL_MESSAGES_PER_SECOND;
   if (!allowMessage(conn, msg.type, rateLimit)) return;
   if (msg.type === 'hello') {
     conn.name = cleanName(msg.name);
@@ -578,14 +582,22 @@ function handleMessage(conn, msg) {
       life: clampInt(msg.life, 0, 999),
       motionEpoch: Math.max(-1000000, Math.min(1000000, Math.trunc(finite(msg.motionEpoch, 0)))),
       ...(Array.isArray(msg.shots) ? { shots: msg.shots.slice(0,32).filter(s =>
-        Number.isSafeInteger(s?.seq) && s.seq > 0 && WEAPON_IDS.has(s.weapon)).map(s => ({
-          seq:s.seq, weapon:s.weapon, life:clampInt(s.life,0,999),
-          sampledAt: Math.max(now-10000,Math.min(now+100,finite(s.sampledAt,now))),
-          aim:sanitizeUnitVec(s.aim,{x:0,y:0,z:-1}),
-          up:sanitizeUnitVec(s.up,{x:0,y:1,z:0}),
-          ...(boundedVRMuzzle(s.vrMuzzle) ? {vrMuzzle: boundedVRMuzzle(s.vrMuzzle)} : {}),
-          ...(s.handSide === -1 || s.handSide === 1 ? {handSide:s.handSide} : {}),
-        })) } : {}),
+        Number.isSafeInteger(s?.seq) && s.seq > 0 && WEAPON_IDS.has(s.weapon)).map(s => {
+          const rawShotPos = s.pos ? sanitizePos(s.pos, lobby.map) : null;
+          const shotPos = rawShotPos && distance3(rawShotPos, pos) <= SHOT_ORIGIN_MAX_OFFSET
+            ? rawShotPos
+            : null;
+          return {
+            seq:s.seq, weapon:s.weapon, life:clampInt(s.life,0,999),
+            sampledAt: Math.max(now-10000,Math.min(now+100,finite(s.sampledAt,now))),
+            ...(Number.isFinite(s.interpDelay) ? { interpDelay: Math.max(0, Math.min(0.22, s.interpDelay)) } : {}),
+            ...(shotPos ? { pos: shotPos } : {}),
+            aim:sanitizeUnitVec(s.aim,{x:0,y:0,z:-1}),
+            up:sanitizeUnitVec(s.up,{x:0,y:1,z:0}),
+            ...(boundedVRMuzzle(s.vrMuzzle) ? {vrMuzzle: boundedVRMuzzle(s.vrMuzzle)} : {}),
+            ...(s.handSide === -1 || s.handSide === 1 ? {handSide:s.handSide} : {}),
+          };
+        }) } : {}),
       yaw: finite(msg.yaw, slot.yaw),
       pitch: Math.max(-1.55, Math.min(1.55, finite(msg.pitch, slot.pitch))),
       up: sanitizeUnitVec(msg.up, slot.up || { x: 0, y: 1, z: 0 }),
@@ -642,6 +654,23 @@ function handleMessage(conn, msg) {
       if (phaseDeadlineAdjusted) broadcastLobbyMeta(lobby);
       broadcastSnapshotExcept(lobby, snap, conn.id);
     }
+  } else if (msg.type === 'rtcSignal') {
+    const lobby = lobbies.get(conn.lobbyId);
+    if (!lobby || lobby.phase !== 'playing') return;
+    if (Math.floor(finite(msg.authorityEpoch, -1)) !== lobby.authorityEpoch) return;
+    const targetId = String(msg.to || '');
+    const target = connections.get(targetId);
+    if (!target || target.lobbyId !== lobby.id || target.id === conn.id) return;
+    if (conn.id !== lobby.hostConnId && target.id !== lobby.hostConnId) return;
+    if (!msg.signal || typeof msg.signal !== 'object') return;
+    if (JSON.stringify(msg.signal).length > 16384) return;
+    send(target, {
+      type: 'rtcSignal',
+      from: conn.id,
+      fromSlotId: conn.slotId,
+      authorityEpoch: lobby.authorityEpoch,
+      signal: msg.signal,
+    });
   } else if (msg.type === 'leaveLobby') {
     leaveLobby(conn);
   } else if (msg.type === 'ping') {
@@ -739,6 +768,18 @@ function plausibleBloomRecursiveJump(from, to, maxDistance) {
   return false;
 }
 
+function plausibleSanctumPortalJump(from, to, maxDistance) {
+  for (const portal of SANCTUM_PORTALS) {
+    const inPos = { x: portal.x, y: 0.1, z: portal.triggerZ };
+    const outPos = { x: portal.outX, y: 0.1, z: portal.outZ };
+    if (distance3(from, inPos) <= maxDistance + 8 &&
+        distance3(to, outPos) <= maxDistance + 6) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function plausibleInputPosition(slot, pos, now, map) {
   if (!slot.lastInputPos || !slot.lastInputAt) return true;
   // Input snapshots are intentionally shed while a client's WebSocket queue is
@@ -758,6 +799,7 @@ function plausibleInputPosition(slot, pos, now, map) {
   // or the latest host-authoritative position so that handoff cannot strand
   // the guest at an obsolete spawn.
   if (slot.pos && distance3(pos, slot.pos) <= maxDistance) return true;
+  if (map?.id === 'sanctum' && plausibleSanctumPortalJump(slot.lastInputPos, pos, maxDistance)) return true;
   return map?.id === 'bloom' && plausibleBloomRecursiveJump(slot.lastInputPos, pos, maxDistance);
 }
 
@@ -1177,7 +1219,7 @@ function broadcastHost(lobby) {
       isHost: conn.id === lobby.hostConnId,
       authorityEpoch: lobby.authorityEpoch,
       phase: lobby.phase,
-      mapId: lobby.mapId,
+      mapId: lobby.map.id,
       mode: lobby.mode,
       phaseEndsAt: lobby.phaseEndsAt,
       slots: publicSlots(lobby),

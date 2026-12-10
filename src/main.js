@@ -44,7 +44,19 @@ import { isStandaloneApp, setupPwaInstall } from './pwa.js';
 import {
   advanceNetworkTimer, boundedSnapshotLead, coalesceSnapshotEvents,
   RemoteTimeline, freshInput, SHOT_MAX_AGE_MS, pendingAmmo, mergeShotRequests,
+  PoseHistory, withRewoundPoses, MAX_LAG_COMP_SECONDS,
+  REMOTE_INTERP_BASE_DELAY_SECONDS, REMOTE_INTERP_MAX_DELAY_SECONDS,
 } from './network-sync.js';
+import {
+  dropSnapshotId,
+  serializeDrops as serializePickupDrops,
+  serializeScoreTargetCooldowns as serializeWorldScoreTargetCooldowns,
+  applyScoreTargetCooldowns as applyWorldScoreTargetCooldowns,
+  characterNetworkId as resolveCharacterNetworkId,
+  environmentalEliminationText,
+  resolveShotBasePos,
+  computeAverageInterpDelay,
+} from './multiplayer-session.js';
 import { showSpawnedMesh } from './spawn-visual.js';
 import {
   createGrappleVisual, disposeGrappleVisual, updateGrappleVisual,
@@ -57,9 +69,9 @@ import { clearDrowningState, DROWNING_GRACE_SECONDS } from './water-movement.js'
 const MATCH_TIME = 5 * 60; // no score limit — most points when time expires wins
 const RESPAWN_TIME = 3;
 const MULTIPLAYER_PODIUM_HOLD_MS = 15000;
-const REMOTE_HUMAN_PREDICT_LEAD = 0.055;
-const MP_SNAPSHOT_HZ = 20;
-const MP_INPUT_HZ = 30;
+const REMOTE_HUMAN_PREDICT_LEAD = 0.035;
+const MP_SNAPSHOT_HZ = 40;
+const MP_INPUT_HZ = 60;
 const MP_SNAPSHOT_STALL_MS = 2000;
 const DAMAGE_MARKER_LIFETIME = 1.15;
 const previousCharacterPos = new THREE.Vector3();
@@ -1695,7 +1707,10 @@ function* createMatchStages(mapDef, mode = 'ffa', loadingToken = mapLoadingToken
   const pickups = new PickupManager(scene, world.pickups, { onPickup });
 
   world.onPad = (ch) => { if (ch.isPlayer) sfx('boing'); };
-  world.onPortalTransit = (ch, source) => sfx('portal', ch.isPlayer ? null : source);
+  world.onPortalTransit = (ch, source) => {
+    if (ch) ch._portalEpoch = (ch._portalEpoch || 0) + 1;
+    sfx('portal', ch.isPlayer ? null : source);
+  };
   bindMyceliumToadEffects(world);
   world.onLightningStrike = (pos) => sfx('thunder', pos);
   world.onLightningHit = (ch) => {
@@ -1922,7 +1937,10 @@ function startMultiplayerMatch(mapDef, mode = multiplayer.mode || 'ffa', freshMu
   });
   const pickups = new PickupManager(scene, world.pickups, { onPickup });
   world.onPad = (ch) => { if (ch.isPlayer) sfx('boing'); };
-  world.onPortalTransit = (ch, source) => sfx('portal', ch.isPlayer ? null : source);
+  world.onPortalTransit = (ch, source) => {
+    if (ch) ch._portalEpoch = (ch._portalEpoch || 0) + 1;
+    sfx('portal', ch.isPlayer ? null : source);
+  };
   bindMyceliumToadEffects(world);
   world.onGatorChomp = () => sfx('chomp', world.gator?.group?.position);
   world.onGatorBite = (ch) => {
@@ -2242,7 +2260,7 @@ function addReplacementBot() {
 function makeRemoteNet(pos) {
   return {
     targetPos: pos.clone(),
-    presentation: new RemoteTimeline(),
+    presentation: new RemoteTimeline(REMOTE_INTERP_BASE_DELAY_SECONDS, REMOTE_INTERP_MAX_DELAY_SECONDS),
     velocity: new THREE.Vector3(),
     lastInputPos: pos.clone(),
     lastInputAt: performance.now(),
@@ -2357,7 +2375,11 @@ function updateRemoteHuman(ch, dt, fire) {
       ).normalize();
     const up = shotRequest?.up ? new THREE.Vector3(shotRequest.up.x,shotRequest.up.y,shotRequest.up.z) : (ch.up || new THREE.Vector3(0, 1, 0));
     const visualScale = G.world.characterVisualScale?.(ch) || 1;
-    const origin = ch.pos.clone()
+    // Use the shooter's position at click time if it is plausibly close to
+    // their current authoritative position (prevents spoofing shot origins).
+    const baseCoords = resolveShotBasePos(ch.pos, shotRequest?.pos, 6);
+    const shotBasePos = new THREE.Vector3(baseCoords.x, baseCoords.y, baseCoords.z);
+    const origin = shotBasePos.clone()
       .addScaledVector(up, (G.world.mounted ? 2.5 + HORSE_HEIGHT_DELTA : 1.55) * visualScale)
       .addScaledVector(dir, 0.8 * visualScale);
     const requestedSide = shotRequest?.handSide;
@@ -2371,11 +2393,25 @@ function updateRemoteHuman(ch, dt, fire) {
     origin.addScaledVector(right, side * 0.22 * visualScale);
     const vrMuzzle = boundedVRMuzzle(shotRequest?.vrMuzzle);
     if (vrMuzzle) {
-      origin.copy(ch.pos).addScaledVector(up,
+      origin.copy(shotBasePos).addScaledVector(up,
         (G.world.mounted ? 2.48 + HORSE_HEIGHT_DELTA : 1.6) * visualScale);
       origin.add(new THREE.Vector3(vrMuzzle.x, vrMuzzle.y, vrMuzzle.z));
     }
-    fire(ch, origin, dir, ch.weapon || 'blaster');
+    if (shotRequest && Number.isFinite(shotRequest.sampledAt) && G.projectiles) {
+      const hostNowSec = multiplayer.serverNow() / 1000;
+      const shotTimeSec = shotRequest.sampledAt / 1000;
+      const shotAgeSec = Math.max(0, Math.min(MAX_LAG_COMP_SECONDS, hostNowSec - shotTimeSec));
+      const interpDelay = Math.max(0, Math.min(0.22, Number(shotRequest.interpDelay) || REMOTE_INTERP_BASE_DELAY_SECONDS));
+      const viewTimeSec = shotTimeSec - interpDelay;
+      const startProjCount = G.projectiles.projectiles.length;
+      const startBeamCount = G.projectiles.beams.length;
+      withRewoundPoses(G.characters, ch, viewTimeSec, () => {
+        fire(ch, origin, dir, ch.weapon || 'blaster');
+        G.projectiles.advanceLagCompensatedShot(startProjCount, startBeamCount, shotAgeSec, G.characters);
+      }, MAX_LAG_COMP_SECONDS);
+    } else {
+      fire(ch, origin, dir, ch.weapon || 'blaster');
+    }
     ch.finishWeaponShot(w, 0);
     if (commands && w.warmup) ch.cooldown = w.warmup;
     if (ch.weapon !== 'blaster' && ch.ammo[ch.weapon] <= 0) {
@@ -2543,7 +2579,7 @@ function ensureRemoteSlot(state) {
     snapshotReceivedAt: 0,
     snapshotAge: 0,
     hasSnapshot: false,
-    timeline: new RemoteTimeline(),
+    timeline: new RemoteTimeline(REMOTE_INTERP_BASE_DELAY_SECONDS, REMOTE_INTERP_MAX_DELAY_SECONDS),
     up: new THREE.Vector3(0, 1, 0),
     mesh: group,
     jetpackVisual: jetpack,
@@ -2843,12 +2879,6 @@ function applyMultiplayerCombatState(ch, state) {
   }
 }
 
-function dropSnapshotId(drop) {
-  if (drop.id) return String(drop.id);
-  const p = drop.pos || {};
-  return `${drop.kind}:${drop.weapon || ''}:${drop.amount || 0}:${Math.round((p.x || 0) * 10)}:${Math.round((p.y || 0) * 10)}:${Math.round((p.z || 0) * 10)}`;
-}
-
 function reconcileMultiplayerDrops(drops) {
   if ((!G?.multiplayer && !G?.multiplayerHost) || !G.pickups) return;
   G.mpDropIds ||= new Set();
@@ -2895,10 +2925,7 @@ function reconcileMultiplayerDrops(drops) {
 }
 
 function characterNetworkId(ch) {
-  if (!ch) return null;
-  if (ch.id) return ch.id;
-  if (ch.isPlayer) return multiplayer.slotId;
-  return ch.team || ch.name || null;
+  return resolveCharacterNetworkId(ch, multiplayer.slotId);
 }
 
 function eliminationWeaponName(attacker, ctx = {}) {
@@ -2906,23 +2933,6 @@ function eliminationWeaponName(attacker, ctx = {}) {
   if (weaponId && WEAPONS[weaponId]) return WEAPONS[weaponId].name;
   if (attacker?.weapon && WEAPONS[attacker.weapon]) return WEAPONS[attacker.weapon].name;
   return 'ENVIRONMENT';
-}
-
-function environmentalEliminationText(sourceId, sourceName = 'The Environment') {
-  const verbs = {
-    void: 'SWALLOWED',
-    shark: 'DEVOURED',
-    gator: 'DEVOURED',
-    water: 'DROWNED',
-    lava: 'MELTED',
-    storm: 'ELECTROCUTED',
-    meteor: 'CRUSHED',
-    comet: 'OBLITERATED',
-    solar: 'INCINERATED',
-    'toad-poison': 'POISONED',
-  };
-  const verb = verbs[sourceId];
-  return verb ? `${String(sourceName).toUpperCase()} ${verb} YOU` : null;
 }
 
 function queueMultiplayerEvent(ev) {
@@ -5176,7 +5186,12 @@ async function startCurrentMultiplayerMatch(
         startMultiplayerHostMatch(map, mode, request.resumeSnapshot, request.freshMusic);
       } else {
         startMultiplayerMatch(map, mode, request.freshMusic);
-        if (request.resumeSnapshot) applyMultiplayerSnapshot(request.resumeSnapshot);
+        const initialSnap = request.resumeSnapshot ||
+          (multiplayer.lastSnapshot?.mapId === map.id &&
+            multiplayer.lastSnapshot?.authorityEpoch === multiplayer.authorityEpoch
+            ? multiplayer.lastSnapshot
+            : null);
+        if (initialSnap) applyMultiplayerSnapshot(initialSnap);
       }
       built = true;
     } catch (err) {
@@ -6599,6 +6614,14 @@ function step(dt) {
     }
   }
   updateMyceliumToadEffects(dt);
+  if (G.multiplayerHost) {
+    const poseTime = multiplayer.serverNow() / 1000;
+    for (const ch of G.characters) {
+      ch.poseHistory ||= new PoseHistory();
+      const epoch = `${ch.deaths || 0}:${(ch._bloomRecursionLevel || 0) + (ch._portalEpoch || 0)}`;
+      ch.poseHistory.record(poseTime, ch.pos, ch.up, ch.alive, epoch);
+    }
+  }
 
   G.world.updateDoors?.(G.characters, dt); // proximity doors (Labyrinth)
 
@@ -6736,7 +6759,7 @@ function serializeCharacter(ch, i) {
     team: ch.team || ch.id || `bot-${i}`,
     color: ch.color || '#ffffff',
     shotAck: ch.shotAck || 0,
-    motionEpoch: ch._bloomRecursionLevel || 0,
+    motionEpoch: (ch._bloomRecursionLevel || 0) + (ch._portalEpoch || 0),
     aim: {x:aim.x,y:aim.y,z:aim.z},
     pos: { x: ch.pos.x, y: ch.pos.y, z: ch.pos.z },
     vel: ch.vel ? { x: ch.vel.x, y: ch.vel.y, z: ch.vel.z } : { x: 0, y: 0, z: 0 },
@@ -6770,32 +6793,15 @@ function serializeCharacter(ch, i) {
 }
 
 function serializeDrops() {
-  if (!G?.pickups) return [];
-  return G.pickups.items
-    .filter(item => item.temporary && item.active && item.def?.pos)
-    .map(item => ({
-      id: item.def.id || dropSnapshotId(item.def),
-      kind: item.def.kind,
-      weapon: item.def.weapon,
-      amount: item.def.amount || 0,
-      timeLeft: item.def.timeLeft,
-      pos: { x: item.def.pos.x, y: item.def.pos.y, z: item.def.pos.z },
-      up: item.def.up ? { x: item.def.up.x, y: item.def.up.y, z: item.def.up.z } : { x: 0, y: 1, z: 0 },
-    }));
+  return serializePickupDrops(G?.pickups);
 }
 
 function serializeScoreTargetCooldowns() {
-  return (G?.world?.scoreTargets || [])
-    .filter(target => target.cooldown > 0)
-    .map(target => ({ id: target.id, cooldown: target.cooldown }));
+  return serializeWorldScoreTargetCooldowns(G?.world);
 }
 
 function applyScoreTargetCooldowns(states) {
-  if (!Array.isArray(states)) return;
-  const cooldownById = new Map(states.map(state => [state.id, state.cooldown]));
-  for (const target of G?.world?.scoreTargets || []) {
-    target.setCooldown?.(cooldownById.get(target.id) || 0);
-  }
+  applyWorldScoreTargetCooldowns(G?.world, states);
 }
 
 function sendHostSnapshot(dt) {
@@ -6829,16 +6835,27 @@ function stepMultiplayer(dt) {
   G.world.updateDoors?.(G.characters, dt);
   updateStormAudio();
   const fire = (owner, origin, dir, weaponId) => {
-    if (multiplayer.lastSnapshot?.shotProtocol === 1) multiplayer.recordShot(
-      weaponId,
-      dir,
-      owner.up,
-      owner.deaths || 0,
-      owner.xrAim?.muzzle,
-      owner.vrActive && owner.dualBlaster && weaponId === 'blaster'
-        ? (owner.xrAim === owner.xrHandAims?.left ? -1 : 1)
-        : null,
-    );
+    if (multiplayer.lastSnapshot?.shotProtocol === 1) {
+      const interpDelay = computeAverageInterpDelay(G.remoteSlots, REMOTE_INTERP_BASE_DELAY_SECONDS);
+      multiplayer.recordShot(
+        weaponId,
+        dir,
+        owner.up,
+        owner.deaths || 0,
+        owner.xrAim?.muzzle,
+        owner.vrActive && owner.dualBlaster && weaponId === 'blaster'
+          ? (owner.xrAim === owner.xrHandAims?.left ? -1 : 1)
+          : null,
+        owner.pos,
+        interpDelay,
+      );
+      // Flush shot immediately so the packet leaves on this exact frame
+      // instead of waiting for the periodic input cadence.
+      if (G.mpSyncedSelf && G.player.alive) {
+        multiplayer.sendInput(G.player);
+        G.mpSendT = 1 / MP_INPUT_HZ;
+      }
+    }
     G.projectiles.fire(owner, origin, dir, weaponId);
   };
   const moveHook = G.world.postCharacterMove;
@@ -6847,6 +6864,14 @@ function stepMultiplayer(dt) {
   if (moveHook) moveHook(G.player, previousCharacterPos);
   setJetpackThrust(!!(G.player.alive && G.player.jetpack?.active));
   updateMyceliumToadEffects(dt);
+  if (G.multiplayerHost) {
+    const poseTime = multiplayer.serverNow() / 1000;
+    for (const ch of G.characters) {
+      ch.poseHistory ||= new PoseHistory();
+      const epoch = `${ch.deaths || 0}:${(ch._bloomRecursionLevel || 0) + (ch._portalEpoch || 0)}`;
+      ch.poseHistory.record(poseTime, ch.pos, ch.up, ch.alive, epoch);
+    }
+  }
   G.projectiles.update(dt, G.characters);
   G.pickups.update(dt, [G.player]);
   G.fxPool.update(dt);
@@ -6888,6 +6913,7 @@ window.__mp = () => ({
   droppedInputs: multiplayer.droppedInputs,
   droppedSnapshots: multiplayer.droppedSnapshots,
   coalescedSnapshots: multiplayer.coalescedSnapshots,
+  ...multiplayer.getP2PStats(),
   slots: multiplayer.slots,
   path: G?.multiplayerHost ? 'host-real-match' : G?.multiplayer ? 'client-renderer' : G?.atrium ? 'atrium' : 'singleplayer',
   characters: G?.characters?.map(c => ({ name: c.name, id: c.id, bot: !c.isPlayer && !c.remoteHuman, human: !!(c.isPlayer || c.remoteHuman) })) || [],

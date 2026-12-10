@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node server/index.js",
+    "check": "node tools/check-architecture.mjs && npm test",
     "test": "node --test"
   },
   "engines": {

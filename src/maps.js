@@ -34,7 +34,7 @@ import { EnvironmentBatch, asteroidBodyGeometry, livingLimbGeometry, roundedDeck
 import { bloomScale, bloomCrossing, bloomRayBoundary } from './bloom-seams.js';
 import { buildOrrery } from './orrery-map.js';
 import { createTransitSchedule, NEON_TRANSIT_CONTROLS, NEON_TRANSIT_STATIONS } from './neon-transit.js';
-import { RED_ROCK_RANGE_BOUNDS } from './map-rules.js';
+import { RED_ROCK_RANGE_BOUNDS, SANCTUM_PORTALS } from './map-rules.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const SURFACE_LAYER_EPS = 0.04;
@@ -8233,10 +8233,7 @@ function buildSanctum(scene) {
   // of direction.
   const portalColor = RUNE_COLORS[0];
   const portalCooldown = new WeakMap();
-  const cornerPortals = [
-    { x: 28, z: 48.45, yaw: Math.PI, triggerZ: 46.0, outX: -28, outZ: -44.5 },
-    { x: -28, z: -48.45, yaw: 0, triggerZ: -46.0, outX: 28, outZ: 44.5 },
-  ];
+  const cornerPortals = SANCTUM_PORTALS;
   for (const portal of cornerPortals) {
     const wallSide = Math.sign(portal.z);
     addMagicPortal(scene, world, portal.x, 3.1, portal.z, 7.2, 5.8, portalColor, portal.yaw);
