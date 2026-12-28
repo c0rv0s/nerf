@@ -1,7 +1,34 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Vector3 } from 'three';
+import { spawnHeading, spawnRisk } from '../src/engine.js';
 
-import { showSpawnedMesh } from '../src/spawn-visual.js';
+import { openingView, showSpawnedMesh } from '../src/spawn-visual.js';
+
+test('a first visit can open on the bridge tower without moving the bridge start', () => {
+  const bridge = new Vector3(40,.1,0), tower = new Vector3(40,11.1,0);
+  const starts = [tower, bridge];
+  assert.equal(openingView('fortress', starts).pos, tower);
+  assert.ok(openingView('fortress', starts).pitch < 0);
+  assert.equal(openingView('city', starts), null);
+  assert.deepEqual(starts, [tower, bridge]);
+});
+
+test('respawns favor cover over close battles and still separate teammates', () => {
+  const player = { team: 'red', height: 1.8 };
+  const enemy = { team:'blue', alive:true, height:1.8, pos:new Vector3() };
+  const cover = { type:'box', min:new Vector3(-2,0,5), max:new Vector3(2,3,6) };
+  const world = { colliders:[cover], ramps:[] };
+  const risk = (x,z) => spawnRisk(new Vector3(x,0,z), player, [player,enemy], world);
+  assert.ok(risk(15,0) > risk(0,15));
+  assert.ok(risk(4,0) > risk(15,0));
+  assert.equal(risk(40,0), 0);
+  enemy.team = player.team;
+  assert.equal(risk(15,0), 0);
+  assert.ok(risk(4,0) > 0);
+  enemy.alive = false;
+  assert.equal(risk(4,0), 0);
+});
 
 test('spawn visuals move to the new position before becoming visible', () => {
   const events = [];
@@ -38,4 +65,14 @@ test('spawn visuals can synchronize a hidden authoritative state', () => {
 
   assert.equal(mesh.position.value, position);
   assert.equal(mesh.visible, false);
+});
+
+test('spawn angles favor open lanes and retain center aim in open space', () => {
+  const wall = { type: 'box', min: new Vector3(-6,0,1), max: new Vector3(6,5,2) };
+  const world = { colliders: [wall], ramps: [] };
+  assert.equal(spawnHeading(new Vector3(0,0,22),1.6,world), 0);
+  const angle = spawnHeading(new Vector3(0,0,4),1.6,world);
+  assert.ok(Math.abs(Math.sin(angle)) > .9 && Math.cos(angle) < .001, 'faces the open lane');
+  world.startHeading = () => -Math.PI/2;
+  assert.equal(spawnHeading(new Vector3(0,0,4),1.6,world), -Math.PI/2);
 });

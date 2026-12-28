@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Vector3 } from 'three';
 
 import {
   chooseCombatIntent,
   combatTargetScore,
-  pickupUtility,
+  leadTarget, pickupUtility,
 } from '../src/bot-strategy.js';
 import { weaponShotCooldown } from '../src/weapon-cadence.js';
 
@@ -56,4 +57,12 @@ test('bot weapon cooldown preserves each weapon fire rate', () => {
   const pulsator = weaponShotCooldown(9, 1, 0.1);
   assert.ok(pulsator < secretShot / 2);
   assert.equal(weaponShotCooldown(3.2, 2, 0), 1 / 6.4);
+});
+
+test('bots aim beams directly and lob heavy rounds above moving targets', () => {
+  const target = new Vector3(0,1,38), origin = new Vector3(0,1,0), velocity = new Vector3(10,0,0);
+  leadTarget(target,origin,velocity,{ speed:0, beam:true },25);
+  assert.deepEqual(target.toArray(), [0,1,38]);
+  leadTarget(target,origin,velocity,{ speed:38, gravity:true },25);
+  assert.deepEqual(target.toArray(), [4,11,38]);
 });

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  SANCTUM_PORTALS,
+  SANCTUM_PORTALS, LOBBY_MAPS, mapMatchTime, mapPlayerLimit,
   WEAPON_ID_LIST,
   WEAPON_IDS,
   WORLD_EVENT_IDS,
@@ -34,9 +34,21 @@ test('contract: server/index.js MAPS stays in lockstep with src/maps.js MAPS', (
   const serverSrc = readFileSync(join(ROOT, 'server/index.js'), 'utf8');
   const mapsSrc = readFileSync(join(ROOT, 'src/maps.js'), 'utf8');
 
-  const serverBlock = /const MAPS\s*=\s*\[([\s\S]*?)\n\];/.exec(serverSrc);
-  assert.ok(serverBlock, 'Could not locate MAPS in server/index.js');
-  const serverIds = [...serverBlock[1].matchAll(/\{\s*id:\s*'([a-z]+)'/g)].map(m => m[1]);
+  assert.match(serverSrc, /LOBBY_MAPS as MAPS/);
+  const serverIds = LOBBY_MAPS.map(map => map.id);
+  assert.equal(serverIds.length, new Set(serverIds).size);
+  assert.equal(mapMatchTime('olympus'), 600);
+  assert.equal(mapMatchTime('arena'), 300);
+  assert.equal(mapPlayerLimit('olympus'), 8);
+  assert.equal(mapPlayerLimit('olympus', 16), 16);
+  assert.equal(mapPlayerLimit('bloom', 16), 4);
+  for (const map of LOBBY_MAPS) {
+    assert.ok(map.spawns.length >= 8);
+    for (const [x, y, z] of map.spawns) {
+      assert.ok(Math.abs(x) <= (map.bounds.x ?? map.bounds) && Math.abs(z) <= (map.bounds.z ?? map.bounds), map.id);
+      assert.ok(y > -200 && y < 260);
+    }
+  }
 
   const clientBlock = /export const MAPS\s*=\s*\[([\s\S]*?)\n\];/.exec(mapsSrc);
   assert.ok(clientBlock, 'Could not locate export const MAPS in src/maps.js');

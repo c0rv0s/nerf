@@ -1,10 +1,12 @@
+import { eyeHeight, playerShot } from './shot-origin.js';
+import { Dash } from './dash.js';
 import { rangeHorse } from './red-rock-art.js';
 // First-person player: pointer-lock look, WASD movement, firing, weapon switching,
 // and a simple viewmodel blaster with recoil.
 import * as THREE from 'three';
-import { moveCharacter, moveCharacterUp, cardinal, clamp, pointInZoneXZ } from './engine.js';
+import { moveCharacter, moveCharacterUp, cardinal, clamp, pointInZoneXZ, spawnHeading } from './engine.js';
 import { WEAPONS, WEAPON_FEEL, WEAPON_ORDER, buildBlaster, blasterSkin, updateBlasterSkin, updateWeaponWarmupVisual, nextLoadedWeaponAfter } from './weapons.js';
-import { sfx, startWhomperWarmup } from './audio.js';
+import { sfx, startWhomperWarmup, stepSound } from './audio.js';
 import { stepJetpack } from './jetpack.js';
 import {
   clearDrowningState, waterSpeedMultiplier, waterVerticalInput,
@@ -27,7 +29,7 @@ export class Player {
     this.vel = new THREE.Vector3();
     this.radius = world.mounted ? 0.58 : 0.45;
     this.height = world.mounted ? 2.65 + HORSE_HEIGHT_DELTA : 1.8;
-    this.eyeHeight = world.mounted ? 2.48 + HORSE_HEIGHT_DELTA : 1.6;
+    this.eyeHeight = eyeHeight(world);
 
     this.hp = 100;
     this.shield = 0;
@@ -67,12 +69,15 @@ export class Player {
     this.xrHandFiring = null;
     this.xrHandCooldown = { left: 0, right: 0 };
     this.grounded = false;
+    this.dash = new Dash();
     this.recoil = 0;
     this.leftRecoil = 0;
     this.cameraKick = 0;
     this.muzzleT = 0;
     this.leftMuzzleT = 0;
     this.equipT = 0;
+    this._look = new THREE.Vector3();
+    this._lookRight = new THREE.Vector3();
     this.lookSwayX = 0;
     this.lookSwayY = 0;
     this.stepDistance = 0;
@@ -101,7 +106,7 @@ export class Player {
     const g = new THREE.Group();
     this.vmWeapons = {};
     for (const id of WEAPON_ORDER) {
-      const m = buildBlaster(id);
+      const m = buildBlaster(id, true);
       m.visible = id === 'blaster';
       g.add(m);
       this.vmWeapons[id] = m;
@@ -115,12 +120,14 @@ export class Player {
     // Red Rock Range can grant a second Secret Shot. It lives in its own
     // left-hand viewmodel so switching weapons hides it without disturbing
     // the normal right-hand weapon hierarchy.
-    this.dualBlasterViewmodel = buildBlaster('blaster');
+    this.dualBlasterViewmodel = buildBlaster('blaster', true);
     this.dualBlasterViewmodel.scale.setScalar(0.55);
     this.dualBlasterViewmodel.position.set(-0.32, -0.3, -0.55);
     this.dualBlasterViewmodel.rotation.y = -0.06;
     this.dualBlasterViewmodel.visible = false;
     this.camera.add(this.dualBlasterViewmodel);
+    this.mainDrum = this.vmWeapons.blaster.getObjectByName('drum');
+    this.leftDrum = this.dualBlasterViewmodel.getObjectByName('drum');
 
     if (this.world.mounted) {
       const horse = rangeHorse(aiTex('horse-coat',1.7,1.7));
@@ -128,9 +135,7 @@ export class Player {
       this.camera.add(horse);
     }
 
-    // The grapple is an innate left-hand tool, not part of the equipped-gun
-    // hierarchy. Keeping it in a separate camera child means weapon recoil,
-    // equip kick, and powerup skins can never move or recolor it.
+    // The grapple stays steady while the main blaster recoils.
     if (this.world.grappleEnabled) {
       const launcher = new THREE.Group();
       const shell = new THREE.MeshStandardMaterial({
@@ -181,9 +186,9 @@ export class Player {
 
       const grappleViewmodel = new THREE.Group();
       grappleViewmodel.add(launcher);
-      grappleViewmodel.scale.setScalar(0.48);
-      grappleViewmodel.position.set(-0.37, -0.28, -0.68);
-      grappleViewmodel.rotation.set(-0.04, -0.12, -0.06);
+      grappleViewmodel.scale.set(-0.48, 0.48, 0.48);
+      grappleViewmodel.position.set(0.37, -0.28, -0.68);
+      grappleViewmodel.rotation.set(-0.04, 0.12, 0.06);
       this.grappleLauncher = launcher;
       this.grappleMuzzle = muzzleAnchor;
       this.grappleViewmodel = grappleViewmodel;
@@ -232,6 +237,10 @@ export class Player {
   }
 
   spawn(pos) {
+    this._canalLaunch = false;
+    this.dash.reset();
+    this.grounded = this.wantJump = false;
+    this.jumpBuffer = this.coyote = 0;
     this.cancelWeaponWarmup();
     this.detachGrapple();
     this.pos.copy(pos);
@@ -247,7 +256,7 @@ export class Player {
     this.weapon = 'blaster';
     this.showWeaponModel('blaster'); // hand model back to blaster
     this.setSkin(null);
-    this.yaw = Math.atan2(pos.x, pos.z); // face map center
+    this.yaw = spawnHeading(pos, this.eyeHeight, this.world);
     this.horseHeading = this.yaw;
     this.gallopStamina = this.world.horseGallopDuration || 0;
     this.galloping = false;
@@ -258,7 +267,6 @@ export class Player {
     this.djumpTime = 0;
     this.jetpack = null;
     this.grapple = false;
-    if (this.grappleViewmodel) this.grappleViewmodel.visible = false;
     this.dualBlaster = false;
     this._dualBlasterNextLeft = false;
     this.xrHandAims = null;
@@ -275,6 +283,7 @@ export class Player {
     this.equipT = 0;
     this.stepDistance = 0;
     this._cameraRideY = null;
+    this.syncHandPose();
     clearDrowningState(this);
     if (this.world.escher) {
       // spawn oriented to whatever surface you land on (floor, wall or ceiling)
@@ -292,8 +301,8 @@ export class Player {
 
   onMouseMove(dx, dy) {
     const s = 0.0022;
-    this.lookSwayX = clamp(this.lookSwayX + dx * 0.00032, -0.045, 0.045);
-    this.lookSwayY = clamp(this.lookSwayY + dy * 0.00024, -0.035, 0.035);
+    this.lookSwayX = clamp(this.lookSwayX + dx * 0.00016, -0.019, 0.019);
+    this.lookSwayY = clamp(this.lookSwayY + dy * 0.00012, -0.016, 0.016);
     if (this.world.escher) {
       // yaw turns your heading within the surface plane; pitch is a plain
       // scalar (can't accumulate roll, so you can always look straight up).
@@ -303,6 +312,19 @@ export class Player {
       this.yaw -= dx * s;
       this.pitch = clamp(this.pitch - dy * s, -1.5, 1.5);
     }
+    // Grapple and other immediate actions see the current aim between ticks.
+    if (this.alive && !this.vrActive) this._faceAim(this.cameraKick);
+  }
+
+  _faceAim(kick = 0) {
+    if (!this.world.escher) {
+      this.camera.rotation.set(this.pitch + kick, this.yaw, 0, 'YXZ');
+      return;
+    }
+    this._lookRight.crossVectors(this.frameFwd, this.frameUp).normalize();
+    this._look.copy(this.frameFwd).applyAxisAngle(this._lookRight, this.pitch + kick);
+    this.camera.up.copy(this.frameUp);
+    this.camera.lookAt(this._look.add(this.camera.position));
   }
 
   setMoveInput(strafe, forward) {
@@ -391,46 +413,78 @@ export class Player {
     updateWeaponWarmupVisual(this.vmWeapons?.whomper, -1);
   }
 
+  get mainHandSide() {
+    return this.grapple && !this.vrActive ? -1 : 1;
+  }
+
+  syncHandPose(bobX = 0, bobY = 0) {
+    const side = this.mainHandSide;
+    this.viewmodel.position.set(
+      side * (0.3 + bobX) - this.lookSwayX * 0.7,
+      -0.28 + bobY - this.equipT * 0.2 + this.lookSwayY * 0.35,
+      -0.6 + this.recoil * 0.082,
+    );
+    this.viewmodel.rotation.set(
+      this.recoil * 0.22 + this.lookSwayY,
+      side * 0.135 - this.lookSwayX,
+      side * (this.equipT * 0.12 - bobX * 0.8),
+    );
+    this.dualBlasterViewmodel.position.set(
+      -0.3 - bobX - this.lookSwayX * 0.7,
+      -0.28 + bobY - this.equipT * 0.2 + this.lookSwayY * 0.35,
+      -0.6 + this.leftRecoil * 0.082,
+    );
+    this.dualBlasterViewmodel.rotation.set(
+      this.leftRecoil * 0.22 + this.lookSwayY,
+      -0.135 - this.lookSwayX,
+      -this.equipT * 0.12 + bobX * 0.8,
+    );
+    if (this.grappleViewmodel) {
+      this.grappleViewmodel.visible = this.grapple;
+      this.grappleViewmodel.position.set(
+        0.37 + bobX * 0.7 - this.lookSwayX * 0.24,
+        -0.28 + bobY * 0.7 + this.lookSwayY * 0.18,
+        -0.68,
+      );
+      this.grappleViewmodel.rotation.set(
+        -0.04 + this.lookSwayY * 0.28,
+        0.12 - this.lookSwayX * 0.28,
+        0.06 - bobX * 0.35,
+      );
+    }
+    this.muzzleFlash.position.x = side * 0.27;
+  }
+
   fireCurrentWeapon(fire, w, options = {}) {
     const dir = new THREE.Vector3();
     this.camera.getWorldDirection(dir);
-    // launch from the gun muzzle (right and below the eye), not the face
-    const right = new THREE.Vector3().crossVectors(dir, this.camera.up).normalize();
     const visualScale = this.world.characterVisualScale?.(this) || 1;
     const explicitHandSide = options.handSide === -1 || options.handSide === 1;
-    const handSide = explicitHandSide
-      ? options.handSide
-      : this.weapon === 'blaster' && this.dualBlaster
-        ? (this._dualBlasterNextLeft ? -1 : 1)
-        : 1;
-    if (this.weapon === 'blaster' && this.dualBlaster && !explicitHandSide) {
-      this._dualBlasterNextLeft = !this._dualBlasterNextLeft;
-    }
-    const origin = this.camera.position.clone()
-      .addScaledVector(dir, 1.1 * visualScale)
-      .addScaledVector(right, handSide * 0.18 * visualScale)
-      .addScaledVector(this.camera.up, -0.22 * visualScale);
+    const dual = this.weapon === 'blaster' && this.dualBlaster;
+    const secondary = dual && (explicitHandSide ? options.handSide === -1 : this._dualBlasterNextLeft);
+    const handSide = secondary ? -1 : this.mainHandSide;
+    if (dual && !explicitHandSide) this._dualBlasterNextLeft = !secondary;
     const xrAim = options.xrAim || this.xrAim;
     if (xrAim) {
       this.xrAim = xrAim;
       dir.copy(xrAim.dir);
-      origin.copy(this.pos).addScaledVector(this.up, this.eyeHeight * visualScale);
-      origin.add(new THREE.Vector3(xrAim.muzzle.x, xrAim.muzzle.y, xrAim.muzzle.z));
     }
-    fire(this, origin, dir, this.weapon);
+    const { origin, offset } = playerShot(this.world,this.pos,this.up,dir,handSide,visualScale,xrAim?.muzzle,w.beam);
+    fire(this, origin, dir, this.weapon, offset, handSide);
     if (this.weapon !== 'blaster') this.ammo[this.weapon]--;
+    else (secondary ? this.leftDrum : this.mainDrum).rotation.z -= Math.PI / 3;
     // Warmup weapons pay their entire firing delay before the shot releases.
     if (options.independentHand) {
       this.xrHandCooldown[handSide < 0 ? 'left' : 'right'] = w.warmup ? 0 : 1 / w.rof;
     } else {
-      const cadence = this.weapon === 'blaster' && this.dualBlaster ? 2 : 1;
+      const cadence = dual ? 2 : 1;
       this.cooldown = w.warmup ? 0 : 1 / (w.rof * cadence);
     }
     const feel = WEAPON_FEEL[this.weapon] || WEAPON_FEEL.blaster;
-    if (handSide < 0) this.leftRecoil = Math.min(2.2, this.leftRecoil + feel.recoil);
+    if (secondary) this.leftRecoil = Math.min(2.2, this.leftRecoil + feel.recoil);
     else this.recoil = Math.min(2.2, this.recoil + feel.recoil);
     this.cameraKick = Math.min(0.035, this.cameraKick + feel.camera);
-    if (handSide < 0) this.leftMuzzleT = 0.065;
+    if (secondary) this.leftMuzzleT = 0.065;
     else this.muzzleT = 0.065;
     this.muzzleStrength = feel.flash;
     if (this.weapon !== 'blaster' && this.ammo[this.weapon] <= 0) {
@@ -440,6 +494,7 @@ export class Player {
 
   update(dt, fire) {
     if (!this.alive) {
+      this.muzzleFlash.material.opacity = this.leftMuzzleFlash.material.opacity = 0;
       this.detachGrapple();
       this.cancelWeaponWarmup();
       updateWeaponWarmupVisual(this.vmWeapons.whomper, -1);
@@ -455,7 +510,6 @@ export class Player {
     }
     if (this.world.escher) this._moveEscher(dt);
     else this._moveNormal(dt);
-    this._syncGrappleVisual();
 
     // Firing
     this.cooldown -= dt;
@@ -501,11 +555,16 @@ export class Player {
     // Layered viewmodel response: locomotion, look inertia, equip dip, weapon kick.
     const feel = WEAPON_FEEL[this.weapon] || WEAPON_FEEL.blaster;
     this.recoil *= Math.exp(-feel.return * dt);
+    if (this.weapon === 'blaster') {
+      this.mainDrum.rotation.z *= Math.exp(-17 * dt);
+      this.leftDrum.rotation.z *= Math.exp(-17 * dt);
+    }
     this.leftRecoil *= Math.exp(-feel.return * dt);
     this.cameraKick *= Math.exp(-18 * dt);
     this.equipT *= Math.exp(-8.5 * dt);
-    this.lookSwayX *= Math.exp(-10 * dt);
-    this.lookSwayY *= Math.exp(-10 * dt);
+    const settle = Math.exp(-27 * dt);
+    this.lookSwayX *= settle;
+    this.lookSwayY *= settle;
     const now = performance.now();
     const warming = this.warmupWeapon === this.weapon && !!w.warmup;
     updateWeaponWarmupVisual(
@@ -521,40 +580,9 @@ export class Player {
     const underwater = inWater && this.pos.y + this.eyeHeight < water.surfaceY - 0.1;
     const wading = inWater && this.grounded && !underwater;
     const moving = (this.grounded || inWater) ? (this._speedRatio || 0) : 0;
-    const bobY = Math.sin(now * 0.012) * moving * 0.012;
+    const bobY = Math.sin(now * 0.012) * moving * 0.012 - this.dash.remaining * .42;
     const bobX = Math.cos(now * 0.006) * moving * 0.008;
-    this.viewmodel.position.set(
-      0.3 + bobX - this.lookSwayX * 0.7,
-      -0.28 + bobY - this.equipT * 0.2 + this.lookSwayY * 0.35,
-      -0.6 + this.recoil * 0.082,
-    );
-    this.viewmodel.rotation.set(
-      this.recoil * 0.22 + this.lookSwayY,
-      0.06 - this.lookSwayX,
-      this.equipT * 0.12 - bobX * 0.8,
-    );
-    this.dualBlasterViewmodel.position.set(
-      -0.3 - bobX - this.lookSwayX * 0.7,
-      -0.28 + bobY - this.equipT * 0.2 + this.lookSwayY * 0.35,
-      -0.6 + this.leftRecoil * 0.082,
-    );
-    this.dualBlasterViewmodel.rotation.set(
-      this.leftRecoil * 0.22 + this.lookSwayY,
-      -0.06 - this.lookSwayX,
-      -this.equipT * 0.12 + bobX * 0.8,
-    );
-    if (this.grappleViewmodel) {
-      this.grappleViewmodel.position.set(
-        -0.37 - bobX * 0.7 - this.lookSwayX * 0.24,
-        -0.28 + bobY * 0.7 + this.lookSwayY * 0.18,
-        -0.68,
-      );
-      this.grappleViewmodel.rotation.set(
-        -0.04 + this.lookSwayY * 0.28,
-        -0.12 - this.lookSwayX * 0.28,
-        -0.06 + bobX * 0.35,
-      );
-    }
+    this.syncHandPose(bobX, bobY);
     if (this.horseViewmodel) {
       const gait = this.galloping ? 0.019 : 0.013;
       const stride = Math.sin(now * (this.galloping ? 0.021 : 0.013)) * moving;
@@ -570,13 +598,14 @@ export class Player {
       );
     }
     if (!this.vrActive) this.camera.rotateX(this.cameraKick);
+    if (this.grappleAttached) this._syncGrappleVisual();
 
     this.muzzleT = Math.max(0, this.muzzleT - dt);
     const flash = this.muzzleT > 0 ? this.muzzleT / 0.065 : 0;
     this.muzzleFlash.material.opacity = flash * 0.82;
     const flashScale = flash * 0.24 * (this.muzzleStrength || 1);
     this.muzzleFlash.scale.set(flashScale * 1.35, flashScale, 1);
-    this.muzzleFlash.material.rotation = now * 0.018;
+    this.muzzleFlash.material.rotation = this.mainHandSide * now * 0.018;
     this.leftMuzzleT = Math.max(0, this.leftMuzzleT - dt);
     const leftFlash = this.leftMuzzleT > 0 ? this.leftMuzzleT / 0.065 : 0;
     this.leftMuzzleFlash.material.opacity = leftFlash * 0.82;
@@ -592,7 +621,7 @@ export class Player {
       const stepLength = wading ? 2.7 : 3.25;
       if (this.stepDistance >= stepLength) {
         this.stepDistance %= stepLength;
-        sfx(wading ? 'splashstep' : 'footstep');
+        stepSound(wading);
       }
     } else if (!canStep) {
       this.stepDistance = Math.min(this.stepDistance, 2.2);
@@ -695,6 +724,7 @@ export class Player {
     if (hs > cap) { this.vel.x *= cap / hs; this.vel.z *= cap / hs; }
     this._speedRatio = Math.min(hs / speed, 1);
 
+    if (this._canalLaunch && this.vel.y <= 0) this._canalLaunch = false;
     const vine = env.vine;
     const waterfall = env.waterfall;
     const water = env.water;
@@ -715,7 +745,7 @@ export class Player {
       this.jumpBuffer = 0;
       this.wantJump = false;
       this.coyote = 0;
-    } else if (water) {
+    } else if (water && !(this._canalLaunch && this.vel.y > this.world.jumpVel)) {
       this._applyWaterMotion(water, dt, speed);
       this.jumpBuffer = 0;
       this.wantJump = false;
@@ -738,6 +768,8 @@ export class Player {
 
     if (this.grapple && !paralyzed && !waterfall) applyGrapplePull(this, dt);
 
+    if (this.dash.step(dt, this.up, wl > 0 ? wx : -sin, 0, wl > 0 ? wz : -cos,
+      moveScale * (water ? .64 : 1), paralyzed || vine || waterfall || env.lava || this.world.mounted)) sfx('zip');
     this.grounded = moveCharacter(this, this.world, dt);
     if (this.grounded) this._airJumped = false;
     this.coyote = this.grounded ? 0.14 : Math.max(0, this.coyote - dt);
@@ -746,9 +778,7 @@ export class Player {
     const visualScale = this.world.characterVisualScale?.(this) || 1;
     const targetEyeY = this.pos.y + this.eyeHeight * visualScale;
     this.camera.position.set(this.pos.x, this._suspendedCameraY(targetEyeY, dt), this.pos.z);
-    this.camera.rotation.set(0, 0, 0);
-    this.camera.rotateY(this.yaw);
-    this.camera.rotateX(this.pitch);
+    this._faceAim();
   }
 
   /* ---- PRISM RUN: walk on any surface. Gravity pulls toward the nearest
@@ -805,6 +835,8 @@ export class Player {
       if (nf && nf.dot(this.up) < 0.99) this.up.copy(nf);
     }
 
+    const direction = wl > 0 ? want : fwd;
+    if (this.dash.step(dt, up, direction.x, direction.y, direction.z, moveScale, false)) sfx('zip');
     this.grounded = moveCharacterUp(this, this.world, dt, this._nrm);
     const climbed = this.grounded && this._climb();
     if (!climbed && wasGrounded && !jumped && this._wrapBeamEdge(beforeMove)) this.grounded = true;
@@ -822,12 +854,8 @@ export class Player {
     }
     this._camSnap = false;
     this.frameFwd.addScaledVector(this.frameUp, -this.frameFwd.dot(this.frameUp)).normalize();
-    const cRight = new THREE.Vector3().crossVectors(this.frameFwd, this.frameUp).normalize();
-    const look = this.frameFwd.clone().applyAxisAngle(cRight, this.pitch);
-    const eye = this.pos.clone().addScaledVector(up, this.eyeHeight);
-    this.camera.up.copy(this.frameUp);
-    this.camera.position.copy(eye);
-    this.camera.lookAt(eye.add(look));
+    this.camera.position.copy(this.pos).addScaledVector(up, this.eyeHeight);
+    this._faceAim();
   }
 
   _waterSpeedMult() {

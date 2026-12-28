@@ -1,4 +1,4 @@
-import { buildHorseVisual } from './horse-visual.js';
+import { buildHorseVisual, ride } from './horse-visual.js';
 import * as THREE from 'three';
 import { VRUI } from './vr-ui.js';
 import { buildBlaster, WEAPONS, updateWeaponWarmupVisual } from './weapons.js';
@@ -39,7 +39,7 @@ export class VRControls {
     this.leftGun = new THREE.Group();
     this.leftGun.position.set(0, -0.025, -0.12);
     this.leftGun.scale.setScalar(0.42);
-    this.leftBlaster = buildBlaster('blaster');
+    this.leftBlaster = buildBlaster('blaster', true);
     this.leftGun.add(this.leftBlaster);
     this.horse = null;
     this.horseLegs = [];
@@ -221,9 +221,7 @@ export class VRControls {
     this.horse.rotation.set(0, player.horseHeading - this.heading + Math.PI, 0);
     const pace = Math.min(1, Math.hypot(player.vel.x, player.vel.z) / 5);
     const gait = performance.now() * (player.galloping ? 0.021 : 0.013);
-    for (const leg of this.horseLegs) {
-      leg.rotation.x = Math.sin(gait + leg.userData.gaitPhase) * 0.48 * pace;
-    }
+    ride(this.horse,this.horseLegs,gait,pace);
     this.horse.position.y += Math.abs(Math.sin(gait * 2)) * 0.035 * pace * scale;
     this.horse.visible = player.alive && !this.paused && !game.over;
   }
@@ -318,6 +316,7 @@ export class VRControls {
     player.setMoveInput(enabled ? stick.x : 0, enabled ? -stick.y : 0);
     player.keys.Space = enabled && rb.jump;
     player.keys.ShiftLeft = enabled && lb.grip;
+    if (enabled && lb.grip && !this.previous.grip && !player.world.mounted) player.dash.pending = true;
     if (enabled && rb.jump && !this.previous.jump) player.wantJump = true;
     if (enabled && lb.jump && !this.previous.weapon) player.cycleWeapon(1);
     const rightAim = this.controllerAim(right, player);
@@ -365,7 +364,7 @@ export class VRControls {
     this.leftGun.position.z = -0.12 + player.leftRecoil * 0.025;
     this.leftGun.rotation.x = player.leftRecoil * 0.05;
     if (!this.models[player.weapon]) {
-      this.models[player.weapon] = buildBlaster(player.weapon);
+      this.models[player.weapon] = buildBlaster(player.weapon, true);
       this.gun.add(this.models[player.weapon]);
     }
     for (const [id, model] of Object.entries(this.models)) {
@@ -388,7 +387,7 @@ export class VRControls {
       confirm: !pausePressed && rb.jump && !this.previous.jump,
       axis: rightStick.y,
     });
-    this.previous = { jump: rb.jump, fire: rb.fire, weapon: lb.jump, grapple: lb.fire, pause: rb.secondary, center: lb.secondary };
+    this.previous = { grip: lb.grip, jump: rb.jump, fire: rb.fire, weapon: lb.jump, grapple: lb.fire, pause: rb.secondary, center: lb.secondary };
     if (action === 'resume') this.setPaused(false);
     if (action === 'atrium') {
       this.setPaused(false);

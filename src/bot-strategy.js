@@ -3,6 +3,13 @@
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
+export function leadTarget(point, origin, velocity, weapon, gravity) {
+  if (!(weapon.speed > 0)) return;
+  const time = Math.min(1.45, origin.distanceTo(point) / weapon.speed);
+  if (velocity) point.addScaledVector(velocity, time * .4);
+  if (weapon.gravity) point.y += gravity * .4 * time * time;
+}
+
 export function effectiveHealth(character) {
   return Math.max(0, Number(character?.hp) || 0) + Math.max(0, Number(character?.shield) || 0);
 }

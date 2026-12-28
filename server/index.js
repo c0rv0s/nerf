@@ -1,13 +1,17 @@
+import { newJackpot, restoreJackpot, packJackpot } from '../src/pinball.js';
 import { boundedVRMuzzle } from '../src/vr-input.js';
-import { unpackInput } from '../src/net-codec.js';
+import { unpackInput, SnapshotDeltaDecoder, SnapshotDeltaEncoder } from '../src/net-codec.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import {
-  DEFAULT_MAP_PLAYER_LIMIT, mapPlayerLimit, RED_ROCK_RANGE_BOUNDS,
+  DEFAULT_MAP_PLAYER_LIMIT, mapPlayerLimit, LOBBY_MAPS as MAPS, mapMatchTime,
   SANCTUM_PORTALS, WEAPON_IDS, WORLD_EVENT_IDS,
 } from '../src/map-rules.js';
 
@@ -41,7 +45,7 @@ const envSeconds = (name, fallback) => {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value > 0 ? value : fallback;
 };
-const MATCH_TIME = envSeconds('MATCH_TIME', 5 * 60);
+const matchSeconds = map => envSeconds('MATCH_TIME', mapMatchTime(map.id));
 const VOTE_TIME = envSeconds('VOTE_TIME', 10);
 const PODIUM_TIME = envSeconds('PODIUM_TIME', 15);
 const MAX_LOBBIES = 5;
@@ -78,45 +82,14 @@ const MODES = ['ffa', 'tdm'];
 const DEFAULT_MODE = 'ffa';
 const TEAM_COLORS = { blue: '#5cb3ff', red: '#ff5c5c' };
 const PROFANITY = /\b(?:asshole|bastard|bitch|bullshit|cock|cunt|damn|dick|fuck(?:er|ing)?|motherfucker|nigg(?:er|a)|piss|shit|slut|wanker|whore)\b/gi;
-const MAPS = [
-  { id: 'orrery', name: 'THE ORRERY', bounds: 65, spawns: [[-50,.1,10],[-50,.1,-10],[-46,.1,0],[-14,10.1,-8],[50,.1,10],[50,.1,-10],[46,.1,0],[14,10.1,8],[10,.1,51],[-8,.1,-52],[0,10.1,44.5],[0,10.1,-44.5]] },
-  { id: 'arena', name: 'BLAST COMPLEX', bounds: 62, spawns: [[-22, 0.1, -22], [22, 0.1, 22], [-22, 0.1, 22], [22, 0.1, -22], [0, 0.1, -30], [0, 0.1, 30], [-30, 0.1, 0], [30, 0.1, 0]] },
-  { id: 'fortress', name: 'FORTRESS FALLS', bounds: 77, spawns: [[-60, 0.1, 30], [60, 0.1, -30], [-60, 0.1, -30], [60, 0.1, 30], [0, 0.1, -40], [0, 0.1, 42], [-30, 0.1, -40], [30, 0.1, 40], [-40, 0.1, 0], [40, 0.1, 0], [-72, 0.1, 8], [72, 0.1, 8]] },
-  { id: 'oldwest', name: 'RED ROCK RANGE', bounds: { x: RED_ROCK_RANGE_BOUNDS.halfX, z: RED_ROCK_RANGE_BOUNDS.halfZ }, spawns: [[-190, 0.1, -108], [190, 0.1, 108], [-190, 0.1, 108], [190, 0.1, -108], [0, 0.1, -152], [0, 0.1, 152], [-172, 0.1, 0], [172, 0.1, 0]] },
-  { id: 'asteroids', name: 'ASTEROID BELT', bounds: 90, spawns: [[-75, 14.2, 0], [75, 14.2, 0], [0, 12.4, -48], [-5.5, 2.4, 44], [-40, 8.4, -18], [40, 8.4, 18], [-44, 13.4, -46], [44, 0.4, 46], [-8, 9.3, -2]] },
-  // Mirrors buildCanopy's FFA pool. The previous corner coordinates were
-  // inside the solid tree trunks, so the authoritative multiplayer snapshot
-  // could repeatedly snap players into scenery.
-  { id: 'canopy', name: 'CANOPY', bounds: 78, spawns: [[-32, 10.2, -40], [32, 10.2, 40], [0, 8.2, -7], [-68, 0.1, 25], [68, 0.1, -25], [
-    -40, 20.2, 40], [40, 20.2, -40], [8, 10.2, 45], [-8, 10.2, -45], [-34, 0.1, -30], [34, 0.1, -30], [-34, 0.1, 30], [34, 0.1, 30]] },
-  { id: 'mycelium', name: 'MYCELIUM GROVE', bounds: 82, spawns: [
-    [-72, 0.1, 55], [-72, 2.3, -25], [-34.2, 7.2, -5], [-10, 10.2, -66],
-    [72, 0.1, 55], [72, 0.1, -25], [34.2, 7.2, -4], [10, 10.2, -66],
-    [0, 0.1, 63], [0, 0.1, 18], [3.1, 8.2, 8], [3.1, 15.2, 8],
-    [-4, 0.25, -66], [-52, 10.3, 43],
-  ] },
-  { id: 'city', name: 'NEON HEIGHTS', bounds: 86, spawns: [[-58, 12.2, -35], [32, 18.2, 34], [64, 10.2, 30], [0, 0.1, -56], [0, 0.1, 56], [-40, 0.1, 0], [52, 0.1, 0], [-18, 20.2, -42], [-21, 8.2, 32], [-64, 24.2, 39], [8, 10.2, 5.3], [24, 28.2, -43]] },
-  { id: 'sanctum', name: 'THE LABYRINTH', bounds: 64, spawns: [[-32, 0.1, -32], [32, 0.1, 32], [-32, 0.1, 32], [32, 0.1, -32], [0, 0.1, -40], [0, 0.1, 40], [-40, 0.1, 0], [40, 0.1, 0]] },
-  { id: 'tidebreaker', name: 'TIDEBREAKER', bounds: 82, spawns: [[-50, 14.2, -8], [-50, 14.2, 8], [-35, 8.2, -34], [-12, 8.2, 34], [18, 8.2, -34], [38, 8.2, 34], [49, 8.2, -18], [49, 8.2, 18]] },
-  // Bounds extend beyond the 120m shark line so authoritative multiplayer
-  // movement reaches the hazard instead of being clamped just before it.
-  { id: 'reef', name: 'SUNKEN REEF', secret: true, bounds: 150, spawns: [
-    [-72, -27.33, -24], [72, -35.86, 24], [-52, -39.88, 43], [50, -36.36, -44],
-    [-20, -34.86, -66], [23, -36.80, 67], [-13, -30.96, 15], [18, -37.67, -16],
-    [-47, -19.31, -19], [39, -22.03, 30], [0, -29.78, 54], [4, -25.57, -54],
-  ] },
-  { id: 'prism', name: 'PRISM RUN', secret: true, bounds: 44, spawns: [[-20, 0.1, -20], [20, 0.1, 20], [-20, 0.1, 20], [20, 0.1, -20], [0, 0.1, -25], [0, 0.1, 25], [-25, 0.1, 0], [25, 0.1, 0]] },
-  { id: 'bloom', name: 'INFINITE BLOOM', secret: true, bounds: 48, spawns: [[-24, 0.1, -24], [24, 0.1, 24], [-24, 0.1, 24], [24, 0.1, -24], [0, 0.1, -27], [0, 0.1, 27], [-27, 0.1, 0], [27, 0.1, 0]] },
-  // Mirrors buildSolarFlare FFA spawns. Bounds cover the sunward wing tip (~x97 / z-61).
-  { id: 'solar', name: 'SOLAR FLARE', secret: true, bounds: 110, spawns: [[-8, 0.1, -8], [-8, 0.1, 3], [-11, 7.4, 8], [30, 0.1, 20], [33, 0.1, 31], [49, 7.4, 6], [0, 0.1, 5], [5, 7.4, -8], [75, 7.5, 8]] },
-  { id: 'olympus', name: 'OLYMPUS MONS', secret: true, bounds: 430, spawns: [[-18, 60.6, 32], [18, 60.6, 32], [-52, 60.6, 38], [52, 60.6, 38], [-44, 60.6, -14], [44, 60.6, -14], [-15, 60.6, -52], [15, 60.6, -52], [-44, 74.6, 20], [44, 74.6, 20], [-20, 90.6, 26], [20, 90.6, 26]] },
-];
-const LEADERBOARD_MAP_IDS = new Set([...MAPS.map(map => map.id), 'olympus']);
+const LEADERBOARD_MAP_IDS = new Set(MAPS.map(map => map.id));
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.svg': 'image/svg+xml',
   '.json': 'application/json; charset=utf-8',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.png': 'image/png',
@@ -275,6 +248,20 @@ function sendJson(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
+// Share compression work across concurrent cold starts. Revalidate on local edits.
+const gzipAsync = promisify(gzip);
+const encodedFiles = new Map();
+function compressedFile(path, tag) {
+  const cached = encodedFiles.get(path);
+  if (cached?.tag === tag) return cached.body;
+  const body = readFile(path).then(bytes => gzipAsync(bytes, { level: 5 }));
+  encodedFiles.set(path, { tag, body });
+  body.catch(() => {
+    if (encodedFiles.get(path)?.body === body) encodedFiles.delete(path);
+  });
+  return body;
+}
+
 async function serveRequest(req, res) {
   if (req.url === '/healthz') {
     sendJson(res, 200, {
@@ -345,25 +332,45 @@ async function serveRequest(req, res) {
     sendJson(res, 404, { error: 'Not found' });
     return;
   }
-  const pathname = url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname);
-  const file = normalize(pathname).replace(/^(\.\.[/\\])+/, '');
+  let file;
+  try {
+    file = normalize(url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname));
+  } catch {
+    res.writeHead(400).end();
+    return;
+  }
   const full = resolve(join(ROOT, file));
-  if (!full.startsWith(ROOT) || !existsSync(full) || !statSync(full).isFile()) {
+  const isPublic = /^\/(?:index\.html|manifest\.webmanifest|(?:src|assets|textures|music|tools|docs)\/.+)$/.test(file)
+    && !file.includes('/.') && !file.includes('\0');
+  const stat = isPublic && full.startsWith(ROOT + '/') && existsSync(full) && statSync(full);
+  if (!stat || !stat.isFile()) {
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('Not found');
     return;
   }
   const ext = extname(full).toLowerCase();
-  const size = statSync(full).size;
-  const cacheControl = file.endsWith('index.html') || ext === '.js' || file.startsWith('/textures/')
-    ? 'no-store'
-    : 'public, max-age=3600';
+  const size = stat.size;
+  const range = req.headers.range;
+  const compressible = size > 1024 && size <= 4 * 1024 * 1024 &&
+    ['.js', '.html', '.css', '.svg', '.json'].includes(ext);
+  const etag = `W/"${size.toString(16)}-${stat.mtimeMs.toString(16)}"`;
   const headers = {
     'content-type': MIME[ext] || 'application/octet-stream',
-    'cache-control': cacheControl,
+    'cache-control': 'public, no-cache',
     'accept-ranges': 'bytes',
+    etag,
   };
-  const range = req.headers.range;
+  if (compressible) headers.vary = 'Accept-Encoding';
+  if (req.headers['if-none-match'] === etag && !range) {
+    res.writeHead(304, headers).end();
+    return;
+  }
+  if (compressible && !range && /(?:^|,)\s*gzip\s*(?:;\s*q=(?!0(?:\.0*)?\s*(?:,|$))[0-9.]+)?\s*(?:,|$)/i.test(req.headers['accept-encoding'] || '')) {
+    const bytes = await compressedFile(full, etag);
+    res.writeHead(200, { ...headers, 'content-encoding': 'gzip', 'content-length': bytes.length });
+    res.end(req.method === 'HEAD' ? undefined : bytes);
+    return;
+  }
   if (range) {
     const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
     let start;
@@ -419,6 +426,7 @@ httpServer.on('upgrade', (req, socket) => {
     .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
     .digest('base64');
   socket.setNoDelay?.(true);
+  socket.setKeepAlive?.(true, 30000);
   socket.write([
     'HTTP/1.1 101 Switching Protocols',
     'Upgrade: websocket',
@@ -444,7 +452,7 @@ httpServer.on('upgrade', (req, socket) => {
   socket.on('end', () => disconnect(conn));
   socket.on('close', () => disconnect(conn));
   socket.on('error', () => disconnect(conn));
-  send(conn, { type: 'welcome', id: conn.id });
+  send(conn, { type: 'welcome', id: conn.id, compact: 1, serverTime: Date.now() });
 });
 
 function onData(conn, chunk) {
@@ -464,7 +472,8 @@ function onData(conn, chunk) {
       return;
     }
     const masked = (b1 & 0x80) !== 0;
-    if (!masked || conn.buffer.length < off + 4 + len) return;
+    if (!masked) return close(conn);
+    if (conn.buffer.length < off + 4 + len) return;
     const mask = conn.buffer.subarray(off, off + 4);
     off += 4;
     const payload = Buffer.alloc(len);
@@ -486,6 +495,13 @@ function onData(conn, chunk) {
 function frame(data) {
   const body = Buffer.from(JSON.stringify(data));
   if (body.length < 126) return Buffer.concat([Buffer.from([0x81, body.length]), body]);
+  if (body.length > 65535) {
+    const head = Buffer.alloc(10);
+    head[0] = 0x81;
+    head[1] = 127;
+    head.writeBigUInt64BE(BigInt(body.length), 2);
+    return Buffer.concat([head, body]);
+  }
   const head = Buffer.alloc(4);
   head[0] = 0x81;
   head[1] = 126;
@@ -493,20 +509,13 @@ function frame(data) {
   return Buffer.concat([head, body]);
 }
 
-function send(conn, data, { volatile = false } = {}) {
+function congested(conn) {
+  return conn.socket.writableNeedDrain || conn.socket.writableLength > MAX_OUTBOUND_STATE_BUFFER_BYTES;
+}
+
+function send(conn, data) {
   if (!conn.alive || conn.socket.destroyed) return false;
-  // Control and one-shot event messages must arrive, but a realtime state-only
-  // snapshot is obsolete as soon as a newer one exists. Letting those pile up
-  // in one slow TCP connection makes that guest watch increasingly old gameplay
-  // and can look exactly like a freeze. Drop only volatile state until drain.
-  if (volatile && (conn.socket.writableNeedDrain ||
-      conn.socket.writableLength > MAX_OUTBOUND_STATE_BUFFER_BYTES)) {
-    conn.droppedStateMessages = (conn.droppedStateMessages || 0) + 1;
-    return false;
-  }
-  // A false return from socket.write means the bytes were accepted into its
-  // queue and backpressure is now active; it does not mean the message failed.
-  conn.socket.write(frame(data));
+  conn.socket.write(Buffer.isBuffer(data) ? data : frame(data));
   return true;
 }
 
@@ -536,13 +545,33 @@ function handleMessage(conn, rawMsg) {
           : MAX_CONTROL_MESSAGES_PER_SECOND;
   if (!allowMessage(conn, msg.type, rateLimit)) return;
   if (msg.type === 'hello') {
+    conn.compact = msg.compact === 1;
     conn.name = cleanName(msg.name);
     conn.resumeToken = cleanResumeToken(msg.resumeToken);
-    const requestedLobbyId = String(msg.lobbyId || '');
-    if (requestedLobbyId && lobbies.has(requestedLobbyId)) joinLobby(conn, requestedLobbyId);
+    if (conn.lobbyId) return;
+    const requested = lobbies.get(String(msg.lobbyId || ''));
+    if (msg.createRoom === true) {
+      if ([...lobbies.values()].filter(l => l.humanCount() > 0).length >= MAX_LOBBIES) {
+        send(conn, { type: 'error', message: 'All rooms are busy. Try again in a minute.' });
+        return;
+      }
+      joinLobby(conn, createLobby(true).id);
+    } else if (msg.room) {
+      const code = String(msg.room).trim().toUpperCase();
+      const room = lobbies.get('room-' + code);
+      if (room?.roomCode === code) joinLobby(conn, room.id);
+      else send(conn, { type: 'error', message: 'Room not found. Check the code.' });
+    } else if (requested && !requested.roomCode) joinLobby(conn, requested.id);
     else autoJoin(conn);
   } else if (msg.type === 'joinLobby') {
-    joinLobby(conn, String(msg.lobbyId || ''));
+    const lobby = lobbies.get(String(msg.lobbyId || ''));
+    if (!lobby || lobby.roomCode || conn.lobbyId) return;
+    joinLobby(conn, lobby.id);
+  } else if (msg.type === 'startRoom') {
+    const lobby = lobbies.get(conn.lobbyId);
+    if (lobby?.roomCode && lobby.hostConnId === conn.id && lobby.phase === 'voting') {
+      setPhase(lobby, 'playing');
+    }
   } else if (msg.type === 'voteMap') {
     const lobby = lobbies.get(conn.lobbyId);
     const map = MAPS.find(m => m.id === msg.mapId);
@@ -622,7 +651,7 @@ function handleMessage(conn, rawMsg) {
       const host = connections.get(lobby.hostConnId);
       if (host) send(host, {
         type: 'remoteInput', authorityEpoch: lobby.authorityEpoch,
-        slotId: slot.id, name: slot.name, input,
+        slotId: slot.id, connId: conn.id, name: slot.name, input,
       });
     }
   } else if (msg.type === 'hostSnapshot') {
@@ -635,7 +664,17 @@ function handleMessage(conn, rawMsg) {
     const hostLoadingMs = firstSnapshotForAuthority
       ? Math.max(0, Date.now() - lobby.lastHostSnapshotAt)
       : 0;
-    const snap = sanitizeHostSnapshot(msg.snapshot, lobby, snapshotSeq);
+    let payload = msg.snapshot;
+    if (conn.compact && (payload?.t === 'sk' || payload?.t === 'sd')) {
+      if (payload.q !== snapshotSeq || payload.e !== authorityEpoch) return;
+      conn.decoder ||= new SnapshotDeltaDecoder();
+      payload = conn.decoder.decode(payload);
+      if (!payload) {
+        send(conn, { type: 'requestKeyframe', authorityEpoch });
+        return;
+      }
+    }
+    const snap = sanitizeHostSnapshot(payload, lobby, snapshotSeq);
     if (snap) {
       let phaseDeadlineAdjusted = false;
       if (firstSnapshotForAuthority && hostLoadingMs > 0) {
@@ -652,8 +691,15 @@ function handleMessage(conn, rawMsg) {
       // does not receive its own snapshots. Reuse the existing lobby metadata
       // message so the authority also keeps the full round clock after loading.
       if (phaseDeadlineAdjusted) broadcastLobbyMeta(lobby);
-      broadcastSnapshotExcept(lobby, snap, conn.id);
+      broadcastSnapshotExcept(lobby, snap, conn.id, Array.isArray(msg.direct) ? msg.direct.slice(0, SLOTS) : []);
     }
+  } else if (msg.type === 'requestRelay') {
+    const lobby = lobbies.get(conn.lobbyId);
+    if (!lobby || lobby.phase !== 'playing' || lobby.authorityEpoch !== msg.authorityEpoch) return;
+    const host = connections.get(lobby.hostConnId);
+    if (host && host !== conn) send(host, {
+      type: 'requestRelay', from: conn.id, authorityEpoch: lobby.authorityEpoch,
+    });
   } else if (msg.type === 'rtcSignal') {
     const lobby = lobbies.get(conn.lobbyId);
     if (!lobby || lobby.phase !== 'playing') return;
@@ -830,7 +876,7 @@ function pruneOverCapacityVotes(lobby) {
 
 function autoJoin(conn) {
   const active = [...lobbies.values()].filter(l =>
-    l.humanCount() > 0 && lobbyOccupiedSeats(l) < lobbyPlayerLimit(l));
+    !l.roomCode && l.humanCount() > 0 && lobbyOccupiedSeats(l) < lobbyPlayerLimit(l));
   const occupied = [...lobbies.values()].filter(l => l.humanCount() > 0);
   if (active.length <= 1) {
     if (!active[0] && occupied.length >= MAX_LOBBIES) {
@@ -843,11 +889,16 @@ function autoJoin(conn) {
   send(conn, { type: 'lobbyList', lobbies: lobbyList(), choose: true });
 }
 
-function createLobby() {
-  const id = `lobby-${nextLobbyNum++}`;
+function createLobby(privateRoom = false) {
+  let roomCode = '';
+  if (privateRoom) {
+    do { roomCode = randomUUID().slice(0, 8).toUpperCase(); }
+    while (lobbies.has('room-' + roomCode));
+  }
+  const id = privateRoom ? 'room-' + roomCode : `lobby-${nextLobbyNum++}`;
   const lobby = {
-    id,
-    label: `Lobby ${id.split('-')[1]}`,
+    id, roomCode,
+    label: privateRoom ? 'Private room' : `Lobby ${id.split('-')[1]}`,
     phase: 'voting',
     phaseEndsAt: Date.now() + VOTE_TIME * 1000,
     map: MAPS[0],
@@ -857,6 +908,7 @@ function createLobby() {
     latestRanked: null,
     latestScores: { blue: 0, red: 0 },
     latestSnapshot: null,
+    relayEncoder: new SnapshotDeltaEncoder(),
     lastHostSnapshotAt: Date.now(),
     authorityEpoch: 1,
     lastHostSnapshotSeq: -1,
@@ -999,6 +1051,10 @@ function joinLobby(conn, lobbyId) {
     broadcastLobbyMeta(lobby);
     return;
   }
+  if (lobby.roomCode && lobbyOccupiedSeats(lobby) >= lobbyPlayerLimit(lobby)) {
+    send(conn, { type: 'error', message: 'This room is full.' });
+    return;
+  }
   if (lobbyOccupiedSeats(lobby) >= lobbyPlayerLimit(lobby)) {
     const occupied = [...lobbies.values()].filter(l => l.humanCount() > 0);
     if (occupied.length < MAX_LOBBIES) lobby = createLobby();
@@ -1025,8 +1081,11 @@ function joinLobby(conn, lobbyId) {
 }
 
 function sendJoinedLobby(conn, lobby, resumed) {
+  conn.pendingStateKey = null;
+  conn.decoder?.reset();
   send(conn, {
     type: 'joinedLobby',
+    room: lobby.roomCode,
     lobbyId: lobby.id,
     slotId: conn.slotId,
     hostId: lobby.hostConnId,
@@ -1050,6 +1109,7 @@ function leaveLobby(conn, reserveForReconnect = false) {
   if (slot && reserveForReconnect && conn.resumeToken) reserveSlot(slot, conn, lobby);
   else if (slot) convertToBot(slot, lobby);
   lobby.votes.delete(conn.id);
+  lobby.modeVotes.delete(conn.id);
   if (lobby.hostConnId === conn.id) {
     const nextHost = [...connections.values()].find(c => c.lobbyId === lobby.id && c.id !== conn.id);
     setLobbyHost(lobby, nextHost?.id || null);
@@ -1121,7 +1181,7 @@ function startLobbyTimers(lobby) {
 }
 
 function lobbyList() {
-  return [...lobbies.values()].map(l => ({
+  return [...lobbies.values()].filter(l => !l.roomCode && l.humanCount()).map(l => ({
     id: l.id,
     label: l.label,
     humans: l.humanCount(),
@@ -1185,27 +1245,53 @@ function trimStateEvents(events, limit = MAX_PENDING_STATE_EVENTS) {
   return retained;
 }
 
-function broadcastSnapshotExcept(lobby, snap, exceptConnId) {
-  for (const conn of connections.values()) {
-    if (conn.lobbyId !== lobby.id || conn.id === exceptConnId) continue;
-    const stateKey = `${lobby.id}:${snap.authorityEpoch}`;
+function broadcastSnapshotExcept(lobby, snap, exceptConnId, direct) {
+  const guests = [];
+  const stateKey = lobby.id + ':' + snap.authorityEpoch;
+  let keyframe = false;
+  for (const slot of lobby.slots) {
+    if (!slot.connId || slot.connId === exceptConnId) continue;
+    const conn = connections.get(slot.connId);
+    if (!conn?.alive || conn.socket.destroyed) continue;
     if (conn.pendingStateKey !== stateKey) {
       conn.pendingStateKey = stateKey;
       conn.pendingStateEvents = [];
+      conn.needsBase = true;
     }
-    const pending = conn.pendingStateEvents || [];
-    const events = trimStateEvents([...pending, ...snap.events]);
-    const sent = send(conn, { type: 'snapshot', ...snap, events }, { volatile: true });
-    if (sent) {
-      conn.pendingStateEvents = [];
+    if (congested(conn)) {
+      const durable = snap.events.filter(event => event.type !== 'shot');
+      if (durable.length) {
+        conn.pendingStateEvents = trimStateEvents([
+          ...conn.pendingStateEvents,
+          ...durable.map(event => ({ ...event, sourceSeq: snap.seq })),
+        ]);
+      }
+      conn.needsBase = true;
       continue;
     }
-    // The latest state will replace this frame after drain. Preserve bounded
-    // non-tracer feedback, especially otherwise-unsnapshotted world events.
-    conn.pendingStateEvents = trimStateEvents([
-      ...pending,
-      ...snap.events.filter(event => event.type !== 'shot'),
-    ]);
+    if (conn.compact && conn.needsBase) keyframe = true;
+    guests.push(conn);
+  }
+  // Encode and frame once per wire format, even with a full room.
+  let packed, compactWire, legacyWire;
+  for (const conn of guests) {
+    const backlog = conn.pendingStateEvents;
+    let wire;
+    if (conn.compact) {
+      packed ||= lobby.relayEncoder.encode(snap, keyframe);
+      // Keep the relay base warm without duplicating every direct movement frame.
+      if (packed.t === 'sd' && !backlog.length && direct.includes(conn.slotId) &&
+          snap.tick - conn.lastRelayAt < 475 && !snap.events.some(e => e.type !== 'shot')) continue;
+      conn.lastRelayAt = snap.tick;
+      wire = backlog.length ? frame({ ...packed, recovered: backlog }) : compactWire ||= frame(packed);
+    } else {
+      wire = backlog.length
+        ? frame({ type: 'snapshot', ...snap, events: trimStateEvents([...backlog, ...snap.events]) })
+        : legacyWire ||= frame({ type: 'snapshot', ...snap });
+    }
+    send(conn, wire);
+    conn.needsBase = false;
+    if (backlog.length) conn.pendingStateEvents = [];
   }
 }
 
@@ -1305,7 +1391,7 @@ function setPhase(lobby, phase) {
   } else if (phase === 'playing') {
     lobby.map = chooseVotedMap(lobby);
     lobby.mode = chooseVotedMode(lobby);
-    lobby.phaseEndsAt = now + MATCH_TIME * 1000;
+    lobby.phaseEndsAt = now + matchSeconds(lobby.map) * 1000;
     lobby.latestRanked = null;
     lobby.latestScores = { blue: 0, red: 0 };
     lobby.latestSnapshot = null;
@@ -1381,7 +1467,7 @@ function chooseSpawn(map, previousIndex = null, usedIndices = null, priorCycle =
 function tickLobby(lobby) {
   if (!lobbies.has(lobby.id) || lobby.humanCount() === 0) return;
   const now = Date.now();
-  const dt = Math.min(0.1, (now - lobby.lastTick) / 1000);
+  if (lobby.roomCode && lobby.phase === 'voting') return;
   lobby.lastTick = now;
   if (lobby.phase === 'playing') promoteHostIfStale(lobby, now);
   if (now >= lobby.phaseEndsAt) {
@@ -1532,8 +1618,11 @@ function sanitizeHostSnapshot(snapshot, lobby, snapshotSeq) {
   const drops = Array.isArray(snapshot.drops) ? snapshot.drops.slice(0, 32).map(d => sanitizeDrop(d, lobby)).filter(Boolean) : [];
   const pickups = sanitizePickupStates(snapshot.pickups);
   const targetCooldowns = sanitizeTargetCooldowns(snapshot.targetCooldowns);
-  const worldTime = Math.max(0, Math.min(MATCH_TIME + 60, finite(snapshot.worldTime, 0)));
+  const worldTime = Math.max(0, Math.min(matchSeconds(lobby.map) + 60, finite(snapshot.worldTime, 0)));
+  const jackpot = lobby.map.id === 'pinball' && snapshot.jackpot ? newJackpot() : null;
+  if (jackpot) restoreJackpot(jackpot, snapshot.jackpot);
   return {
+    ...(jackpot && { jackpot: packJackpot(jackpot) }),
     tick: receivedAt,
     sampledAt,
     authorityEpoch: lobby.authorityEpoch,
@@ -1822,7 +1911,7 @@ function rand(a, b) {
   return a + Math.random() * (b - a);
 }
 
-httpServer.listen(PORT, () => {
+httpServer.listen(PORT, process.env.BIND_ADDRESS, () => {
   console.log(`NERF Arena server listening on :${PORT}`);
 });
 

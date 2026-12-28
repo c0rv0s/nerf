@@ -9,11 +9,13 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Nerf Arena">
+<link rel="preload" href="./assets/arena-rush.webp" as="image" fetchpriority="high">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./assets/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="./assets/favicon-32.png" sizes="32x32">
 <link rel="icon" type="image/png" href="./assets/icon-192.png" sizes="192x192">
 <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
+<link rel="preload" href="./assets/fonts/kanit-latin-900-italic.woff2" as="font" type="font/woff2" crossorigin>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   html,body { width:100%; height:100%; overflow:hidden; background:#0a0a14;
@@ -226,8 +228,7 @@
     #matchtransition,.matchtransition-copy,#matchtransition::before,#matchtransition::after { transition-duration:.01ms; }
     #matchtransition.switching .matchtransition-vignette::after { animation:none; }
   }
-  #pausevolume { display:none; position:absolute; left:50%; bottom:17%; transform:translateX(-50%);
-    width:min(720px,90vw); padding:12px 16px; cursor:default; }
+  #pausevolume { display:none; cursor:default; }
   .pause-settings-grid { display:grid; grid-template-columns:1.1fr .9fr; gap:22px; }
   .settingshead { margin-bottom:10px; color:#ffd23c; font-family:Arial,sans-serif;
     font-size:12px; font-weight:900; letter-spacing:1.5px; text-transform:uppercase; }
@@ -247,45 +248,10 @@
   #graphicsdetail { margin-top:11px; color:#9fb0c8; font:700 10px/1.45 var(--body,Arial,sans-serif);
     letter-spacing:.7px; text-transform:uppercase; }
 
-  /* ---------- MENU ---------- */
-  #menu { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center;
-    justify-content:center; gap:26px;
-    background:radial-gradient(ellipse at 50% 30%, #1c2450 0%, #0a0a14 70%); color:#fff; }
-  #menu h1 { font-size:56px; letter-spacing:3px; color:#ffd23c;
-    text-shadow:0 4px 0 #c8461e, 0 8px 24px rgba(0,0,0,.6); transform:skewX(-6deg); }
-  #menu h1 span { color:#5cb3ff; }
-  #menu .sub { color:#9fb0ff; font-family:Arial,sans-serif; font-weight:bold; margin-top:-16px; }
-  #modes { display:flex; gap:12px; }
-  .modebtn { font:inherit; font-size:15px; letter-spacing:1px; padding:10px 22px; border-radius:10px;
-    cursor:pointer; background:#141a38; color:#8892c0; border:3px solid #2a3468; }
-  .modebtn:hover { border-color:#5cb3ff; color:#cdd6ff; }
-  .modebtn.active { background:#c8461e; color:#fff; border-color:#ffd23c; }
-  #maps { display:flex; gap:18px; flex-wrap:wrap; justify-content:center; max-width:96vw; }
-  .mapcard { width:230px; padding:0 0 14px; border-radius:14px; overflow:hidden; cursor:pointer;
-    background:#141a38; border:3px solid #2a3468; transition:transform .12s, border-color .12s; }
-  .mapcard:hover { transform:translateY(-6px) scale(1.02); border-color:#ffd23c; }
-  .mapthumb { height:110px; display:flex; align-items:center; justify-content:center; font-size:52px; }
-  .mapcard h2 { font-size:18px; margin:10px 14px 4px; color:#ffd23c; }
-  .mapcard p { font-size:12px; margin:0 14px; color:#aab; font-family:Arial,sans-serif;
-    font-weight:bold; line-height:1.5; }
-  #controls { font-family:Arial,sans-serif; font-weight:bold; font-size:13px; color:#8892c0;
-    text-align:center; line-height:1.8; }
-  #controls b { color:#dde; }
-
   #endscreen { position:fixed; inset:0; display:none; flex-direction:column; align-items:center;
     justify-content:center; gap:20px; background:linear-gradient(180deg,rgba(0,0,10,.48),rgba(0,0,10,.08) 34%,rgba(0,0,10,.52));
     color:#fff; z-index:5; pointer-events:none; opacity:0; transition:opacity .34s ease; }
   #endscreen.visible { opacity:1; }
-  #endtitle { position:absolute; top:5.2%; left:50%; transform:translateX(-50%);
-    width:min(94vw,980px); text-align:center; font-size:clamp(34px,6vw,70px);
-    text-shadow:0 5px 0 #1b1020,0 0 28px rgba(255,210,60,.38); }
-  #endstats { position:absolute; top:16%; left:50%; transform:translateX(-50%);
-    width:min(94vw,1080px); text-align:center; font-size:clamp(13px,2vw,18px);
-    color:#dfe7ff; font-family:Arial,sans-serif; font-weight:bold; text-shadow:0 2px 8px #000; }
-  #endawards { position:absolute; top:21%; left:50%; transform:translateX(-50%);
-    width:min(94vw,1040px); text-align:center; font-size:clamp(11px,1.6vw,14px);
-    color:#ffd23c; font-family:Arial,sans-serif; font-weight:900; letter-spacing:.8px;
-    text-transform:uppercase; text-shadow:0 2px 8px #000; }
   #highscoreform { position:absolute; left:50%; bottom:12%; transform:translateX(-50%);
     display:none; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px 10px;
     width:min(92vw,690px); padding:13px 16px; border:2px solid #ffd75e; border-radius:12px;
@@ -304,12 +270,6 @@
   .bigbtn { pointer-events:auto; font:inherit; font-size:20px; padding:12px 34px; border-radius:10px;
     border:3px solid #ffd23c; background:#c8461e; color:#fff; cursor:pointer; letter-spacing:1px; }
   .bigbtn:hover { background:#e85a28; }
-  #againbtn { position:absolute; left:50%; bottom:5%; transform:translateX(-50%); }
-  #endscorehint { position:absolute; left:50%; bottom:1.4%; transform:translateX(-50%);
-    width:min(92vw,760px); text-align:center; font-size:clamp(12px,1.7vw,16px);
-    color:#dfe7ff; font-family:Arial,sans-serif; font-weight:900; letter-spacing:.5px;
-    text-shadow:0 2px 8px #000; }
-
   /* ---------- ARENA PRESENTATION PASS ---------- */
   :root {
     --ink:#070b14; --panel:rgba(8,13,25,.82); --line:rgba(184,214,255,.22);
@@ -344,10 +304,6 @@
     clip-path:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,18px 100%,0 calc(100% - 18px)); }
   #health { left:22px; }
   #ammo { right:22px; }
-  #health::before,#ammo::before { position:absolute; top:7px; font:700 9px/1 var(--body);
-    letter-spacing:2.4px; text-transform:uppercase; color:var(--muted); }
-  #health::before { content:"VITALS"; left:20px; }
-  #ammo::before { content:"LOADOUT"; right:20px; }
   #healthnum,#ammonum { font-family:var(--display); font-variant-numeric:tabular-nums;
     line-height:.9; letter-spacing:.5px; text-shadow:0 3px 14px rgba(0,0,0,.42); }
   #healthnum { font-size:34px; color:var(--paper); }
@@ -401,20 +357,12 @@
   #scoreboard table { font:650 12px/1.35 var(--body); font-variant-numeric:tabular-nums; }
   #scoreboard td,#scoreboard th { padding:7px 10px; border-bottom:1px solid rgba(255,255,255,.07); }
   #scoreboard th { color:#8c9ab0; font-size:9px; letter-spacing:1.2px; }
-  #scoreboard.pause-scoreboard { --pause-board-top:clamp(18px,4vh,48px);
-    top:var(--pause-board-top); transform:translateX(-50%);
-    /* The pause title is centered in the viewport. Stop above that centerline
-       with a fixed breathing lane, then scroll the player rows internally. */
-    max-height:min(42vh,calc(50vh - var(--pause-board-top) - 60px)); overflow-y:auto; overflow-x:hidden;
-    overscroll-behavior:contain; scrollbar-gutter:stable; pointer-events:auto; }
   #scoreboard.pause-scoreboard th { position:sticky; top:0; z-index:1;
     background:#0a0c1e; box-shadow:0 1px rgba(255,255,255,.1); }
   #scoreboard.pause-scoreboard:focus-visible { outline:2px solid var(--cyan); outline-offset:3px; }
 
   #clickcatch { z-index:5; background:radial-gradient(ellipse at 50% 42%,rgba(13,22,39,.48),rgba(3,7,15,.88));
     font:400 clamp(25px,4vw,44px)/1 var(--display); letter-spacing:1.2px; text-shadow:0 4px 22px #000; }
-  #catchtitle { padding:12px 28px; border-top:1px solid rgba(255,200,69,.58); border-bottom:1px solid rgba(255,200,69,.28); }
-  #pausevolume { bottom:11%; width:min(720px,92vw); padding:16px 18px 18px; clip-path:none; }
   #pausevolume label { margin:12px 0 6px; color:#dbe7f8; font:750 10px/1 var(--body); letter-spacing:1.5px; }
   #pausevolume label:first-child { margin-top:0; }
   #pausevolume .settingshead + label { margin-top:0; }
@@ -430,9 +378,6 @@
 
   @media (max-width:720px) {
     .pause-settings-grid { grid-template-columns:1fr; gap:14px; }
-    #pausevolume { bottom:9%; max-height:43vh; overflow:auto; }
-    #scoreboard.pause-scoreboard { max-height:min(39vh,calc(100vh - 390px)); min-width:min(620px,96vw);
-      padding:16px 14px 18px; }
     #health,#ammo { min-width:172px; bottom:12px; padding:20px 13px 12px; }
     #health { left:10px; } #ammo { right:10px; }
     #healthnum { font-size:28px; } #ammonum { font-size:32px; }
@@ -487,8 +432,7 @@
     background:rgba(7,12,24,.72); color:#ffd65c; border-radius:3px;
     font:850 9px/1 var(--body); letter-spacing:1.2px; text-transform:uppercase; pointer-events:none; }
 
-  #installPrompt { position:fixed; z-index:30; left:50%; top:max(12px,env(safe-area-inset-top));
-    transform:translateX(-50%); display:flex; align-items:center; gap:9px;
+  #installPrompt { margin:20px auto 0; display:flex; align-items:center; gap:9px;
     width:min(92vw,520px); padding:9px 10px 9px 13px; border:1px solid rgba(255,213,90,.66);
     border-radius:5px; background:linear-gradient(135deg,rgba(20,31,51,.97),rgba(7,12,24,.97));
     box-shadow:0 10px 30px rgba(0,0,0,.38); color:#f5f8ff;
@@ -519,13 +463,6 @@
     top:max(66px,calc(env(safe-area-inset-top) + 56px)); }
   body.touch-capable #top3 { display:none !important; }
   body.touch-capable #killfeed { max-width:34vw; right:max(66px,calc(env(safe-area-inset-right) + 56px)); }
-  body.touch-capable #catchtitle { position:absolute; top:43%; left:50%; transform:translate(-50%,-50%);
-    width:92vw; }
-  body.touch-capable #pausevolume { bottom:max(46px,calc(env(safe-area-inset-bottom) + 38px));
-    width:min(620px,92vw); max-height:37vh; padding:10px 12px; overflow:auto; }
-  body.touch-capable #scoreboard.pause-scoreboard { top:max(8px,env(safe-area-inset-top));
-    min-width:min(620px,94vw); max-height:30vh; padding:12px 14px 14px; }
-  body.touch-capable #quitbtn { bottom:max(6px,env(safe-area-inset-bottom)) !important; }
   @media (orientation:portrait) and (pointer:coarse) {
     #rotateHint { display:block; }
     #mobileFire { bottom:max(90px,calc(env(safe-area-inset-bottom) + 68px)); }
@@ -533,10 +470,13 @@
     #mobileWeapon { bottom:max(168px,calc(env(safe-area-inset-bottom) + 146px)); }
   }
 </style>
+<link rel="stylesheet" href="./src/arcade.css">
+<link rel="modulepreload" href="./assets/vendor/three-r187.js">
 <script type="importmap">
 { "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+  "three": "./assets/vendor/three-r187.js",
+  "three/addons/environments/RoomEnvironment.js": "./assets/vendor/three-r187.js",
+  "three/addons/utils/BufferGeometryUtils.js": "./assets/vendor/three-r187.js"
 } }
 </script>
 </head>
@@ -569,6 +509,11 @@
   <div id="vignette"></div>
   <div id="crosshair"></div>
   <div id="hitmarker"></div>
+  <div id="danger" hidden></div>
+  <div id="jackpot" hidden>
+    <i id="bankarrow"></i><span id="bankname"></span><b id="banktime"></b>
+    <div id="bankfill"></div>
+  </div>
   <div id="scores" class="panel">
     <span class="teamscore" id="scoreBlue">0</span>
     <span id="timer">5:00</span>
@@ -581,7 +526,9 @@
   <div id="message"></div>
   <div id="awards"></div>
   <div id="health" class="panel">
-    <span id="healthnum">100</span><span id="shieldnum" style="color:#7fd0ff;font-size:16px;margin-left:8px"></span>
+    <svg viewBox="0 0 24 24" aria-label="Health"><path fill="#fff" d="M8 1h8v7h7v8h-7v7H8v-7H1V8h7z"/></svg>
+    <span id="healthnum">100</span><span id="shieldnum"></span>
+    <span id="dash"><b>Q</b><i>Dash</i></span>
     <div id="healthbar"><div id="healthfill"></div></div>
   </div>
   <div id="ammo" class="panel">
@@ -600,36 +547,40 @@
   <div id="mobileLookZone" class="mobile-touch-zone" aria-label="Aim touch surface"></div>
   <button id="mobileFire" class="mobile-action" type="button" aria-label="Fire" aria-pressed="false">Fire</button>
   <button id="mobileJump" class="mobile-action" type="button" aria-label="Jump or use jetpack" aria-pressed="false">Jump</button>
+  <button id="mobileDash" class="mobile-action" type="button" aria-pressed="false">Dash</button>
   <button id="mobileWeapon" class="mobile-action" type="button" aria-label="Switch weapon">Swap</button>
   <button id="mobileGrapple" class="mobile-action" type="button" aria-label="Fire or detach Canopy grapple" hidden>Grapple</button>
   <button id="mobilePause" class="mobile-action" type="button" aria-label="Pause">Ⅱ</button>
   <div id="rotateHint">Turn sideways for the full arena</div>
 </div>
 
-<aside id="installPrompt" hidden aria-label="Install Nerf Arena">
-  <span id="installMessage">Install for fullscreen play and quicker launches.</span>
-  <button id="installButton" type="button">INSTALL</button>
-  <button id="installDismiss" type="button" aria-label="Dismiss install suggestion">×</button>
-</aside>
 <aside id="updatePrompt" hidden role="status" aria-live="polite">
   Update ready · restarting when you return to the Atrium
 </aside>
 
-<div id="clickcatch" style="display:flex">
-  <div id="catchtitle">LOADING…</div>
+<div id="clickcatch">
+  <button id="catchtitle">Click to play</button>
+  <div id="pauseactions">
+    <button id="pauseprefs" class="square-key" aria-expanded="false" aria-controls="pausevolume">Settings</button>
+    <button id="invitebtn" class="square-key" hidden>Copy invite</button>
+    <button id="quitbtn" class="square-key" style="display:none">Back to Atrium</button>
+    <button id="titlebtn" class="square-key">Main menu</button>
+  </div>
   <div id="pausevolume" class="panel">
     <div class="pause-settings-grid">
       <section aria-label="Audio settings">
         <div class="settingshead">Audio</div>
         <label for="volumeslider"><span>Master</span><span id="volumevalue">100%</span></label>
         <input id="volumeslider" type="range" min="0" max="100" step="1" value="100">
-        <label for="effectsslider"><span>Effects</span><span id="effectsvalue">100%</span></label>
-        <input id="effectsslider" type="range" min="0" max="100" step="1" value="100">
+        <label for="effectsslider"><span>Effects</span><span id="effectsvalue">85%</span></label>
+        <input id="effectsslider" type="range" min="0" max="100" step="1" value="85">
+        <label for="voiceslider"><span>Announcer</span><span id="voicevalue">75%</span></label>
+        <input id="voiceslider" type="range" min="0" max="100" step="1" value="75">
         <label for="musicslider"><span>Music</span><span id="musicvalue">100%</span></label>
         <input id="musicslider" type="range" min="0" max="100" step="1" value="100">
-        <div class="trackrow">Now Playing: <span id="tracktitle">No track playing</span></div>
+        <div class="trackrow" hidden>Now playing · <span id="tracktitle"></span></div>
       </section>
-      <section aria-label="Graphics settings">
+      <section aria-label="Graphics and camera settings">
         <div class="settingshead">Graphics</div>
         <div class="graphicschoices" role="group" aria-label="Graphics quality">
           <button class="graphicsbtn active" type="button" data-graphics="auto">Auto</button>
@@ -638,41 +589,136 @@
           <button class="graphicsbtn" type="button" data-graphics="high">High</button>
         </div>
         <div id="graphicsdetail">Auto detecting hardware</div>
+        <div class="settingshead look-head">Look sensitivity
+          <button id="resetlook" type="button" aria-label="Reset look sensitivity">Reset</button>
+        </div>
+        <label for="mouselook"><span>Mouse</span><span id="mousepercent">100%</span></label>
+        <input id="mouselook" type="range" min="10" max="300" step="5" value="100">
+        <label for="touchlook"><span>Touch</span><span id="touchpercent">100%</span></label>
+        <input id="touchlook" type="range" min="10" max="300" step="5" value="100">
       </section>
     </div>
   </div>
-  <button class="bigbtn" id="quitbtn" style="display:none;font-size:15px;padding:9px 24px;position:absolute;bottom:6.5%;left:50%;transform:translateX(-50%)">BACK TO ATRIUM</button>
 </div>
 
-<div id="menu" style="display:none">
-  <h1>NERF <span>ARENA</span> BLAST REVIVAL</h1>
-  <div class="sub" id="menusub">FREE FOR ALL · 5 MINUTES</div>
-  <div id="modes">
-    <button class="modebtn active" data-mode="ffa">FREE FOR ALL</button>
-    <button class="modebtn" data-mode="tdm">TEAM DEATHMATCH</button>
-  </div>
-  <div id="maps"></div>
-  <div id="controls">
-    <b>WASD</b> move · <b>Mouse</b> aim/shoot · <b>Space</b> jump · <b>1–8</b>/<b>scroll</b> weapons · <b>Tab</b> scoreboard · <b>F</b> fullscreen · <b>T</b> chat (multiplayer)<br>
-    Frags drop <b style="color:#ffd23c">point orbs</b> — collect them before someone steals them
-    (1000 for the leader, down to 250). Grab the <b style="color:#ffd23c">GOLD</b> (3×) and
-    <b>SILVER</b> (2×) medals; hidden <b style="color:#ffd23c">★ stars</b> are +500!
-  </div>
-</div>
-
+<main id="menu">
+  <section class="start-grid" id="front">
+    <h1 aria-label="Nerf Arena Blast Revival">
+      <svg viewBox="0 0 550 287" aria-hidden="true" class="wordmark">
+        <defs>
+          <linearGradient id="silver" x2="0" y2="1">
+            <stop stop-color="white"/><stop offset=".43" stop-color="#fcfdff"/><stop offset=".52" stop-color="#8dc2ff"/><stop offset="1" stop-color="#fff"/>
+          </linearGradient>
+          <linearGradient id="sunburst" x2="0.12" y2="1">
+            <stop stop-color="#fff7aa"/><stop offset=".17" stop-color="#fff23c"/><stop offset=".52" stop-color="#ffcb07"/><stop offset=".53" stop-color="#ffb30c"/><stop offset="1" stop-color="#ff6906"/>
+          </linearGradient>
+          <text id="league" x="62" y="89" textLength="420" lengthAdjust="spacingAndGlyphs" font-size="90" letter-spacing="-2">NERF ARENA</text>
+          <text id="blastmark" x="24" y="207" textLength="493" lengthAdjust="spacingAndGlyphs" font-size="187" letter-spacing="-6">BLAST</text>
+        </defs>
+        <g transform="translate(3 13) rotate(-5 260 146) skewX(-5)" stroke-linejoin="round">
+          <path d="M20 99h69L8 81h110l22-43 310-1 46 43 66-6-55 42-31 93-117 34-341-12 54-20-62 1 52-25Z" fill="#0e0b31" stroke="#0e0b31" stroke-width="6"/>
+          <g fill="#22d8ff">
+            <path d="M7 115h194l-13 38H58L1 145l76-5zM30 164l112 2-7 23z"/>
+            <path d="M420 95l105-59-35 43 56-10-77 53z"/>
+          </g>
+          <path d="M469 112l70-15-49 26zM29 124l113 4-25-14zM24 211l189 3-75 13z" fill="#ff348c"/>
+          <g stroke="#0c092f" stroke-width="21" fill="#db4405">
+            <use href="#league" y="5"/><use href="#blastmark" y="9"/>
+          </g>
+          <use href="#league" fill="#4d62bb" y="5"/>
+          <use href="#league" fill="url(#silver)" stroke="#fff" stroke-width="1"/>
+          <use href="#blastmark" y="9" fill="#bf341c" stroke="#18082e" stroke-width="9"/>
+          <use href="#blastmark" y="5" fill="#ff4904" stroke="#fa4614" stroke-width="3"/>
+          <use href="#blastmark" fill="url(#sunburst)" stroke="#fff399" stroke-width="2.2"/>
+          <path d="M97 214l370-4-32 25 15 15-375-2 38-15z" fill="#ff1476" stroke="#12082e" stroke-width="7"/>
+          <text x="154" y="244" fill="#fff" font-size="43" letter-spacing="7" textLength="240" lengthAdjust="spacingAndGlyphs">REVIVAL</text>
+          <path d="M133 217l2 8 9 1-9 5-4 9-2-8-9-3 10-3zM419 217l2 8 9 1-9 5-4 9-2-8-9-3 10-3z" fill="#ffeb38"/>
+        </g>
+      </svg>
+    </h1>
+    <nav class="launch" aria-label="Play">
+      <button id="quick" class="launch-choice">
+        <svg viewBox="0 0 32 32"><path d="m9 4 19 12L9 28Z"/></svg>
+        Quick play
+        <svg viewBox="0 0 40 32" class="jets"><path d="M1 4h9l9 12-9 12H1l9-12zm15 0h9l9 12-9 12h-9l9-12z"/></svg>
+      </button>
+      <button id="choose" class="launch-choice">
+        <svg viewBox="0 0 32 32"><path d="M3 4h11v10H3zm15 0h11v10H18zM3 18h11v10H3zm15 0h11v10H18z"/></svg>
+        Choose arena
+      </button>
+      <button id="online" class="launch-choice">
+        <svg viewBox="0 0 32 32"><circle cx="12" cy="10" r="6"/><path d="M1 28v-3a11 8 0 0 1 22 0v3zm19-13a9 9 0 0 0 .5-10.5A5.5 5.5 0 1 1 20 15m2 2.4c6.5 0 9 4.1 9 7v2h-5c0-3.7-.8-6.5-4-9"/></svg>
+        Multiplayer
+      </button>
+      <button id="explore" class="launch-choice">
+        <svg viewBox="0 0 32 32"><path fill-rule="evenodd" d="M3 28V16C3-1 29-1 29 16v12h-6V16C23 5 9 5 9 16v12zm10 0 3-14 3 14z"/></svg>
+        Explore atrium
+      </button>
+    </nav>
+    <nav class="utilities" aria-label="Options">
+      <button id="settings">
+        <svg viewBox="0 0 24 24"><path d="M3 6h8m5 0h5M3 12h3m5 0h10M3 18h8m5 0h5"/><circle cx="13" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="13" cy="18" r="2"/></svg>Settings
+      </button>
+      <button id="guide">
+        <svg viewBox="0 0 24 24"><path d="M4 6h16l2 9.5Q22 22 16 16H8q-6 6-6-.5zM6 11h4m-2-2v4m7-1h.1m2.5-2h.1"/></svg>Controls
+      </button>
+    </nav>
+  </section>
+  <section class="cabinet" id="cabinet" hidden>
+    <div class="shelf">
+      <header><button id="back" class="square-key" aria-label="Back to title">←</button>
+        <h2 id="cabtitle"></h2>
+        <div id="modes" role="group" aria-label="Game mode" hidden>
+          <button class="modebtn" data-mode="ffa" aria-pressed="true">Free for all</button>
+          <button class="modebtn" data-mode="tdm" aria-pressed="false">Team deathmatch</button>
+        </div>
+      </header>
+      <div id="maps" hidden></div>
+      <div id="preferences" hidden>
+<aside id="installPrompt" hidden aria-label="Install Nerf Arena">
+  <span id="installMessage">Install for fullscreen play and quicker launches.</span>
+  <button id="installButton" type="button">INSTALL</button>
+  <button id="installDismiss" type="button" aria-label="Dismiss install suggestion">×</button>
+</aside>
+      </div>
+      <div id="controls" hidden>
+        <p>Grab the point orbs dropped by tagged players. Anyone can steal them. Highest score after five minutes wins.</p>
+        <dl>
+          <dt>Move</dt><dd>W A S D</dd>
+          <dt>Aim &amp; fire</dt><dd>Mouse · Left click</dd>
+          <dt>Jump</dt><dd>Space</dd>
+          <dt>Dash</dt><dd>Q</dd>
+          <dt>Blaster</dt><dd>1 – 9 · Scroll</dd>
+          <dt>Grapple or gallop</dt><dd>Shift</dd>
+          <dt>Scores</dt><dd>Tab</dd>
+          <dt>Chat</dt><dd>T</dd>
+          <dt>Fullscreen</dt><dd>F</dd>
+          <dt>Pause</dt><dd>Esc</dd>
+        </dl>
+        <p class="touch-guide">Use the left stick to move. Drag on the right to aim. Tap Dash to dodge. Tap Swap to switch blasters.</p>
+      </div>
+    </div>
+  </section>
+</main>
 <div id="endscreen">
-  <div id="endtitle"></div>
-  <div id="endstats"></div>
-  <div id="endawards"></div>
+  <div id="results">
+    <div id="endtitle"></div>
+    <div id="endstats"></div>
+    <div id="endawards"></div>
+  </div>
   <form id="highscoreform" autocomplete="off">
     <div id="highscorestatus"></div>
     <input id="highscorename" name="champion" maxlength="18" placeholder="ENTER YOUR NAME" aria-label="Champion name">
     <button id="highscoresubmit" type="submit">SUBMIT SCORE</button>
   </form>
-  <button class="bigbtn" id="againbtn">BACK TO LOBBY</button>
-  <div id="endscorehint">Press Tab to view final scorecard</div>
+  <div id="endactions">
+    <button class="square-key" id="rematch">Rematch</button>
+    <button class="square-key" id="nextarena">Next arena</button>
+    <button class="square-key" id="standings" aria-pressed="false" aria-controls="scoreboard">Standings</button>
+    <button class="square-key" id="againbtn">Atrium</button>
+  </div>
 </div>
 
-<script type="module" src="./src/main.js?v=58"></script>
+<script type="module" src="./src/main.js"></script>
 </body>
 </html>

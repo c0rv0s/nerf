@@ -179,3 +179,23 @@ test('SnapshotDeltaEncoder / SnapshotDeltaDecoder handles keyframes, deltas, and
   assert.equal(decoded3.players[1].hp, 88);
   assert.equal(decoded3.players[0].name, 'Host');
 });
+
+test('a changing inventory, awards and jackpot cannot mutate the keyframe', () => {
+  const encoder = new SnapshotDeltaEncoder();
+  const decoder = new SnapshotDeltaDecoder();
+  const player = { id: 'a', awards: {}, ammo: {}, weapons: ['blaster'] };
+  const snap = { authorityEpoch: 1, mapId: 'pinball', seq: 1, players: [player], jackpot: [0, 'a', 0, 0] };
+  const first = decoder.decode(encoder.encode(snap));
+  player.awards.bankShot = 1;
+  player.weapons.push('sidewinder');
+  player.ammo.sidewinder = 4;
+  snap.jackpot[2] = 35;
+  const second = decoder.decode(encoder.encode({ ...snap, seq: 2 }));
+  assert.deepEqual(first.players[0].ammo, {});
+  assert.deepEqual(first.players[0].weapons, ['blaster']);
+  assert.deepEqual(first.jackpot, [0, 'a', 0, 0]);
+  assert.equal(second.players[0].awards.bankShot, 1);
+  assert.deepEqual(second.players[0].weapons, player.weapons);
+  assert.equal(second.players[0].ammo.sidewinder, 4);
+  assert.deepEqual(second.jackpot, snap.jackpot);
+});

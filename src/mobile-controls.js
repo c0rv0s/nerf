@@ -37,6 +37,7 @@ export class MobileControls {
     onLook,
     onFire,
     onJump,
+    onDash, mounted,
     onGrapple,
     onCycleWeapon,
     onPause,
@@ -49,6 +50,8 @@ export class MobileControls {
     this.onLook = onLook;
     this.onFire = onFire;
     this.onJump = onJump;
+    this.onDash = onDash;
+    this.mounted = mounted;
     this.onCycleWeapon = onCycleWeapon;
     this.onPause = onPause;
     this.onEngage = onEngage;
@@ -71,6 +74,7 @@ export class MobileControls {
     this.stickKnob = root.querySelector('#mobileStickKnob');
     this.fireButton = root.querySelector('#mobileFire');
     this.jumpButton = root.querySelector('#mobileJump');
+    this.dashButton = root.querySelector('#mobileDash');
     this.weaponButton = root.querySelector('#mobileWeapon');
     this.grappleButton = root.querySelector('#mobileGrapple');
     this.pauseButton = root.querySelector('#mobilePause');
@@ -79,6 +83,7 @@ export class MobileControls {
     this._bindLookSurface();
     this._bindHeldButton(this.fireButton, onFire, { dragToLook: true });
     this._bindHeldButton(this.jumpButton, onJump, { dragToLook: true });
+    this._bindHeldButton(this.dashButton, onDash, { dragToLook: true });
     this.weaponButton.addEventListener('pointerdown', (event) => {
       this._consume(event);
       this._engage();
@@ -212,6 +217,8 @@ export class MobileControls {
   sync() {
     if (!this.active) return;
     if (this.grappleButton) this.grappleButton.hidden = !this.shouldShowGrapple?.();
+    const label = this.mounted() ? 'Gallop' : 'Dash';
+    if (this.dashButton.textContent !== label) this.dashButton.textContent = label;
     const nextVisible = !!this.shouldShow?.();
     if (nextVisible === this.visible) return;
     this.visible = nextVisible;
@@ -227,12 +234,13 @@ export class MobileControls {
     this.lookPointer = null;
     this.stickBase.hidden = true;
     this.stickKnob.style.transform = 'translate(-50%, -50%)';
-    for (const button of [this.fireButton, this.jumpButton]) {
+    for (const button of [this.fireButton, this.jumpButton, this.dashButton]) {
       button.classList.remove('pressed');
       button.setAttribute('aria-pressed', 'false');
     }
     this.onMove?.(0, 0);
     this.onFire?.(false);
     this.onJump?.(false);
+    this.onDash?.(false);
   }
 }

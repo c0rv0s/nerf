@@ -111,6 +111,7 @@ export function setupPwaUpdates({
       registration = await serviceWorker.register('./sw.js', {
         updateViaCache: 'none',
       });
+      if (!registration) return null;
       registration.addEventListener('updatefound', () => {
         watchInstallingWorker(registration.installing);
       });

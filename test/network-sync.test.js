@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  SnapshotOrder,
   advanceNetworkClock,
   advanceNetworkTimer,
   boundedSnapshotLead,
@@ -98,4 +99,19 @@ test('network world clock snaps forward but catches backward drift without rewin
     target = next.target;
   }
   assert.ok(Math.abs(current - target) < 0.1);
+});
+
+test('late reliable feedback survives racing relay and direct state without replay', () => {
+  const order = new SnapshotOrder();
+  const events = [{ type: 'shot' }, { type: 'kill' }, { type: 'award' }];
+  assert.equal(order.accept(5, []).fresh, true);
+  assert.deepEqual(order.accept(4, events), { fresh: false, feedback: events.slice(1) });
+  assert.equal(order.accept(4, events), null);
+  assert.equal(order.latest, 5);
+  assert.equal(order.accept(7, events, false).fresh, false);
+  assert.deepEqual(order.accept(7, events), { fresh: true, feedback: [] });
+  assert.equal(order.accept(150, []).fresh, true);
+  assert.equal(order.accept(6, events), null);
+  order.reset();
+  assert.deepEqual(order.accept(4, events), { fresh: true, feedback: events });
 });

@@ -1,9 +1,12 @@
+import { motionVelocity } from './dash.js';
 import { boundedVRMuzzle } from './vr-input.js';
+import { arenaChoice } from './launcher.js';
+import { sfx } from './audio.js';
 import { MAPS } from './maps.js';
 import * as THREE from 'three';
 import { canVoteForMap } from './secret-maps.js';
 import { DEFAULT_MAP_PLAYER_LIMIT, mapPlayerLimit } from './map-rules.js';
-import { coalesceSnapshotEvents } from './network-sync.js';
+import { coalesceSnapshotEvents, SnapshotOrder } from './network-sync.js';
 import {
   packInput,
   unpackInput,
@@ -32,6 +35,10 @@ class MultiplayerClient extends EventTarget {
     this.pendingShots = [];
     this.slotId = null;
     this.lobbyId = null;
+    this.createRoom = false;
+    this.room = '';
+    this.votedMap = '';
+    this.votedMode = '';
     this.phase = null;
     this.mapId = null;
     this.mode = 'ffa';
@@ -40,12 +47,13 @@ class MultiplayerClient extends EventTarget {
     this.hostId = null;
     this.authorityEpoch = 0;
     this.hostSnapshotSeq = 0;
-    this.lastSnapshotSeq = -1;
+    this.order = new SnapshotOrder();
     this.slots = [];
     this.seq = 0;
     this.shotSeq = 0;
     this.pendingShots = [];
-    this.name = localStorage.getItem('nerf-mp-name') || '';
+    this.name = '';
+    try { this.name = localStorage.getItem('nerf-mp-name') || ''; } catch {}
     this.resumeToken = this._loadResumeToken();
     this.pendingInput = null;
     this.lastSnapshot = null;
@@ -67,6 +75,11 @@ class MultiplayerClient extends EventTarget {
     this.rtcPeers = new Map();
     this.deltaEncoder = new SnapshotDeltaEncoder(20);
     this.deltaDecoder = new SnapshotDeltaDecoder();
+    this.relayDecoder = new SnapshotDeltaDecoder();
+    this.relayEncoder = new SnapshotDeltaEncoder();
+    this.compact = false;
+    this.recoveredFeedback = 0;
+    this.lastInputs = new Map();
     this.lastServerSnapshotAt = 0;
     this.p2pSnapshotsSent = 0;
     this.p2pSnapshotsReceived = 0;
@@ -82,8 +95,8 @@ class MultiplayerClient extends EventTarget {
     window.addEventListener('pagehide', () => this._closeForPageHide());
   }
 
-  open() {
-    this._renderNameEntry();
+  open(room = '') {
+    this._renderNameEntry(room);
     this.overlay.hidden = false;
     this.nameInput.value = this.name;
     this.status.textContent = '';
@@ -94,22 +107,33 @@ class MultiplayerClient extends EventTarget {
     this.overlay.hidden = true;
   }
 
+  _hello() {
+    const hello = { type: 'hello', compact: 1, name: this.name, resumeToken: this.resumeToken };
+    if (this.room) hello.room = this.room;
+    else if (this.reconnecting && this.reconnectLobbyId) hello.lobbyId = this.reconnectLobbyId;
+    else if (this.createRoom) hello.createRoom = true;
+    this.send(hello);
+  }
+
   ensureConnected() {
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) return;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    this.ws = new WebSocket(`${proto}//${location.host}${WS_PATH}`);
+    const ws = this.ws = new WebSocket(`${proto}//${location.host}${WS_PATH}`);
     this.intentionalClose = false;
-    this.ws.addEventListener('open', () => {
+    this.compact = false;
+    ws.addEventListener('open', () => {
+      if (this.ws !== ws) return;
       this.connected = true;
       this.lastPongAt = 0;
       this.status.textContent = this.reconnecting ? 'Rejoining lobby...' : 'Finding lobby...';
-      const hello = { type: 'hello', name: this.name, resumeToken: this.resumeToken };
-      if (this.reconnecting && this.reconnectLobbyId) hello.lobbyId = this.reconnectLobbyId;
-      this.send(hello);
+      this._hello();
       this._startPingLoop();
     });
-    this.ws.addEventListener('message', (e) => this._message(JSON.parse(e.data)));
-    this.ws.addEventListener('close', () => {
+    ws.addEventListener('message', (e) => {
+      if (this.ws === ws) this._message(JSON.parse(e.data));
+    });
+    ws.addEventListener('close', () => {
+      if (this.ws !== ws) return;
       this._stopPingLoop();
       this._clearPendingSnapshot();
       this._closeAllPeers();
@@ -130,7 +154,8 @@ class MultiplayerClient extends EventTarget {
       this.status.textContent = 'Disconnected. Re-enter the portal to retry.';
       this.dispatchEvent(new CustomEvent('disconnect'));
     });
-    this.ws.addEventListener('error', () => {
+    ws.addEventListener('error', () => {
+      if (this.ws !== ws) return;
       this.status.textContent = 'Multiplayer server is not available from this page.';
     });
   }
@@ -201,7 +226,7 @@ class MultiplayerClient extends EventTarget {
         : null,
       sampledAt: this.serverNow(),
       pos: { x: player.pos.x, y: player.pos.y, z: player.pos.z },
-      vel: player.vel ? { x: player.vel.x, y: player.vel.y, z: player.vel.z } : { x: 0, y: 0, z: 0 },
+      vel: motionVelocity(player),
       alive: player.alive !== false,
     };
     const compact = packInput(payload);
@@ -209,11 +234,9 @@ class MultiplayerClient extends EventTarget {
     // (single hop, zero TCP head-of-line blocking). Fall back to WS relay.
     const hostPeer = this.hostId ? this.rtcPeers.get(this.hostId) : null;
     const dc = hostPeer?.stateChannel;
-    if (dc && dc.readyState === 'open') {
-      if (dc.bufferedAmount > MAX_BUFFERED_STATE_BYTES) {
-        this.droppedInputs++;
-        return false;
-      }
+    if ((!this.lastDirectAt || performance.now() - this.lastDirectAt < 260) &&
+        dc?.readyState === 'open' && dc.bufferedAmount <= MAX_BUFFERED_STATE_BYTES &&
+        hostPeer.pc.connectionState !== 'disconnected') {
       try {
         dc.send(JSON.stringify(compact));
         this.p2pInputsSent++;
@@ -228,19 +251,29 @@ class MultiplayerClient extends EventTarget {
   }
 
   vote(mapId) {
-    this.send({ type: 'voteMap', mapId });
+    if (this.send({ type: 'voteMap', mapId })) this.votedMap = mapId;
   }
 
   voteMode(mode) {
-    this.send({ type: 'voteMode', mode });
+    if (this.send({ type: 'voteMode', mode })) this.votedMode = mode;
   }
 
   leave() {
     this._clearReconnect();
     this.send({ type: 'leaveLobby' });
+    this._stopPingLoop();
+    clearInterval(this.countdownTimer);
+    this.ws?.close(1000, 'left lobby');
+    this.ws = null;
+    this.connected = false;
+    this.playerId = null;
     this.pendingShots = [];
     this.slotId = null;
     this.lobbyId = null;
+    this.createRoom = false;
+    this.room = '';
+    this.votedMap = '';
+    this.votedMode = '';
     this.phase = null;
     this.mapId = null;
     this.mode = 'ffa';
@@ -249,7 +282,7 @@ class MultiplayerClient extends EventTarget {
     this.hostId = null;
     this.authorityEpoch = 0;
     this.hostSnapshotSeq = 0;
-    this.lastSnapshotSeq = -1;
+    this.order.reset();
     this.slots = [];
     this.lastSnapshot = null;
     this._clearPendingSnapshot();
@@ -299,14 +332,38 @@ class MultiplayerClient extends EventTarget {
   }
 
   _message(msg) {
-    if (msg.type === 'welcome') {
+    if (msg.t === 'sk' || msg.t === 'sd') {
+      if (msg.e !== this.authorityEpoch || this.phase !== 'playing') return;
+      if (msg.recovered?.length) {
+        const bySeq = new Map();
+        for (const { sourceSeq, ...event } of msg.recovered) {
+          if (!bySeq.has(sourceSeq)) bySeq.set(sourceSeq, []);
+          bySeq.get(sourceSeq).push(event);
+        }
+        for (const [seq, events] of bySeq) this._receiveSnapshot(null, seq, events);
+      }
+      const snapshot = this.relayDecoder.decode(msg);
+      this._receiveSnapshot(snapshot, msg.q, msg.ev);
+    } else if (msg.type === 'requestRelay' && msg.authorityEpoch === this.authorityEpoch) {
+      const peer = this.rtcPeers.get(msg.from);
+      if (peer) peer.needsRelayUntil = performance.now() + 2500;
+    } else if (msg.type === 'requestKeyframe' && msg.authorityEpoch === this.authorityEpoch) {
+      this.relayEncoder.reset();
+    } else if (msg.type === 'welcome') {
       this.playerId = msg.id;
+      this.compact = msg.compact === 1;
+      if (Number.isFinite(msg.serverTime) && !this.hasServerClockOffset) {
+        this.serverClockOffsetMs = msg.serverTime - Date.now();
+        this.hasServerClockOffset = true;
+      }
     } else if (msg.type === 'joinedLobby') {
       const wasReconnecting = this.reconnecting;
       if (this.lobbyId && this.lobbyId !== msg.lobbyId) this._clearChat();
       this._acceptAuthority(msg);
       this.slotId = msg.slotId;
       this.lobbyId = msg.lobbyId;
+      this.room = msg.room || '';
+      this.createRoom = false;
       this.phase = msg.phase;
       this.mapId = msg.mapId;
       this.mode = msg.mode || 'ffa';
@@ -321,6 +378,7 @@ class MultiplayerClient extends EventTarget {
       if (wasReconnecting) this.dispatchEvent(new CustomEvent('reconnected', { detail: msg }));
       this._renderPhase();
     } else if (msg.type === 'hostChanged') {
+      const changed = this.authorityEpoch !== msg.authorityEpoch || this.hostId !== msg.hostId;
       this._acceptAuthority(msg);
       this.phase = msg.phase || this.phase;
       this.mapId = msg.mapId || this.mapId;
@@ -330,7 +388,7 @@ class MultiplayerClient extends EventTarget {
       this.hostId = msg.hostId || null;
       this.slots = msg.slots || [];
       this._syncPeers();
-      this.dispatchEvent(new CustomEvent('hostChanged', { detail: msg }));
+      if (changed) this.dispatchEvent(new CustomEvent('hostChanged', { detail: msg }));
     } else if (msg.type === 'lobbyList') {
       this._renderLobbyList(msg);
     } else if (msg.type === 'lobbyMeta') {
@@ -346,6 +404,10 @@ class MultiplayerClient extends EventTarget {
       this.dispatchEvent(new CustomEvent('meta', { detail: msg }));
     } else if (msg.type === 'phaseChanged') {
       if (msg.phase !== 'playing') { this._flushPendingSnapshot(); this.pendingShots = []; }
+      if (msg.phase === 'voting') {
+        this.votedMap = this.votedMode = '';
+        this.panel.dataset.mode = '';
+      }
       this._acceptAuthority(msg);
       this.phase = msg.phase;
       this.mapId = msg.mapId;
@@ -360,14 +422,9 @@ class MultiplayerClient extends EventTarget {
     } else if (msg.type === 'rtcSignal') {
       this._handleRtcSignal(msg);
     } else if (msg.type === 'remoteInput') {
-      if (msg.authorityEpoch !== this.authorityEpoch) return;
-      this.dispatchEvent(new CustomEvent('remoteInput', { detail: msg }));
+      this._receiveInput(msg);
     } else if (msg.type === 'snapshot') {
-      if (!this._acceptSnapshot(msg)) return;
-      this.lastSnapshot = msg;
-      this.snapshotCount++;
-      this.lastSnapshotAt = performance.now();
-      this._queueSnapshot(msg);
+      this._receiveSnapshot(msg);
     } else if (msg.type === 'chat') {
       this._addChatMessage(msg.name, msg.text);
     } else if (msg.type === 'pong') {
@@ -384,6 +441,11 @@ class MultiplayerClient extends EventTarget {
         this.hasServerClockOffset = true;
       }
     } else if (msg.type === 'error') {
+      if (this.reconnecting) {
+        this.leave();
+        this.dispatchEvent(new CustomEvent('disconnect'));
+        this.open();
+      }
       this.status.textContent = msg.message;
     }
   }
@@ -407,7 +469,7 @@ class MultiplayerClient extends EventTarget {
     const otherHumans = (this.slots || []).filter(
       s => s.human && s.connId && s.connId !== this.playerId,
     );
-    let p2pRecipients = 0;
+    const direct = [];
     let needsWsRelay = false;
     const hasCriticalEvents = Array.isArray(fullSnap.events) &&
       fullSnap.events.some(ev => ev?.type && ev.type !== 'shot');
@@ -421,11 +483,13 @@ class MultiplayerClient extends EventTarget {
         const preferred = (isKeyframe || hasCriticalEvents) && peer?.eventsChannel?.readyState === 'open'
           ? peer.eventsChannel
           : peer?.stateChannel;
-        if (preferred && preferred.readyState === 'open') {
+        if (preferred?.readyState === 'open' && peer.eventsChannel?.readyState === 'open' &&
+            peer.pc.connectionState !== 'disconnected') {
           if (preferred.bufferedAmount <= MAX_BUFFERED_STATE_BYTES) {
             try {
               preferred.send(wire);
-              p2pRecipients++;
+              if (peer.needsRelayUntil > performance.now()) needsWsRelay = true;
+              else direct.push(slot.id);
               this.p2pSnapshotsSent++;
               continue;
             } catch {}
@@ -443,21 +507,33 @@ class MultiplayerClient extends EventTarget {
     const now = performance.now();
     const serverHeartbeatDue = !this.lastServerSnapshotAt ||
       now - this.lastServerSnapshotAt >= SERVER_HEARTBEAT_SNAPSHOT_MS;
-    const shouldSendToServer = needsWsRelay || serverHeartbeatDue || this.hostSnapshotSeq === 1;
-    if (!shouldSendToServer) return p2pRecipients > 0;
+    const shouldSendToServer = needsWsRelay || serverHeartbeatDue || this.hostSnapshotSeq === 1 ||
+      fullSnap.events?.some(event => event.type === 'kill' || event.type === 'award') ||
+      this.phaseEndsAt - fullSnap.sampledAt < 500;
+    if (!shouldSendToServer) return true;
 
     if ((this.ws?.bufferedAmount || 0) > MAX_BUFFERED_STATE_BYTES) {
       this.droppedSnapshots++;
-      return p2pRecipients > 0;
+      return direct.length > 0;
     }
     this.lastServerSnapshotAt = now;
     const sentWs = this.send({
       type: 'hostSnapshot',
       authorityEpoch: this.authorityEpoch,
       seq: this.hostSnapshotSeq,
-      snapshot: { ...snapshot, sampledAt: fullSnap.sampledAt },
+      ...(needsWsRelay && direct.length && { direct }),
+      snapshot: this.compact ? this.relayEncoder.encode(fullSnap)
+        : { ...snapshot, sampledAt: fullSnap.sampledAt },
     });
-    return sentWs || p2pRecipients > 0;
+    return sentWs || direct.length > 0;
+  }
+
+  checkDirectPath(now) {
+    // A disconnected ICE path can still report an open data channel.
+    if (!this.lastDirectAt || !this.rtcPeers.size || now - this.lastDirectAt < 260 ||
+        (this.lastRelayRequestAt && now - this.lastRelayRequestAt < 1800)) return;
+    this.lastRelayRequestAt = now;
+    this.send({ type: 'requestRelay', authorityEpoch: this.authorityEpoch });
   }
 
   getP2PStats() {
@@ -493,6 +569,11 @@ class MultiplayerClient extends EventTarget {
     for (const id of [...this.rtcPeers.keys()]) this._closePeer(id);
     this.deltaEncoder.reset();
     this.deltaDecoder.reset();
+    this.relayEncoder.reset();
+    this.relayDecoder.reset();
+    this.lastInputs.clear();
+    this.lastDirectAt = 0;
+    this.lastRelayRequestAt = 0;
   }
 
   _syncPeers() {
@@ -531,7 +612,6 @@ class MultiplayerClient extends EventTarget {
       pc,
       stateChannel: null,
       eventsChannel: null,
-      lastInputSeq: -1,
       pendingIce: [],
     };
     pc.onicecandidate = (e) => {
@@ -564,7 +644,7 @@ class MultiplayerClient extends EventTarget {
       }
     };
     channel.onmessage = (e) => {
-      if (peer.authorityEpoch !== this.authorityEpoch) return;
+      if (peer.authorityEpoch !== this.authorityEpoch || this.rtcPeers.get(peer.connId) !== peer) return;
       let pkt;
       try { pkt = JSON.parse(e.data); } catch { return; }
       if (!pkt || typeof pkt !== 'object') return;
@@ -572,38 +652,38 @@ class MultiplayerClient extends EventTarget {
         if (pkt.t !== 'i' && pkt.type !== 'input') return;
         const input = this._sanitizeP2PInput(pkt.t === 'i' ? unpackInput(pkt) : pkt);
         if (!input || input.authorityEpoch !== this.authorityEpoch) return;
-        const seq = Math.floor(Number(input.seq));
-        if (!Number.isFinite(seq) || seq <= peer.lastInputSeq) return;
-        peer.lastInputSeq = seq;
-        this.p2pInputsReceived++;
-        this.dispatchEvent(new CustomEvent('remoteInput', {
-          detail: {
-            authorityEpoch: this.authorityEpoch,
-            slotId: peer.slotId,
-            name: peer.name,
-            input,
-          },
-        }));
+        if (this._receiveInput({
+          authorityEpoch: this.authorityEpoch, slotId: peer.slotId, connId: peer.connId,
+          name: peer.name, input,
+        })) this.p2pInputsReceived++;
       } else {
-        const snap = (pkt.t === 'sk' || pkt.t === 'sd') ? this.deltaDecoder.decode(pkt) : pkt;
-        if (!snap || snap.type !== 'snapshot') return;
-        if (!this._acceptSnapshot(snap)) return;
-        this.p2pSnapshotsReceived++;
-        this.lastSnapshot = snap;
-        this.snapshotCount++;
-        this.lastSnapshotAt = performance.now();
-        this._queueSnapshot(snap);
+        if ((pkt.e ?? pkt.authorityEpoch) !== this.authorityEpoch) return;
+        let snap;
+        try { snap = this.deltaDecoder.decode(pkt); } catch { return; }
+        if (snap && snap.authorityEpoch === this.authorityEpoch) this.lastDirectAt = performance.now();
+        if (this._receiveSnapshot(snap, pkt.q, pkt.ev)) this.p2pSnapshotsReceived++;
       }
     };
   }
 
+  _receiveInput(msg) {
+    if (msg.authorityEpoch !== this.authorityEpoch || !this.shouldHost() || this.phase !== 'playing') return false;
+    const slot = this.slots.find(s => s.id === msg.slotId && s.human);
+    if (!slot || (msg.connId && msg.connId !== slot.connId)) return false;
+    const seq = msg.input?.seq;
+    if (!Number.isSafeInteger(seq) || seq <= (this.lastInputs.get(slot.connId) ?? -1)) return false;
+    this.lastInputs.set(slot.connId, seq);
+    this.dispatchEvent(new CustomEvent('remoteInput', { detail: msg }));
+    return true;
+  }
+
   async _startHostPeer(remoteConnId, slot) {
-    const peer = this._createPeerRecord(remoteConnId, slot.id, slot.name);
-    const stateChannel = peer.pc.createDataChannel('state', { ordered: false, maxRetransmits: 0 });
-    const eventsChannel = peer.pc.createDataChannel('events', { ordered: true });
-    this._attachDataChannel(peer, stateChannel);
-    this._attachDataChannel(peer, eventsChannel);
     try {
+      const peer = this._createPeerRecord(remoteConnId, slot.id, slot.name);
+      const stateChannel = peer.pc.createDataChannel('state', { ordered: false, maxRetransmits: 0 });
+      const eventsChannel = peer.pc.createDataChannel('events', { ordered: true });
+      this._attachDataChannel(peer, stateChannel);
+      this._attachDataChannel(peer, eventsChannel);
       const offer = await peer.pc.createOffer();
       if (this.rtcPeers.get(remoteConnId) !== peer) return;
       await peer.pc.setLocalDescription(offer);
@@ -718,40 +798,61 @@ class MultiplayerClient extends EventTarget {
     if (!next || next === this.authorityEpoch) return;
     this.authorityEpoch = next;
     this.hostSnapshotSeq = 0;
-    this.lastSnapshotSeq = -1;
+    this.order.reset();
     this.lastSnapshot = null;
     this.lastServerSnapshotAt = 0;
     this._clearPendingSnapshot();
     this._closeAllPeers();
   }
 
-  _acceptSnapshot(msg) {
-    const epoch = Math.max(0, Math.floor(Number(msg.authorityEpoch) || 0));
-    const seq = Math.floor(Number(msg.seq));
-    if (!epoch || !Number.isFinite(seq)) return false;
-    if (this.authorityEpoch && epoch !== this.authorityEpoch) return false;
-    if (!this.authorityEpoch) this._acceptAuthority(msg);
-    if (seq <= this.lastSnapshotSeq) return false;
-    this.lastSnapshotSeq = seq;
-    return true;
+  _receiveSnapshot(msg, seq = msg?.seq, events = msg?.events) {
+    if (this.phase !== 'playing' || this.shouldHost()) return false;
+    if (msg && (msg.type !== 'snapshot' || msg.phase !== 'playing' ||
+        msg.authorityEpoch !== this.authorityEpoch || msg.mapId !== this.mapId)) return false;
+    const accepted = this.order.accept(seq, Array.isArray(events) ? events : [], !!msg);
+    if (!accepted) return false;
+    const { fresh, feedback } = accepted;
+    if (fresh) {
+      this.lastSnapshot = msg;
+      this.snapshotCount++;
+      this.lastSnapshotAt = performance.now();
+      this._queueSnapshot({ ...msg, events: feedback });
+    } else {
+      this.recoveredFeedback += feedback.length;
+      if (this.pendingSnapshot) {
+        this.pendingSnapshotEvents = coalesceSnapshotEvents(feedback, this.pendingSnapshotEvents);
+      } else {
+        this.dispatchEvent(new CustomEvent('feedback', { detail: feedback }));
+      }
+    }
+    return fresh;
   }
 
   shouldHost() {
     return !!this.isHost || (!!this.hostId && this.hostId === this.playerId);
   }
 
-  _submitName() {
+  _submitName(create = false) {
+    if (this.lobbyId) return;
     const name = this.nameInput.value.trim().slice(0, 18);
     if (!name) {
       this.status.textContent = 'Enter a name first.';
       return;
     }
+    const room = this.roomInput.value.toUpperCase().replace(/[ -]/g, '');
+    if (!create && room && !/^[0-9A-F]{8}$/.test(room)) {
+      this.status.textContent = 'Check the 8-character room code.';
+      this.roomInput.focus();
+      return;
+    }
+    this.createRoom = create;
+    this.room = create ? '' : room;
     this.name = name;
-    localStorage.setItem('nerf-mp-name', name);
+    try { localStorage.setItem('nerf-mp-name', name); } catch {}
     this.status.textContent = 'Connecting...';
     this._clearReconnect();
     this.ensureConnected();
-    if (this.ws?.readyState === WebSocket.OPEN) this.send({ type: 'hello', name, resumeToken: this.resumeToken });
+    if (this.ws?.readyState === WebSocket.OPEN) this._hello();
   }
 
   _scheduleReconnect() {
@@ -791,65 +892,101 @@ class MultiplayerClient extends EventTarget {
     this.status.textContent = msg.full ? 'Wait for a slot to open.' : '';
   }
 
-  _renderPhase(votes = {}, modeVotes = null) {
-    if (this.phase === 'voting') {
-      this.overlay.hidden = false;
-      this.panel.dataset.mode = 'vote';
-      this.title.textContent = 'Vote For Next Match';
-      this.body.innerHTML = '';
-      const humans = (this.slots || []).filter(s => s.human).length;
-      const summary = document.createElement('div');
-      summary.className = 'mp-lobby-summary';
-      summary.textContent = `${humans}/${this.slots.length || DEFAULT_MAP_PLAYER_LIMIT} human players in lobby`;
-      this.body.append(summary);
-      const modes = [
-        ['ffa', 'FREE FOR ALL'],
-        ['tdm', 'TEAM DEATHMATCH'],
-      ];
-      const modeCounts = modeVotes || {};
-      const modeWrap = document.createElement('div');
-      modeWrap.className = 'mp-section';
-      modeWrap.innerHTML = '<h3>Mode</h3>';
-      for (const [mode, label] of modes) {
-        const btn = document.createElement('button');
-        btn.className = 'mp-map';
-        btn.innerHTML = `<span>${label}</span><small>${modeCounts[mode] || 0} votes</small>`;
-        btn.addEventListener('click', () => this.voteMode(mode));
-        modeWrap.append(btn);
-      }
-      this.body.append(modeWrap);
-      const mapWrap = document.createElement('div');
-      mapWrap.className = 'mp-section';
-      mapWrap.innerHTML = '<h3>Map</h3>';
-      for (const map of MAPS.filter(canVoteForMap)) {
-        const playerLimit = mapPlayerLimit(map);
-        const overLimit = humans > playerLimit;
-        const btn = document.createElement('button');
-        btn.className = 'mp-map';
-        btn.innerHTML = `<span>${map.emoji} ${map.name}</span><small>${overLimit ? `MAX ${playerLimit} PLAYERS` : `${votes[map.id] || 0} votes`}</small>`;
-        btn.disabled = overLimit;
-        btn.addEventListener('click', () => this.vote(map.id));
-        mapWrap.append(btn);
-      }
-      this.body.append(mapWrap);
-      const exit = document.createElement('button');
-      exit.className = 'mp-exit';
-      exit.textContent = 'EXIT MULTIPLAYER';
-      exit.addEventListener('click', () => this.exitLobby());
-      this.body.append(exit);
-    } else if (this.phase === 'podium') {
-      this.overlay.hidden = true;
-    } else if (this.phase === 'playing') {
-      this.overlay.hidden = true;
+  async copyInvite(button) {
+    if (!this.room) return;
+    const invite = new URL(location.pathname, location.origin);
+    invite.searchParams.set('room', this.room);
+    const label = button.textContent;
+    try {
+      await navigator.clipboard.writeText(invite.href);
+      button.textContent = 'Link copied';
+    } catch {
+      button.textContent = this.room;
+      const range = document.createRange();
+      range.selectNodeContents(button);
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
     }
-    this._tickCountdown();
+    clearTimeout(this.inviteTimer);
+    this.inviteTimer = setTimeout(() => { button.textContent = label; }, 2400);
+  }
+
+  _buildBallot() {
+    this.panel.dataset.mode = 'vote';
+    this.title.textContent = this.room ? 'Private room' : 'Vote for a match';
+    this.body.innerHTML = `
+      <div class="mp-party">
+        <span id="mpRoster"></span>
+        <button class="mp-button" id="mpInvite">Copy invite</button>
+        <button class="mp-primary" id="mpStart">Start match</button>
+      </div>
+      <div id="mpModes"></div>
+      <div id="mpMaps"></div>
+    `;
+    this.roster = this.body.querySelector('#mpRoster');
+    this.startButton = this.body.querySelector('#mpStart');
+    this.startButton.onclick = () => this.send({ type: 'startRoom' });
+    const invite = this.body.querySelector('#mpInvite');
+    invite.hidden = !this.room;
+    invite.onclick = () => this.copyInvite(invite);
+    this.mapChoices = [];
+    this.modeChoices = [];
+    for (const [mode, label] of [['ffa', 'Free for all'], ['tdm', 'Team deathmatch']]) {
+      const button = document.createElement('button');
+      button.className = 'mp-button';
+      button.dataset.mode = mode;
+      button.textContent = label;
+      button.onclick = () => this.voteMode(mode);
+      this.modeChoices.push(button);
+      this.body.querySelector('#mpModes').append(button);
+    }
+    for (const map of MAPS.filter(canVoteForMap)) {
+      const button = arenaChoice(map);
+      button.classList.add('mp-map');
+      button.onclick = () => this.vote(map.id);
+      const tally = document.createElement('strong');
+      button.append(tally);
+      this.mapChoices.push({ button, tally, map });
+      this.body.querySelector('#mpMaps').append(button);
+    }
+  }
+
+  _renderPhase(votes = {}, modeVotes = {}) {
+    this.overlay.hidden = this.phase !== 'voting';
+    if (this.overlay.hidden) {
+      clearInterval(this.countdownTimer);
+      this.countdownTimer = null;
+      return;
+    }
+    if (this.panel.dataset.mode !== 'vote') this._buildBallot();
+    const players = this.slots.filter(s => s.human);
+    this.startButton.hidden = !this.room || !this.shouldHost();
+    const names = players.map(s => s.name + (s.connId === this.hostId ? ' ★' : '')).join('  ·  ');
+    this.roster.textContent = players.length + '/' + (this.slots.length || DEFAULT_MAP_PLAYER_LIMIT) + '  ' + names;
+    if (this.room) {
+      this.status.textContent = this.room + (this.shouldHost() ? '' : '  ·  Waiting for host');
+    } else if (!this.countdownTimer) this._tickCountdown();
+    for (const button of this.modeChoices) {
+      const mode = button.dataset.mode;
+      button.setAttribute('aria-pressed', String(mode === this.votedMode));
+      button.dataset.count = modeVotes?.[mode] || 0;
+    }
+    for (const { button, tally, map } of this.mapChoices) {
+      const limit = mapPlayerLimit(map);
+      const count = votes[map.id] || 0;
+      button.disabled = players.length > limit;
+      if (button.disabled && map.id === this.votedMap) this.votedMap = '';
+      button.setAttribute('aria-pressed', String(map.id === this.votedMap));
+      tally.textContent = button.disabled ? 'Max ' + limit : count || '';
+    }
   }
 
   _tickCountdown() {
     clearInterval(this.countdownTimer);
     const tick = () => {
       if (!this.phaseEndsAt) return;
-      const left = Math.max(0, Math.ceil((this.phaseEndsAt - Date.now()) / 1000));
+      const left = Math.max(0, Math.ceil((this.phaseEndsAt - this.serverNow()) / 1000));
       if (this.phase === 'voting') this.status.textContent = `Voting ends in ${left}s`;
       else if (this.phase === 'podium') this.status.textContent = `Next vote in ${left}s`;
     };
@@ -890,41 +1027,27 @@ class MultiplayerClient extends EventTarget {
   }
 
   _buildUI() {
-    const style = document.createElement('style');
-    style.textContent = `
-      #mpOverlay[hidden]{display:none}
-      #mpOverlay{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:rgba(0,0,12,.62);color:#fff;pointer-events:auto}
-      #mpPanel{width:min(92vw,680px);max-height:86vh;overflow:auto;background:rgba(9,12,30,.96);border:2px solid rgba(255,210,60,.58);border-radius:10px;box-shadow:0 18px 70px rgba(0,0,0,.5);padding:20px}
-      #mpPanel h2{font-size:28px;color:#ffd23c;margin-bottom:14px;text-align:center}
-      #mpBody{display:grid;gap:10px}
-      #mpNameRow{display:flex;gap:10px}
-      #mpName{flex:1;font:inherit;font-size:18px;padding:12px;border-radius:8px;border:2px solid #2a3468;background:#11162f;color:#fff}
-      .mp-primary,.mp-row,.mp-map{font:inherit;cursor:pointer;border-radius:8px;border:2px solid #2a3468;background:#141a38;color:#fff;padding:12px 14px;text-align:left}
-      .mp-primary{background:#c8461e;border-color:#ffd23c;text-align:center}
-      .mp-row,.mp-map{display:flex;align-items:center;justify-content:space-between;gap:18px}
-      .mp-row:hover,.mp-map:hover{border-color:#ffd23c}
-      .mp-row small,.mp-map small{font-family:Arial,sans-serif;color:#9fb0ff;font-weight:bold}
-      .mp-section{display:grid;gap:10px}
-      .mp-section h3{font-size:14px;letter-spacing:2px;text-transform:uppercase;color:#9fb0ff;margin:4px 0 0}
-      .mp-lobby-summary{font-family:Arial,sans-serif;font-weight:900;text-align:center;color:#c9d2ff;background:rgba(80,100,180,.18);border:1px solid rgba(159,176,255,.35);border-radius:8px;padding:9px 12px}
-      .mp-exit{font:inherit;cursor:pointer;border-radius:8px;border:2px solid rgba(255,92,92,.65);background:rgba(120,20,32,.72);color:#fff;padding:12px 14px;text-align:center;margin-top:4px}
-      .mp-exit:hover{border-color:#ffd23c;background:rgba(160,34,42,.85)}
-      #mpStatus{margin-top:12px;min-height:20px;text-align:center;color:#9fb0ff;font-family:Arial,sans-serif;font-weight:bold}
-    `;
-    document.head.append(style);
-
     this.overlay = document.createElement('div');
     this.overlay.id = 'mpOverlay';
     this.overlay.hidden = true;
     this.overlay.innerHTML = `
-      <div id="mpPanel">
-        <h2 id="mpTitle">Join Multiplayer</h2>
+      <div id="mpPanel" role="dialog" aria-modal="true" aria-labelledby="mpTitle">
+        <button id="mpBack" aria-label="Leave multiplayer">×</button>
+        <header><h2 id="mpTitle">Multiplayer</h2><div id="mpStatus" role="status"></div></header>
         <div id="mpBody"></div>
-        <div id="mpStatus"></div>
       </div>
     `;
+    this.overlay.addEventListener('click', e => {
+      if (e.target.closest('button')) sfx('tap');
+    });
     document.body.append(this.overlay);
     this.panel = this.overlay.querySelector('#mpPanel');
+    this.overlay.querySelector('#mpBack').onclick = () => this.exitLobby();
+    window.addEventListener('keydown', e => {
+      if (this.overlay.hidden || e.key !== 'Escape') return;
+      e.preventDefault();
+      this.exitLobby();
+    });
     this.title = this.overlay.querySelector('#mpTitle');
     this.body = this.overlay.querySelector('#mpBody');
     this.status = this.overlay.querySelector('#mpStatus');
@@ -979,21 +1102,28 @@ class MultiplayerClient extends EventTarget {
     this.chatMessages?.replaceChildren();
   }
 
-  _renderNameEntry() {
-    if (!this.body) return;
-    this.title.textContent = 'Join Multiplayer';
+  _renderNameEntry(room = '') {
+    this.panel.dataset.mode = 'entry';
+    this.title.textContent = 'Multiplayer';
     this.body.innerHTML = `
-      <div id="mpNameRow">
-        <input id="mpName" maxlength="18" autocomplete="nickname" placeholder="Your name">
-        <button class="mp-primary" id="mpJoin">JOIN</button>
-      </div>
+      <form id="mpNameRow">
+        <input id="mpName" maxlength="18" autocomplete="nickname" aria-label="Your name" placeholder="Your name">
+        <input id="mpCode" maxlength="12" autocapitalize="characters" autocomplete="off"
+          spellcheck="false" aria-label="Room code" placeholder="Room code (optional)">
+        <button class="mp-primary" id="mpJoin" type="submit">Find match</button>
+        <button class="mp-button" id="mpHost" type="button">Create private room</button>
+      </form>
     `;
-    this.nameInput = this.overlay.querySelector('#mpName');
+    this.nameInput = this.body.querySelector('#mpName');
     this.nameInput.value = this.name;
-    this.overlay.querySelector('#mpJoin').addEventListener('click', () => this._submitName());
-    this.nameInput.addEventListener('keydown', (e) => {
-      if (e.code === 'Enter') this._submitName();
-    });
+    this.roomInput = this.body.querySelector('#mpCode');
+    this.roomInput.value = room;
+    this.roomInput.oninput = () => {
+      this.body.querySelector('#mpJoin').textContent = this.roomInput.value.trim() ? 'Join room' : 'Find match';
+    };
+    this.roomInput.oninput();
+    this.body.querySelector('form').onsubmit = e => { e.preventDefault(); this._submitName(); };
+    this.body.querySelector('#mpHost').onclick = () => this._submitName(true);
   }
 }
 

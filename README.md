@@ -1,25 +1,16 @@
 # NERF ARENA BLAST — Web Homage
 
-A browser tribute to *Nerf Arena Blast* (1999): first-person team deathmatch
-against NPC bots, built with Three.js. Solo play is still plain ES modules
-with Three.js r187 loaded from a CDN (WebGL 2 required); multiplayer runs through the included Node
-WebSocket server.
+A browser tribute to *Nerf Arena Blast* (1999). Play solo against bots or
+online with friends. Requires WebGL 2. The Three.js r187 bundle ships locally.
 
 Live: https://nerf-arena-blast-revival.up.railway.app/
 
 ## Run it
 
-For single-player only, any static file server works (ES modules can't load
-from `file://`):
+Use Node 20 or newer.
 
 ```sh
-python3 -m http.server 8123
-# then open http://localhost:8123
-```
-
-For multiplayer or Railway-style local testing, run the all-in-one Node server:
-
-```sh
+npm ci
 npm start
 # then open http://localhost:3000
 ```
@@ -27,6 +18,11 @@ npm start
 The Node server serves the same static files, hosts `/ws` for continuous
 multiplayer lobbies, and exposes the Hall of Fame API at `/api/leaderboard`.
 Railway uses `npm start` via `railway.json`.
+For solo development, a static server such as `python3 -m http.server 8123` also works.
+
+**Quick play** starts Pinball Panic. **Choose arena** opens the map grid,
+mode switch and local records. **Explore atrium** leads to the portals and
+the Hall of Fame. **Settings** is also available during play with Esc.
 
 ## Oculus Rift / Touch VR
 
@@ -47,7 +43,7 @@ VR support. A failed session request shows the browser's error beside the button
 | A | Jump; hold for swimming or jetpack thrust |
 | X | Next available weapon |
 | Left trigger | Toggle the independently aimed left-hand grapple when equipped |
-| Left grip | Gallop on mounted maps |
+| Left grip | Dash on foot or gallop while mounted |
 | Y | Recenter seated/standing position |
 | B | Pause / resume; opens the headset menu |
 
@@ -97,90 +93,121 @@ development uses an in-memory top 100 that resets when the server restarts.
 
 ## Multiplayer
 
-- Enter through the **MULTIPLAYER** portal in the atrium.
-- The first human creates a lobby; empty lobbies wind down automatically.
-- Up to five lobbies are supported, with eight competitor slots per lobby.
-- Humans replace bots when they join. If a human joins mid-match, their score
-  starts at 0.
-- Each cycle is 10 seconds of map voting, 5 minutes of play, then a 15-second
-  winner podium before the next vote.
+- Use **Multiplayer** on the title screen or the atrium portal. Join a public
+  match or host a private room and share its code or invite link.
+- The server runs up to five lobbies. Humans replace bots when they join.
+  A mid-round joiner starts at zero. Empty lobbies wind down automatically.
+- Vote for 10 seconds, play a round, then see the podium for 15 seconds.
+- One browser runs the match simulation. Each guest uses WebRTC when available
+  and falls back to the WebSocket relay. The server keeps a recent game state
+  for host migration.
 
 ## The game
 
-- **Modes**: **Free-for-all** (default) — you vs 7 bots, first to 5000 points —
-  or **Team deathmatch**, blue (you + 3 bots) vs red (4 bots), first to 8000.
-  Both cap at 8 minutes.
-- **Scoring (PointBlast style)**: frags drop a **point orb** at the body that
-  anyone can collect — or steal. Value scales with the victim's placing:
-  1000 for the leader, 750 for second, 500 for third, 250 otherwise.
-  Hidden ★ stars are +500.
-- **Long-shot awards**: projectile kills over 100m earn **Long Shot**, with the
-  measured distance displayed; kills over 500m earn **Dead Eye** instead.
-- **Weapons** (keys 1–8, or scroll):
-  1. **Secret Shot** — default blaster, infinite ammo
-  2. **Scatterblast** — 6-pellet shotgun
-  3. **Pulsator** — rapid fire
-  4. **Sidewinder** — ricocheting disc (3 bounces)
-  5. **Ballzooka** — slow arcing ball with splash damage
-  6. **Whomper** — massive single foam slug with mini-splash
-  7. **Hyperstrike** — high-damage sniper dart
-  8. **Parasite** — one-bounce dart that spawns five waist-level two-bounce balls on hit
-  All except the Secret Shot must be found on the map, with limited ammo;
-  your active weapon (with its ammo) drops where you die.
-- **Powerups**:
-  - **Gold Nerf medal** — 3× damage for 30 seconds
-  - **Silver Nerf medal** — 2× damage for 30 seconds
-  - **Hidden ★ stars** — +5 team score, tucked behind crates / on hard-to-reach rocks
-  - **Health kits** — +30 HP
-  Bots will grab all of these too if they walk over them.
+Free for all and Team deathmatch run the full clock. The highest score wins.
+Most rounds have eight players and last five minutes. Infinite Bloom has four
+slots. Olympus Mons lasts ten minutes with 16 combatants solo or eight online.
+
+- Collect the point orbs dropped by defeated players. Anyone can steal them.
+  A scoring leader drops 1,000 points, second drops 750, third drops 500 and
+  everyone else drops 250. Secret stars add 500 points.
+- In Pinball Panic the lit bank moves every 18 seconds. Hold it uncontested
+  for 2.25 seconds to claim 750 points. Each bank pays once per rotation.
+- Health restores 30 HP. Shields top up to 75. Gold and silver medals multiply
+  damage by three and two respectively for up to 30 seconds.
+- The map grid saves best scores and medals per mode on this device. Earn a
+  medal by placing in the top three with points or winning a team game.
+
+| Key | Blaster |
+| --- | --- |
+| 1 | Secret Shot, unlimited ammo |
+| 2 | Scatterblast, six pellets |
+| 3 | Pulsator, rapid fire |
+| 4 | Sidewinder, six ricochets that increase damage |
+| 5 | Ballzooka, arcing splash shot, or Loophole, a bouncing timed charge |
+| 6 | Hyperstrike, piercing sniper dart |
+| 7 | Parasite, homing dart that splits into six |
+| 8 | Whomper, charged heavy slug |
+| 9 | Refractor, reflecting beam, or Thunderbolt, chain lightning |
+
+Find blasters in the arena. Loophole, Refractor and Thunderbolt are exclusive
+to secret maps.
 
 ## Maps
 
-1. **Blast Complex** — indoor labyrinth: a crate-maze room, a mezzanine room
-   with a second floor, a grand atrium with a tiered tower, jump pads, a
-   floating gold platform, and a sunken basement wing under a bridge.
-2. **Fortress Falls** — walled courtyard split by a trench: lane walls form
-   corridors, battlement walkways run along the perimeter, sniper towers on
-   two corners, and a keep hiding the gold medal inside.
-3. **Asteroid Belt** — floating rocks around a derelict station in deep space,
-   very low gravity, bounce pads (watch your landing — the void is fatal).
-   The gold medal sits on a tiny rock high above the station.
-4. **Canopy** — giant forest: branch decks at 10/20, treetop bridges, and a
-   pad chain up the center tree to a golden crown 30m up.
-5. **Neon Heights** — night rooftops over a street canyon: fire escapes,
-   sloped sky-bridges, and pad-hops up the skyline to the gold at 34m.
+| Arena | Routes and hazards |
+| --- | --- |
+| Pinball Panic | Spring pads, raised banks and a rotating jackpot |
+| The Orrery | Observatory galleries and a turning celestial deck |
+| Blast Complex | Crate maze, mezzanine, tower and basement |
+| Fortress Falls | Canal jets, bridge towers and paths along the gorge |
+| Red Rock Range | Mounted combat through town and across the mesas |
+| Asteroid Belt | Long jumps in low gravity above a fatal void |
+| Canopy | Suspension bridges and treehouses above the river |
+| Mycelium Grove | Bouncing mushroom caps and a waterfall cave |
+| Neon Heights | Rooftop lifts, a subway and a working monorail |
+| The Labyrinth | Rune passages, a crypt lift and hidden shortcuts |
+| Tidebreaker | Flooding decks and a warning siren before the wave |
+
+Explore the atrium to discover five secret maps. Each unlock is saved locally.
 
 ## Controls
 
-WASD move · mouse aim · left-click shoot · Space jump · 1–8/scroll switch
-weapon · Tab scoreboard · F fullscreen · Esc release mouse.
+WASD moves, the mouse aims, left-click fires and Space jumps. Use 1–9 or
+the wheel to switch blasters. Hold Tab for scores. Press F for fullscreen
+and Esc for the pause menu. Online play continues while the menu is open.
 
-On touch devices, the left half of the screen is a floating movement stick and
-the right half is a swipe-to-aim surface. Hold FIRE to shoot, hold JUMP to jump
-or run a jetpack, tap SWAP to cycle to the next loaded weapon, and use the pause
-button in the top-right for the scoreboard and settings.
+Q dashes in the direction of movement with a three-second cooldown.
+Shift also dashes unless it controls a grapple or a horse. Picking up a
+grapple moves your blaster to the left hand. Left-click fires the blaster.
+Right-click attaches or releases the right-hand grapple.
 
-## Installable mobile app
+On touch, drag the left half to move and swipe the right half to aim.
+Hold Fire to shoot, hold Jump to jump, swim or use a jetpack, and tap
+Swap to cycle loaded weapons. The Dash button becomes Gallop on horseback.
+Mouse and touch look sensitivity each save separately from 10% to 300%.
+Settings saves separate levels for Master, Effects, Announcer and Music.
 
-The site is an installable progressive web app. Android browsers use the in-app
-install prompt; iPhone and iPad users can use Share → Add to Home Screen. The
-installed app launches fullscreen in landscape. `sw.js` precaches the game shell
-and keeps requested textures, audio, and CDN modules available for faster repeat
-launches and offline fallback.
+## Offline play
 
-## Code layout
+Android browsers support the in-game install prompt. On iPhone and iPad,
+use Share → Add to Home Screen. After a successful service worker install,
+the menu, map previews and Quick play work offline with “Foam Dart Rumble”.
+Additional arenas cache textures as you visit them.
 
-| File | What it does |
+## Development
+
+- `npm run check` runs the architecture checks and Node tests.
+- `npm run build:engine` regenerates the local Three.js bundle.
+- With Playwright and Chrome available, run the following against a local
+  `npm start` server. Set `NERF_TEST_URL` for another loopback port and
+  `NERF_CAPTURE_DIR` for screenshots.
+
+```sh
+node tools/verify-arcade.mjs
+node tools/verify-audio.mjs
+node tools/verify-arenas.mjs
+node tools/verify-offline.mjs
+node tools/verify-multiplayer.mjs
+NERF_TEST_DELAY_MS=70 node tools/verify-multiplayer.mjs
+NERF_TEST_ARENA=canopy node tools/verify-multiplayer.mjs
+NERF_TEST_ARENA=olympus node tools/verify-multiplayer.mjs
+node tools/measure-play.mjs pinball fortress
+```
+
+`__game()` returns match state. `__step(seconds)` advances the simulation.
+`__perf()` reports rendering metrics. `__audio()` and `__mp()` expose mixer
+and connection state.
+The mouse benchmark measures browser event delivery and checks camera yaw
+while alive. It excludes physical mouse and display latency.
+
+| Files | Purpose |
 |---|---|
-| `src/main.js` | menu, match loop, damage/kills, pickups wiring, input |
-| `src/engine.js` | capsule physics vs boxes/spheres/ramps, LOS, waypoint graph + BFS |
-| `src/maps.js` | the three maps: geometry, colliders, spawns, pickups, waypoints |
-| `src/player.js` | pointer-lock FPS controller + viewmodel |
-| `src/bots.js` | bot AI: waypoint patrol, combat strafing, ballistic asteroid hops |
-| `src/weapons.js` | weapon stats, projectile simulation, hit effects |
-| `src/pickups.js` | spinning pickup items with respawn timers |
-| `src/hud.js` | DOM HUD: health, ammo, scores, killfeed, scoreboard |
-| `src/audio.js` | procedural WebAudio sound effects |
+| `src/main.js`, `src/launcher.js`, `src/hud.js` | Menu, match loop, input and HUD |
+| `src/engine.js`, `src/bots.js` | Collision, line of sight, navigation and combat decisions |
+| `src/maps.js`, `src/map-rules.js` | Arena builders, starts and match rules |
+| `src/player.js`, `src/weapons.js`, `src/pickups.js` | Movement, blasters, projectiles and items |
+| `src/audio.js`, `src/audio-cues.js` | Web Audio mixer and sample library |
+| `src/multiplayer.js`, `src/net-codec.js`, `server/index.js` | Transport, snapshots, lobbies and leaderboard |
 
-Debug helpers in the console: `__game()` returns match state,
-`__step(seconds)` fast-forwards the simulation headlessly.
+See [arcade artwork](docs/arcade-art.md) for the original illustration prompts.

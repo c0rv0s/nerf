@@ -82,7 +82,16 @@ const mountGeometry = await page.evaluate(async () => {
  const T = await import('three');
  const v = __vr(), p = __game().player, h = v.horse;
  h.updateWorldMatrix(true, true);
- const bounds = new T.Box3().setFromObject(h);
+ // Measure nose to tail across every spawn heading, including due east and west.
+ const bounds = new T.Box3(), vertex = new T.Vector3();
+ const unrotate = h.getWorldQuaternion(new T.Quaternion()).invert();
+ h.traverse(mesh => {
+  if (!mesh.isMesh) return;
+  for (let i=0; i<mesh.geometry.attributes.position.count; i++) {
+   mesh.getVertexPosition(i, vertex);
+   bounds.expandByPoint(vertex.applyMatrix4(mesh.matrixWorld).applyQuaternion(unrotate));
+  }
+ });
  const eye = new T.Vector3().setFromMatrixPosition(v.camera.matrixWorld);
  const down = new T.Raycaster(eye, new T.Vector3(0, -1, 0));
  const forward = new T.Vector3(0, 0, 1).transformDirection(h.matrixWorld);

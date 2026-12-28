@@ -1,8 +1,13 @@
+import { cascade } from './waterfall.js';
+import { woodline, hollowTree } from './woodline.js';
+import { crownFortress, outerWalks } from './crown.js';
+import { lightLabyrinth } from './temple.js';
+import { buildPinball } from './pinball-map.js';
 import { atlasTexture, canopyStandards, hallMosaics, olympusFrescoes, sanctumCarvings, solarInstruments } from './atlas-finishes.js';
 import { rescueSky, rescueFittings, rescueLandingMat, rescueDeck, rescuePaint, boatPaint } from './tidebreaker-rescue.js';
 import { dressBlastCourt, blastFinish, roofLiner } from './blast-league.js';
 import { orbitalArt, beltStarfield, beltBasalt, surveyHull, keplerFittings, beltSpecimens } from './kepler-outpost.js';
-import { citySky, citySurface, arcadeFront, palmFeather } from './neon-boulevard.js';
+import { citySky, waterfront, citySurface, arcadeFront, palmFeather } from './neon-boulevard.js';
 import { atriumEvening, atriumFinish, conservatoryTrim, plantAtriumBeds, fluteFountain } from './atrium-conservatory.js';
 import { rangeSky, rangeSurface, rangeStorefront, rangeScrub, rangeMesa, rangePillar, rangeArch } from './red-rock-art.js';
 import { reefGarden, reefMaterial, reefHeadGeometry, reefCeiling } from './reef-garden.js';
@@ -34,7 +39,7 @@ import { EnvironmentBatch, asteroidBodyGeometry, livingLimbGeometry, roundedDeck
 import { bloomScale, bloomCrossing, bloomRayBoundary } from './bloom-seams.js';
 import { buildOrrery } from './orrery-map.js';
 import { createTransitSchedule, NEON_TRANSIT_CONTROLS, NEON_TRANSIT_STATIONS } from './neon-transit.js';
-import { RED_ROCK_RANGE_BOUNDS, SANCTUM_PORTALS } from './map-rules.js';
+import { RED_ROCK_RANGE_BOUNDS, SANCTUM_PORTALS, SHARED_STARTS, mapMatchTime } from './map-rules.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const SURFACE_LAYER_EPS = 0.04;
@@ -341,24 +346,6 @@ const TEXES = {
 // ---- Web-optimized AI texture set (textures/*.webp) — canvas fallback if absent ----
 // A normal map is derived from each image's luminance so surfaces catch light.
 const AI_TEX = {};
-const AI_TEX_SOURCES = {
-  'orrery-storm': './textures/orrery-storm.webp',
-  'fortress-royal': './textures/fortress-royal.webp',
-  'crocodile-scales': './textures/crocodile-scales.webp',
-  'canopy-bark': './textures/canopy-bark.webp',
-  'canopy-wall': './textures/canopy-wall.webp',
-  'canopy-grapple': './textures/canopy-grapple.webp',
-  'infinite-bloom-sky-eyeless': './textures/infinite-bloom-sky-eyeless.webp',
-  'infinite-bloom-eye-atlas': './textures/infinite-bloom-eye-atlas.webp',
-  parasite: './textures/parasite.webp',
-  refractor: './textures/refractor.webp',
-  'power-gold': './textures/power-gold.webp',
-  'power-silver': './textures/power-silver.webp',
-  'atrium-gate-frame-atlas': './textures/atrium-gate-frame-atlas.webp',
-  'coral-brain-red': './textures/coral-brain-red.webp',
-  'coral-cup-blue': './textures/coral-cup-blue.webp',
-  'coral-plate-pink': './textures/coral-plate-pink.webp',
-};
 function makeNormalMap(img) {
   const size = 256;
   const c = document.createElement('canvas');
@@ -399,41 +386,42 @@ export function aiTex(name, rx = 1, ry = 1) {
   return { map, normalMap, normalScale: new THREE.Vector2(0.7, 0.7) };
 }
 
-// Load shared/Atrium assets first, then keep filling the cache while the player
-// explores the lobby. A small worker pool avoids a cold launch decoding fifty
-// images at once, and normal maps are finalized one idle slice at a time.
-const TEXTURE_NAMES = Object.freeze([
-  'panel', 'plastic', 'suit', 'blaster', 'scatter', 'pulsar', 'sidewinder', 'zooka',
-  'whomper', 'hyper', 'parasite', 'refractor', 'power-gold', 'power-silver',
-  'infinite-bloom-surface', 'neonwall', 'neonfloor', 'atrium-grass', 'flowers', 'poster1', 'target',
-  'canopy-bark', 'tidebreaker-deck', 'atrium-gate-frame-atlas',
-  'canopy-grapple',
-  'checker', 'crate', 'rock', 'arcade', 'fortress-royal', 'crocodile-scales',
-  'canopy-wall', 'grass', 'dirt', 'door', 'lava', 'poster2', 'poster3', 'poster4',
-  'poster5', 'poster6', 'poster7',
-  'poster-oldwest', 'poster-bloom', 'poster-tidebreaker', 'poster-solar',
-  'poster-mycelium', 'poster-reef',
-  'hazard', 'tidebreaker-orange-steel',
-  'mycelium-mossy-slab', 'mycelium-mossy-rock', 'mycelium-painted-bark',
-  'olympus-rock', 'olympus-palace', 'olympus-relief', 'olympus-aether',
-  'infinite-bloom-faces', 'infinite-bloom-sky-eyeless',
-  'infinite-bloom-eye-atlas',
-  'horse-coat', 'cactus-skin',
-  // Reef species textures must be in the actual load queue as well as the URL
-  // registry below. Without these entries mat() cannot find AI_TEX and falls
-  // back to texPanel, which is the white riveted material seen in screenshots.
-  'coral-brain-red', 'coral-cup-blue', 'coral-plate-pink', 'orrery-storm', 'orrery-celestial',
-]);
-const SHARED_TEXTURE_NAMES = new Set(TEXTURE_NAMES.slice(0, 24));
+// Weapon materials are cached on first use. Level art is loaded only on entry.
+const KIT = [
+  'panel', 'plastic', 'blaster', 'scatter', 'pulsar', 'sidewinder', 'zooka',
+  'whomper', 'hyper', 'parasite', 'refractor', 'power-gold', 'power-silver', 'infinite-bloom-surface',
+];
+const LEVEL_ART = {
+  atrium: ['atrium-gate-frame-atlas', 'atrium-grass', 'canopy-bark', 'infinite-bloom-faces',
+    'poster1', 'rock', 'target', 'tidebreaker-deck', 'checker'],
+  pinball: ['pinball-grandstand'],
+  orrery: ['orrery-celestial', 'orrery-storm'],
+  arena: ['arcade', 'hazard', 'lava', 'poster1', 'rock', 'target'],
+  fortress: ['fortress-horizon', 'crate', 'crocodile-scales', 'flowers', 'grass', 'hazard', 'poster2', 'target', 'fortress-royal'],
+  oldwest: ['cactus-skin', 'poster-oldwest', 'rock', 'horse-coat'],
+  asteroids: ['lava', 'rock'],
+  canopy: ['canopy-bark', 'canopy-wall', 'crate', 'dirt', 'flowers', 'grass', 'hazard',
+    'mycelium-mossy-rock', 'poster4', 'rock', 'target', 'canopy-grapple'],
+  mycelium: ['grass', 'mycelium-mossy-rock', 'mycelium-mossy-slab', 'mycelium-painted-bark', 'poster-mycelium', 'rock'],
+  city: ['arcade', 'checker', 'hazard', 'lava', 'neonwall', 'neonfloor', 'poster5', 'rock', 'target'],
+  sanctum: ['sanctum-guardian', 'door', 'lava', 'poster6', 'rock'],
+  tidebreaker: ['tidebreaker-deck', 'tidebreaker-orange-steel', 'poster-tidebreaker'],
+  reef: ['coral-brain-red', 'coral-cup-blue', 'coral-plate-pink', 'poster-reef', 'rock'],
+  prism: ['crate', 'neonwall', 'poster7'],
+  bloom: ['infinite-bloom-eye-atlas', 'infinite-bloom-faces', 'infinite-bloom-sky-eyeless', 'poster-bloom'],
+  solar: ['poster-solar'],
+  olympus: ['checker', 'dirt', 'flowers', 'grass', 'lava', 'olympus-aether', 'olympus-palace', 'olympus-relief', 'olympus-rock', 'rock'],
+};
+const TEXTURE_NAMES = [...new Set([...KIT, ...Object.values(LEVEL_ART).flat(), 'poster3'])];
+const SHARED_TEXTURE_NAMES = [...KIT, ...LEVEL_ART.atrium];
 const textureSettledResolvers = new Map();
-const textureSettledPromises = new Map(TEXTURE_NAMES.map((name) => {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  textureSettledResolvers.set(name, resolve);
-  return [name, promise];
-}));
+const textureSettledPromises = new Map();
+function resetTexturePromise(name) {
+  textureSettledPromises.set(name, new Promise(done => textureSettledResolvers.set(name, done)));
+}
+TEXTURE_NAMES.forEach(resetTexturePromise);
 const COLOR_ONLY_TEXTURES = new Set([
-  'orrery-storm',
+  'orrery-storm', 'pinball-grandstand', 'sanctum-guardian', 'fortress-horizon',
   'poster1', 'poster2', 'poster3', 'poster4', 'poster5', 'poster6', 'poster7',
   'poster-oldwest', 'poster-bloom', 'poster-tidebreaker', 'poster-solar',
   'poster-mycelium', 'poster-reef',
@@ -446,19 +434,19 @@ const COLOR_ONLY_TEXTURES = new Set([
 const DIRECT_REPEAT_TEXTURES = new Set(['mycelium-mossy-slab', 'mycelium-mossy-rock']);
 const textureLoader = new THREE.TextureLoader();
 const textureProgressListeners = new Set();
-const textureFinalizeQueue = [];
-let textureFinalizeScheduled = false;
-let textureFinalizeScheduleVersion = 0;
-let textureLoadingUrgent = true;
-let textureReadyCount = 0;
-let sharedTextureReadyCount = 0;
+const requestedTextures = new Set();
+const jobs = [];
+let workers = 0;
 
-export function getTextureLoadProgress() {
-  return { ready: textureReadyCount, total: TEXTURE_NAMES.length };
+export function getTextureLoadProgress(id) {
+  const names = id ? [...KIT, ...(LEVEL_ART[id] || [])] : TEXTURE_NAMES;
+  let ready = 0;
+  for (const name of names) if (!textureSettledResolvers.has(name)) ready++;
+  return { ready, total: names.length };
 }
 
 export function getSharedTextureLoadProgress() {
-  return { ready: sharedTextureReadyCount, total: SHARED_TEXTURE_NAMES.size };
+  return getTextureLoadProgress('atrium');
 }
 
 export function onTextureReady(name, apply) {
@@ -467,10 +455,6 @@ export function onTextureReady(name, apply) {
     if (AI_TEX[name]) apply();
   });
 }
-
-export const sharedTexturesReady = Promise.all(
-  [...SHARED_TEXTURE_NAMES].map(name => textureSettledPromises.get(name)),
-).then(() => undefined);
 
 export function onTextureLoadProgress(listener) {
   if (typeof listener !== 'function') return () => {};
@@ -482,53 +466,14 @@ export function onTextureLoadProgress(listener) {
 function markTextureSettled(name) {
   const settle = textureSettledResolvers.get(name);
   if (!settle) return;
-  textureReadyCount++;
   settle();
   textureSettledResolvers.delete(name);
-  if (SHARED_TEXTURE_NAMES.has(name)) {
-    sharedTextureReadyCount++;
-    if (sharedTextureReadyCount >= SHARED_TEXTURE_NAMES.size) textureLoadingUrgent = false;
-  }
-  const progress = getTextureLoadProgress();
-  for (const listener of textureProgressListeners) listener(progress);
-}
-
-function scheduleTextureFinalize() {
-  if (textureFinalizeScheduled || !textureFinalizeQueue.length) return;
-  textureFinalizeScheduled = true;
-  const version = ++textureFinalizeScheduleVersion;
-  const run = (deadline = null) => {
-    if (version !== textureFinalizeScheduleVersion) return;
-    textureFinalizeScheduled = false;
-    if (!textureLoadingUrgent && deadline && deadline.timeRemaining() < 6) {
-      scheduleTextureFinalize();
-      return;
-    }
-    textureFinalizeQueue.shift()?.();
-    scheduleTextureFinalize();
-  };
-  if (textureLoadingUrgent) setTimeout(run, 0);
-  else if (typeof requestIdleCallback === 'function') requestIdleCallback(run);
-  else setTimeout(run, 120);
-}
-
-export function prioritizeTextureLoading() {
-  textureLoadingUrgent = true;
-  if (textureFinalizeScheduled) {
-    textureFinalizeScheduled = false;
-    textureFinalizeScheduleVersion++;
-  }
-  scheduleTextureFinalize();
-}
-
-function enqueueTextureFinalize(finalize) {
-  textureFinalizeQueue.push(finalize);
-  scheduleTextureFinalize();
+  for (const listener of textureProgressListeners) listener(getTextureLoadProgress());
 }
 
 function loadTexture(name) {
   return new Promise((done) => {
-    const url = AI_TEX_SOURCES[name] || `./textures/${name}.webp`;
+    const url = `./textures/${name}.webp`;
     textureLoader.load(url, (t) => {
       const finalize = () => {
         try {
@@ -555,7 +500,7 @@ function loadTexture(name) {
         }
       };
       if (COLOR_ONLY_TEXTURES.has(name)) finalize();
-      else enqueueTextureFinalize(finalize);
+      else setTimeout(finalize, 0);
     }, undefined, () => {
       markTextureSettled(name);
       done();
@@ -563,19 +508,48 @@ function loadTexture(name) {
   });
 }
 
-let nextTextureJob = 0;
 async function runTextureWorker() {
-  while (nextTextureJob < TEXTURE_NAMES.length) {
-    const name = TEXTURE_NAMES[nextTextureJob++];
-    await loadTexture(name);
-  }
+  workers++;
+  try {
+    while (jobs.length) await loadTexture(jobs.shift());
+  } finally { workers--; }
 }
 
-// Resolves once all background jobs have either loaded or failed. Match entry
-// awaits this same promise, so decode/normal-map work cannot spill into play.
-export const texturesReady = Promise.all(
-  Array.from({ length: Math.min(6, TEXTURE_NAMES.length) }, () => runTextureWorker()),
-).then(() => undefined);
+function prepareTextures(names) {
+  for (const name of names) {
+    if (requestedTextures.has(name)) continue;
+    requestedTextures.add(name);
+    jobs.push(name);
+  }
+  while (workers < 6 && jobs.length) runTextureWorker();
+  return Promise.all(names.map(name => textureSettledPromises.get(name)));
+}
+
+export function loadArenaTextures(id) {
+  return prepareTextures([...KIT, ...(LEVEL_ART[id] || [])]);
+}
+
+// Keep the hub, the current arena and one quick return. Clones share image data.
+let lastArena;
+export function trimArenaTextures(id) {
+  if (id === lastArena) return;
+  const keep = new Set([...SHARED_TEXTURE_NAMES, ...(LEVEL_ART[id] || []), ...(LEVEL_ART[lastArena] || [])]);
+  lastArena = id;
+  for (const name of requestedTextures) {
+    if (keep.has(name) || textureSettledResolvers.has(name)) continue;
+    const texture = AI_TEX[name];
+    texture?.map.dispose();
+    texture?.normal?.dispose();
+    delete AI_TEX[name];
+    requestedTextures.delete(name);
+    resetTexturePromise(name);
+  }
+}
+export const sharedTexturesReady = prepareTextures(SHARED_TEXTURE_NAMES);
+// Map Studio and the map exporter can still await the complete texture library.
+export const texturesReady = {
+  then(resolve, reject) { return prepareTextures(TEXTURE_NAMES).then(resolve, reject); },
+};
 
 // Loud 90s wall art (posters / targets / hazard banners), unlit for punch.
 // Pure decoration — no collider, mounted a few cm off the wall face.
@@ -698,10 +672,9 @@ function mat(color, opts = {}) {
 
 /* ---------------- geometry helpers ---------------- */
 // Box: (cx, cy, cz) is the CENTER.
-// Static non-emissive boxes are pooled per texture and merged into a single
-// mesh per group (colors baked into vertices) — one draw call instead of ~200.
+// Batch boxes by finish and depth lane. Moving parts stay separate.
 function addBox(scene, world, cx, cy, cz, w, h, d, color, opts = {}) {
-  const { collide = true, shadow = true, debugName = '', geometryFactory, material, ...matOpts } = opts;
+  const { collide = true, shadow = true, separate = false, debugName = '', geometryFactory, material, ...matOpts } = opts;
   if (matOpts.tex && !matOpts.repeat) {
     matOpts.repeat = [Math.max(1, Math.round(Math.max(w, d) / 4)), Math.max(1, Math.round(Math.max(h, Math.min(w, d)) / 4))];
   }
@@ -738,7 +711,7 @@ function addBox(scene, world, cx, cy, cz, w, h, d, color, opts = {}) {
     });
   }
   Object.assign(matOpts, depthBiasFor(collide, visualBox.depthLane));
-  if (!material && !matOpts.emissive && world._geoGroups) {
+  if (!material && !separate && world._geoGroups) {
     const g = geometryFactory ? geometryFactory(w,h,d) : new THREE.BoxGeometry(w, h, d);
     const [rx, ry] = matOpts.repeat || [1, 1];
     if (rx !== 1 || ry !== 1) {
@@ -752,7 +725,12 @@ function addBox(scene, world, cx, cy, cz, w, h, d, color, opts = {}) {
     for (let i = 0; i < n; i++) colors.set([col.r, col.g, col.b], i * 3);
     g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     g.translate(cx, cy, cz);
-    const groupKey = `${collide ? 'solid' : 'decor'}${visualBox.depthLane}:${matOpts.tex || 'plain'}`;
+    let groupKey = `${collide ? 'solid' : 'decor'}${visualBox.depthLane}:${matOpts.tex || 'plain'}`;
+    if (matOpts.emissive) {
+      const options = { ...matOpts, repeat: [1, 1], vertexColors: true };
+      groupKey = JSON.stringify([shadow, options]);
+      (world._litGroups ||= new Map()).set(groupKey, { shadow, options });
+    }
     (world._geoGroups[groupKey] ||= []).push(g);
     return null;
   }
@@ -849,6 +827,14 @@ function mergeStatic(scene, world, surfaces = {}) {
       if (ks !== 'color,normal,position,uv') console.warn('geo attr mismatch in', key, ':', ks);
     }
     const merged = mergeGeometries(geos, false);
+    const lit = world._litGroups?.get(key);
+    if (lit) {
+      const m = new THREE.Mesh(merged, mat(0xffffff, lit.options));
+      m.castShadow = m.receiveShadow = lit.shadow;
+      scene.add(m);
+      for (const g of geos) g.dispose();
+      continue;
+    }
     const [layerKey, textureKey] = key.includes(':') ? key.split(':') : ['solid0', key];
     const lane = +(layerKey.match(/\d+$/)?.[0] ?? 0);
     const isDecor = layerKey.startsWith('decor');
@@ -881,6 +867,7 @@ function mergeStatic(scene, world, surfaces = {}) {
     console.error(`[map geometry] ${world.wallFeatureIssues.length} overlapping wall feature(s)`, world.wallFeatureIssues);
   }
   world._geoGroups = {};
+  delete world._litGroups;
   world._surfaceGeometries = [];
 }
 
@@ -1004,7 +991,11 @@ function addAsteroid(
   m.position.set(x, y, z);
   m.scale.set(shape?.scaleX ?? 1, shape?.scaleY ?? 1, shape?.scaleZ ?? 1);
   if (shape?.lockRotation) m.rotation.set(0, 0, 0);
-  else m.rotation.set(rand(0, 3), rand(0, 3), rand(0, 3));
+  else if (exactCollider) {
+    // Terrain must have the same faces on every client.
+    const roll = seededRandom(Math.imul(x * 100, 73856093) ^ Math.imul(z * 100, 19349663));
+    m.rotation.set(roll() * 3, roll() * 3, roll() * 3);
+  } else m.rotation.set(rand(0, 3), rand(0, 3), rand(0, 3));
   m.castShadow = m.receiveShadow = true;
   scene.add(m);
   world.colliders.push(exactCollider
@@ -1121,7 +1112,7 @@ function addSoftMeadowGrass(scene, world, {
 }) {
   const geometry = softMeadowPatchGeometry([tint]);
   const material = softMeadowMaterial(cacheKey, { calmColor: tint });
-  const grass = new THREE.InstancedMesh(geometry, material, count);
+  const patches = new Map();
   const matrix = new THREE.Matrix4();
   const position = new THREE.Vector3();
   const scale = new THREE.Vector3();
@@ -1137,13 +1128,30 @@ function addSoftMeadowGrass(scene, world, {
     orientation.identity();
     if (!place(placement)) continue;
     matrix.compose(position, orientation, scale);
-    grass.setMatrixAt(placed++, matrix);
+    const cell = Math.floor(position.x / 20) * 1024 + Math.floor(position.z / 20);
+    if (!patches.has(cell)) patches.set(cell, []);
+    patches.get(cell).push(matrix.clone());
+    placed++;
   }
-  grass.count = placed;
-  grass.instanceMatrix.needsUpdate = true;
-  grass.castShadow = grass.receiveShadow = false;
+  // Keep full blades at shoe level. Only nearby cells need every individual tuft.
+  const grass = new THREE.Group();
   grass.name = name;
+  for (const transforms of patches.values()) {
+    const tile = new THREE.InstancedMesh(geometry, material, transforms.length);
+    transforms.forEach((transform, i) => tile.setMatrixAt(i, transform));
+    tile.computeBoundingSphere();
+    grass.add(tile);
+  }
   scene.add(grass);
+  world.updateMeadow = (eye, tier) => {
+    const detailed = tier === 'high' ? 25 : tier === 'standard' ? 18 : 12;
+    for (const tile of grass.children) {
+      const d = tile.boundingSphere.center.distanceTo(eye);
+      const falloff = 1 - THREE.MathUtils.smoothstep(d, detailed, detailed + 38);
+      tile.count = Math.ceil(tile.instanceMatrix.count * falloff * falloff);
+      tile.visible = tile.count > 0;
+    }
+  };
   world.anim.push((_dt, t) => {
     if (material.userData.shader) material.userData.shader.uniforms.grassTime.value = t;
   });
@@ -1366,25 +1374,6 @@ function paintWaterSurface(mesh, world, offset) {
     `);
   };
   material.customProgramCacheKey = () => 'painted-water-v2';
-}
-
-function paintWaterfall(mesh, world, phase, width, height) {
-  const time = waterClock(world);
-  mesh.material.onBeforeCompile = shader => {
-    shader.uniforms.uFallTime = time;
-    shader.uniforms.uFallBand = {value: new THREE.Vector3(width / 5.2, height / 22.1, phase)};
-    shader.vertexShader = 'varying vec2 vFall;\n' + shader.vertexShader;
-    shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nvFall = uv;');
-    shader.fragmentShader = 'varying vec2 vFall; uniform float uFallTime; uniform vec3 uFallBand;\n' + shader.fragmentShader;
-    shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
-      float flow = vFall.y * 21.0 * uFallBand.y + (uFallTime + uFallBand.z) * 3.8;
-      float strand = pow(max(0.0, sin(vFall.x * 37.0 * uFallBand.x + sin(flow) * 1.2 + sin(flow * .43))), 6.0);
-      float edge = smoothstep(0.0, .08, vFall.x) * smoothstep(0.0, .08, 1.0 - vFall.x);
-      diffuseColor.a *= (.38 + strand * 1.2) * edge;
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.75, .95, 1.0), strand);
-    `);
-  };
-  mesh.material.customProgramCacheKey = () => 'painted-fall-v2';
 }
 
 function addWater(scene, world, x, y, z, w, d, depth = 4, opts = {}) {
@@ -1847,10 +1836,10 @@ function addAtriumUnderwaterChamber(scene, world) {
 
   // Mirror the south lawn plate on the north side of the fountain.
   const plateBase = addBox(scene, world, 0, 0.19, -12, 5.4, 0.18, 3.6, 0x33445c, {
-    collide: false, emissive: 0x10263c, emissiveIntensity: 0.35,
+    separate: true, collide: false, emissive: 0x10263c, emissiveIntensity: 0.35,
   });
   const plateGrass = addBox(scene, world, 0, 0.305, -12, 5, 0.08, 3.2, 0x4d8e3f, {
-    tex: 'atrium-grass', repeat: [1, 1], collide: false, shadow: false,
+    separate: true, tex: 'atrium-grass', repeat: [1, 1], collide: false, shadow: false,
     emissive: 0x102808, emissiveIntensity: 0.12,
   });
   for (const x of [-2.38, 2.38]) for (const z of [-13.52, -10.48]) {
@@ -2135,10 +2124,10 @@ function addAtriumSecretObservatory(scene, world, fountain) {
   // The plate deliberately reads as a slightly raised patch of lawn rather
   // than a glowing mission button. Orange corner hardware rewards a closer look.
   const plateBase = addBox(scene, world, 0, 0.19, 12, 5.4, 0.18, 3.6, 0x33445c, {
-    collide: false, emissive: 0x10263c, emissiveIntensity: 0.35,
+    separate: true, collide: false, emissive: 0x10263c, emissiveIntensity: 0.35,
   });
   const plateGrass = addBox(scene, world, 0, 0.305, 12, 5, 0.08, 3.2, 0x4d8e3f, {
-    tex: 'atrium-grass', repeat: [1, 1], collide: false, shadow: false,
+    separate: true, tex: 'atrium-grass', repeat: [1, 1], collide: false, shadow: false,
     emissive: 0x102808, emissiveIntensity: 0.12,
   });
   for (const x of [-2.38, 2.38]) for (const z of [10.48, 13.52]) {
@@ -2259,9 +2248,6 @@ function addAtriumSecretObservatory(scene, world, fountain) {
 
 function addWaterfall(scene, world, x, z, w, h, bottomY, topY, flowZ = 0, style = {}) {
   const flowsAlongX = style.axis === 'x';
-  const worldPosition = (across, y, outward) => flowsAlongX
-    ? new THREE.Vector3(x + outward, y, z + across)
-    : new THREE.Vector3(x + across, y, z + outward);
   if (!style.passThrough) {
     world.waterfallZones ||= [];
     world.waterfallZones.push({
@@ -2282,110 +2268,7 @@ function addWaterfall(scene, world, x, z, w, h, bottomY, topY, flowZ = 0, style 
       style.lipColor ?? 0x4a7a52, { tex: style.lipTex ?? 'rock', repeat: [2, 1] },
     );
   }
-  const streams = [];
-  for (const [across, outward, ww, opacity, phase] of [
-    [0, 0, w, 0.7, 0],
-    [-w * 0.18, flowZ * 0.2, w * 0.34, 0.46, 1.7],
-    [w * 0.2, flowZ * 0.36, w * 0.28, 0.38, 3.1],
-  ]) {
-    const n = waterNormalTex().clone();
-    n.needsUpdate = true;
-    n.repeat.set(Math.max(1, ww / 3), Math.max(3, h / 3.2));
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(ww, h),
-      new THREE.MeshStandardMaterial({
-        color: 0x55d8ff, transparent: true, opacity, roughness: 0.12,
-        metalness: 0.02, normalMap: n, normalScale: new THREE.Vector2(0.45, 1.55),
-        emissive: 0x0b5f86, emissiveIntensity: 0.36, depthWrite: false,
-        side: THREE.DoubleSide,
-      }));
-    if (flowsAlongX) m.rotation.y = Math.PI / 2;
-    m.position.copy(worldPosition(across, (bottomY + topY) / 2, outward));
-    paintWaterfall(m, world, phase, w, h);
-    scene.add(m);
-    streams.push({ n, m, phase });
-  }
-  world.anim.push((dt, t) => {
-    for (const s of streams) {
-      s.n.offset.set(Math.sin(t * 1.6 + s.phase) * 0.025, t * 2.1 + s.phase);
-      s.m.material.opacity = s.m.material.opacity * 0.92 + (0.42 + Math.sin(t * 5 + s.phase) * 0.1) * 0.08;
-    }
-  });
-
-  const foamMap = canvasTex('waterfall-foam', g => {
-    const glow = g.createRadialGradient(64, 64, 4, 64, 64, 62);
-    glow.addColorStop(0, 'rgba(226,255,255,.7)');
-    glow.addColorStop(.4, 'rgba(226,255,255,.35)');
-    glow.addColorStop(1, 'rgba(226,255,255,0)');
-    g.fillStyle = glow; g.fillRect(0, 0, 128, 128);
-    g.strokeStyle = 'rgba(238,255,255,.45)'; g.lineWidth = 1;
-    for (const radius of [23, 38, 53]) { g.beginPath(); g.arc(64, 64, radius, 0, Math.PI * 2); g.stroke(); }
-  });
-  const foam = new THREE.Mesh(new THREE.PlaneGeometry(flowsAlongX ? 3.2 : w + 1, flowsAlongX ? w + 1 : 3.2), new THREE.MeshBasicMaterial({
-    map: foamMap, transparent: true, opacity: .58, depthWrite: false,
-  }));
-  foam.rotation.x = -Math.PI / 2; foam.position.set(x, (style.impactY ?? bottomY) + .045, z);
-  foam.raycast = () => {};
-  scene.add(foam);
-  world.anim.push((dt, t) => { foam.material.opacity = .52 + Math.sin(t * 2.4) * .07; });
-
-  const impactRings = [];
-  for (let i = 0; i < 4; i++) {
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.34, 14),
-      new THREE.MeshBasicMaterial({
-        color: 0xf2feff, transparent: true, opacity: 0.5,
-        depthWrite: false, side: THREE.DoubleSide,
-      }));
-    ring.rotation.x = -Math.PI / 2;
-    scene.add(ring);
-    impactRings.push({
-      ring,
-      across: (Math.random() - 0.5) * w * 0.82,
-      outward: (Math.random() - 0.5) * 0.75 + flowZ * 0.35,
-      phase: i / 4,
-    });
-  }
-
-  const bubbles = [];
-  for (let i = 0; i < Math.max(20, Math.ceil(w * 2.4)); i++) {
-    const p = new THREE.Mesh(new THREE.SphereGeometry(0.055 + Math.random() * 0.09, 7, 5),
-      new THREE.MeshBasicMaterial({
-        color: i % 4 === 0 ? 0xffffff : 0xd8fbff,
-        transparent: true, opacity: 0.82, depthWrite: false,
-      }));
-    scene.add(p);
-    const outwardZ = (Math.random() < 0.5 ? -1 : 1) * (0.45 + Math.random() * 1.35);
-    bubbles.push({
-      p,
-      across: (Math.random() - 0.5) * w * 0.92,
-      acrossSpeed: (Math.random() - 0.5) * 1.15,
-      outwardSpeed: flowZ === 0 ? outwardZ : flowZ * (0.55 + Math.random() * 1.15) + outwardZ * 0.25,
-      phase: Math.random(),
-      dur: 0.72 + Math.random() * 0.62,
-      bounce: 1.75 + Math.random() * 1.25,
-    });
-  }
-  world.anim.push((dt, t) => {
-    for (const r of impactRings) {
-      const k = (t * 0.72 + r.phase) % 1;
-      r.ring.position.copy(worldPosition(r.across, bottomY + 0.075, r.outward));
-      r.ring.rotation.z = flowsAlongX ? Math.PI / 2 : 0;
-      r.ring.scale.set(0.7 + k * 4.3, 0.42 + k * 1.9, 1);
-      r.ring.material.opacity = 0.48 * (1 - k) * (1 - k);
-    }
-    for (const b of bubbles) {
-      const k = ((t / b.dur) + b.phase) % 1;
-      // Repeated absolute-sine arcs create two or three visibly damped bounces.
-      const hop = Math.abs(Math.sin(k * Math.PI * b.bounce)) * (1 - k) * 0.72;
-      b.p.position.copy(worldPosition(
-        b.across + b.acrossSpeed * k,
-        bottomY + 0.1 + hop,
-        flowZ * 0.35 + b.outwardSpeed * k,
-      ));
-      b.p.material.opacity = Math.min(1, k * 8) * 0.82 * (1 - k);
-      const squash = hop < 0.08 ? 0.72 : 1;
-      b.p.scale.set(1 + k * 0.65, squash * (1 + k * 0.35), 1 + k * 0.65);
-    }
-  });
+  cascade(scene, world, waterClock(world), x, z, w, h, style.impactY ?? bottomY, topY, flowZ, flowsAlongX);
 }
 
 function addCanalAlligator(scene, world) {
@@ -3628,6 +3511,7 @@ function addBlastArchitecture(scene, world) {
 
 function buildArena(scene) {
   const world = newWorld({ killY: -20, waypointLinkDist: 22, waypointLinkDy: 4.6 });
+  world.podiumAnchor = V(-15, .09, 11);
   const arenaColor = {
     floor: 0x2e74bd,
     lowerFloor: 0x28539a,
@@ -4049,15 +3933,11 @@ function buildArena(scene) {
   }
 
   // Spawns
-  for (const [x, z] of [[-70, 30], [-60, 15], [-70, -30], [-60, -15], [-35, 30]]) {
+  for (const [x, z] of [[-70, 30], [-60, 15], [-70, -30], [-62, -22], [-35, 30]]) {
     world.spawns.blue.push(V(x, 0.1, z));
   }
-  world.spawns.red.push(V(72, 0.1, 6), V(72, 0.1, -6), V(65, -4.9, 30), V(65, -4.9, -30), V(50, -4.9, 0));
-  for (const [x, y, z] of [[25, 0.1, 45], [25, 0.1, -45], [-15, 0.1, 20], [-15, 0.1, -24],
-                           [-21.5, 5.1, 20], [-50, 5.1, 45], [-55, 0.1, -33], [55, -4.9, 26],
-                           [-74, 0.1, -5], [72, 0.1, 0], [54, -4.9, -26], [2, 9.2, -4]]) {
-    world.spawns.ffa.push(V(x, y, z));
-  }
+  world.spawns.red.push(V(72, 0.1, 6), V(72, 0.1, -6), V(70, -4.9, 30), V(65, -4.9, -30), V(50, -4.9, 0));
+  for (const [x, y, z] of SHARED_STARTS.arena) world.spawns.ffa.push(V(x, y, z));
 
   // Pickups
   pk(world, 'shield', -4, 4.2, 0);                       // atrium base tier
@@ -4164,30 +4044,6 @@ function buildArena(scene) {
   return world;
 }
 
-function addFortressSky(scene) {
-  const rnd = seededRandom(0xc10d);
-  const dome = addCanvasSkyDome(scene, (g, width, height) => {
-    const sky = g.createLinearGradient(0, 0, 0, height);
-    for (const [stop, color] of [[0, '#2153b0'], [.38, '#418ee0'], [.54, '#a5caec'], [1, '#e8c9ac']]) sky.addColorStop(stop, color);
-    g.fillStyle = sky; g.fillRect(0, 0, width, height);
-    for (let i = 0; i < 18; i++) {
-      const x = rnd() * width, y = height * (.28 + rnd() * .22);
-      const span = 70 + rnd() * 130;
-      for (let j = 0; j < 24; j++) {
-        const px = x + (rnd() - .5) * span, py = y + (rnd() - .5) * 18;
-        const w = 18 + rnd() * 70, h = 1.2 + rnd() * 4;
-        g.fillStyle = j < 7 ? 'rgba(173,176,211,.12)' : 'rgba(255,239,216,.16)';
-        g.beginPath(); g.moveTo(px - w, py + h);
-        g.bezierCurveTo(px - w * .3, py - h * 2, px + w * .3, py - h, px + w, py - h * .8);
-        g.bezierCurveTo(px + w * .25, py + h * .4, px - w * .2, py + h * 2, px - w, py + h);
-        g.fill();
-      }
-    }
-  });
-  dome.material.toneMapped = false;
-  return dome;
-}
-
 function addFortressPresentation(scene, world) {
   const essential = new THREE.Group();
   const standard = new THREE.Group();
@@ -4248,8 +4104,6 @@ function addFortressPresentation(scene, world) {
   for (const [x, z] of [[-8.012, 25.25], [8.012, 26.75]]) {
     for (const y of [8.1, 17.95]) band(x, y, z, 17.5, .22, Math.PI / 2);
   }
-  for (const z of [-44.988, 44.988]) band(0, 10.8, z, 154, .27);
-  for (const x of [-76.988, 76.988]) band(x, 10.8, 0, 90, .27, Math.PI / 2);
   surfaceBatch(essential, 0xc8973d, goldBands);
   surfaceBatch(essential, 0xffdfa0, highlights);
 
@@ -4293,9 +4147,7 @@ function addFortressPresentation(scene, world) {
   registerWallFeature(world, 'west', 'Rumble poster', -20, 5.5, 8, 8);
 
   // Paired falls leave the east and west edges of the high center platform,
-  // framing its north-south bridge approach without covering the walkway. Use
-  // the same complete stream, scalloped foam, ripple, and bubble treatment as
-  // Canopy and Olympus; only the fall plane's axis differs here.
+  // framing its north-south bridge approach.
   for (const [x, outward] of [[-4.54, -1], [4.54, 1]]) {
     addWaterfall(scene, world, x, 0, 5.2, 22.1, -3.1, 19, outward, {
       axis: 'x',
@@ -4303,36 +4155,6 @@ function addFortressPresentation(scene, world) {
     });
 
   }
-
-  // Repeated shield crests break up the long blank lane walls. Instancing
-  // keeps the whole set to one draw call; they remain flush wall decoration.
-  const crestGeo = new THREE.RingGeometry(0.52, 0.72, 20);
-  const crestMat = new THREE.MeshBasicMaterial({
-    color: 0xffd34d,
-    side: THREE.DoubleSide,
-    toneMapped: false,
-    ...DECOR_DEPTH_BIAS,
-  });
-  const crestData = [];
-  // Keep the outer crests inset from the ends of their wall segments. Placing
-  // a ring directly on x = +/-62 centered it on the wall edge, leaving half
-  // the decoration floating in open space.
-  for (const x of [-58, -48, -24, 24, 48, 58]) {
-    crestData.push({ x, y: 4.2, z: 21.23, yaw: Math.PI });
-    crestData.push({ x, y: 4.2, z: -21.23, yaw: 0 });
-  }
-  const crests = new THREE.InstancedMesh(crestGeo, crestMat, crestData.length);
-  const matrix = new THREE.Matrix4();
-  for (let i = 0; i < crestData.length; i++) {
-    const crest = crestData[i];
-    matrix.compose(
-      new THREE.Vector3(crest.x, crest.y, crest.z),
-      new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), crest.yaw),
-      V(1, 1, 1),
-    );
-    crests.setMatrixAt(i, matrix);
-  }
-  standard.add(crests);
 
   // High-tier banners are cloth planes, clearly non-solid and kept away from
   // combat sightlines. A subtle sway sells the open-air fortress setting.
@@ -4666,6 +4488,7 @@ function buildOldWest(scene) {
     mounted: true, horseTurnRate: 1.45, horseGallopSpeed: 20.5,
     horseGallopDuration: 15, horseGallopRecharge: 0.65,
   });
+  world.podiumAnchor = V(-116, .09, 19);
   scene.background = new THREE.Color(0x79b6d0);
   const horizonExtension = RED_ROCK_RANGE_BOUNDS.expansionPerEdge;
   scene.fog = new THREE.Fog(0xd8a366, 300 + horizonExtension, 920 + horizonExtension);
@@ -4837,27 +4660,28 @@ function buildFortress(scene) {
     waypointLinkClearance: 0.35,
   });
   const fortress = {
-    courtyard: 0xe2b8a5,
+    courtyard: 0xdeb883,
     canalBed: 0x168085,
-    sandstone: 0xaf83a1,
-    rampStone: 0xc8a6ae,
-    perimeter: 0x73559b,
-    royalDark: 0x614783,
-    royal: 0x8962af,
-    royalMid: 0x7956a0,
+    sandstone: 0xc18d68,
+    rampStone: 0xe5a664,
+    perimeter: 0x78629c,
+    royalDark: 0x15399a,
+    royal: 0x2654af,
+    royalMid: 0x4677d1,
     royalShadow: 0x514267,
     bridge: 0xbc8269,
-    cyanStone: 0x55bbc2,
+    cyanStone: 0x39c1ca,
     limeStone: 0x82c653,
-    hotOrange: 0xc77f5e,
+    hotOrange: 0xd87c3c,
     gold: 0xe9b853,
   };
   scene.background = new THREE.Color(0x83c5df);
-  scene.fog = new THREE.Fog(0x9ed3e7, 135, 420);
+  scene.fog = new THREE.Fog(0x99d3ff, 76, 365);
   const sun = baseLighting(scene, 0xe4ddff, 0x78608b, [-70, 110, 50], 120);
+  sun.shadow.normalBias = .18;
   sun.intensity = 3.1;
   sun.color.set(0xffe2bb);
-  addFortressSky(scene);
+  world.toneMappingExposure = .82;
 
   // Ground slabs split by trench (z −7..7, floor top −4)
   addBox(scene, world, 0, -0.5, 26, 154, 1, 38, fortress.courtyard, { tex: 'fortress-floor', repeat: [20, 5] });
@@ -4868,10 +4692,7 @@ function buildFortress(scene) {
   addBox(scene, world, 0, -2.1, 7.55, 146, 3.8, 0.9, fortress.sandstone, { tex: 'fortress-stone', repeat: [20, 1] });   // tops 0.2 below ground level
   addBox(scene, world, 0, -2.1, -7.55, 146, 3.8, 0.9, fortress.sandstone, { tex: 'fortress-stone', repeat: [20, 1] });
 
-  // Quieter violet masonry separates the perimeter from the foreground routes.
-  for (const [x, z, w, d] of [[0, -47, 162, 4], [0, 47, 162, 4], [-79, 0, 4, 98], [79, 0, 4, 98]]) {
-    addBox(scene, world, x, 3, z, w, 16, d, fortress.perimeter, { tex: 'fortress-stone', repeat: [Math.max(w, d) / 6, 3] });
-  }
+  outerWalks(scene, world, fortress, { addBox, wp, pk });
 
   // Trench end ramps — run all the way to the end walls so there's no
   // 4-deep dead pocket you can drop into and never climb out of
@@ -4903,20 +4724,12 @@ function buildFortress(scene) {
       addBox(scene, world, cx + sx * 5.2, 5.9, sz * 10.2, 2.8, 0.6, 2.8, fortress.royal, { tex: 'fortress-deck' });
     }
     addBox(scene, world, cx, 6.1, 0, 13.5, 1.4, 23, fortress.royal, { tex: 'fortress-deck', repeat: [2, 4] });
-    for (const z of [-9.6, 0, 9.6]) {
-      addBox(scene, world, cx - 4.1, 7.2, z, 2.3, 0.8, 2.1, fortress.gold, { emissive: fortress.gold, emissiveIntensity: 0.25 });
-      addBox(scene, world, cx + 4.1, 7.2, z, 2.3, 0.8, 2.1, fortress.gold, { emissive: fortress.gold, emissiveIntensity: 0.25 });
-    }
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       addBox(scene, world, cx + sx * 3.1, 8.7, sz * 3.2, 1.4, 3.8, 1.4, bridgeStone, { tex: 'fortress-stone' });
     }
     // The compact upper deck leaves enough lower-deck runout behind each ramp,
     // so descending players do not step straight off the bridge at its edge.
     addBox(scene, world, cx, 10.6, 0, 8.5, 0.8, 8, fortress.royal, { tex: 'fortress-deck', repeat: [2, 2] });
-    for (const z of [-3.2, 0, 3.2]) {
-      addBox(scene, world, cx - 3.6, 11.35, z, 1.5, 0.7, 1.5, fortress.gold, { emissive: fortress.gold, emissiveIntensity: 0.25 });
-      addBox(scene, world, cx + 3.6, 11.35, z, 1.5, 0.7, 1.5, fortress.gold, { emissive: fortress.gold, emissiveIntensity: 0.25 });
-    }
   }
   // Bridge access uses short level landings at every crest. A capsule reaches
   // full deck height before touching the destination box face, so walking up
@@ -5150,10 +4963,9 @@ function buildFortress(scene) {
     world.spawns.blue.push(V(-72, 0.1, dz));
     world.spawns.red.push(V(72, 0.1, dz));
   }
-  for (const [x, z] of [[-60, 30], [60, -30], [-60, -30], [60, 30], [0, -40], [0, 42],
-                        [-30, -40], [30, 40], [-40, 0], [40, 0], [-72, 8], [72, 8]]) {
-    world.spawns.ffa.push(V(x, 0.1, z));
-  }
+  world.spawns.ffa.push(...SHARED_STARTS.fortress.map(p => V(...p)));
+  world.startHeading = p => p.y > 10 && Math.abs(p.x) === 40
+    ? (p.x > 0 ? Math.PI/2 : -Math.PI/2) - .42 : undefined;
 
   // Pickups
   pk(world, 'weapon', 64, 8, 38, { weapon: 'hyper' });        // NE tower
@@ -5212,6 +5024,7 @@ function buildFortress(scene) {
     [-40, 3.65, 18], [-40, 6.8, 12], [-40, 6.8, 5], [-40, 6.8, -9], [-40, 8.9, -6.75], [-40, 11, -4.5], [-40, 11, 0],
     [40, 3.65, -18], [40, 6.8, -12], [40, 6.8, -5], [40, 6.8, 9], [40, 8.9, 6.75], [40, 11, 4.5], [40, 11, 0],
     // trench
+    [28, -4, -4.85], [-28, -4, 4.85],
     [-71, -0.5, 0], [-61, -2.5, 0], [-50, -4, 0], [-28, -4, 0], [-12, -4, 0],
     [0, -4, 0], [12, -4, 0], [28, -4, 0], [50, -4, 0], [61, -2.5, 0], [71, -0.5, 0],
     [-58, -4, 7], [-58, 0, 11], [-28, -4, -7], [-28, 0, -11],
@@ -5252,6 +5065,7 @@ function buildFortress(scene) {
     [16, 7.75, 32], [30, 7.75, 32], [44, 7.75, 32], [57, 7.75, 33],
   ];
   for (const [x, y, z] of wps) wp(world, x, y, z);
+  crownFortress(scene, world, aiTex('fortress-horizon').map, addJumpPad);
   addFortressPresentation(scene, world);
   mergeStatic(scene, world);
   return world;
@@ -5604,8 +5418,8 @@ function buildAsteroids(scene) {
     world.spawns.red.push(V(75 + dx, 14.2, dz));
   }
   for (const [x, y, z] of [[0, 12.4, -48], [-5.5, 2.4, 44], [-40, 8.4, -18], [40, 8.4, 18],
-                           [-44, 13.4, -46], [44, 0.4, 46], [56, 8.4, -38], [-56, -5.6, 38],
-                           [-8, 9.3, -2], [20, -7.8, 72], [-10, 14.2, -64], [4, 16.7, -44]]) {
+                           [-44, 13.4, -46], [47, 0.4, 46], [56, 8.4, -38], [-56, -5.6, 38],
+                           [-8, 9.3, -2], [20, -7.8, 72], [-12, 14.2, -66], [4, 16.7, -44]]) {
     world.spawns.ffa.push(V(x, y, z));
   }
 
@@ -6164,7 +5978,7 @@ function buildCanopy(scene) {
     podiumSpot: V(-15, 0, -40),
   });
   scene.background = new THREE.Color(0x8fcbe6);
-  scene.fog = new THREE.Fog(0x47684e, 120, 330);
+  scene.fog = new THREE.Fog(0x80b8b0, 71, 320);
   baseLighting(scene, 0xc4d9b8, 0x313b27, [60, 95, -40], 130).intensity = 2.35;
   scene.environmentIntensity = .48;
   world.toneMappingExposure = .92;
@@ -6271,9 +6085,7 @@ function buildCanopy(scene) {
   addDecal(scene, 'poster4', 20, 9, 79.94, 10, Math.PI);
   addDecal(scene, 'hazard', -79.94, 8, 20, 10, Math.PI / 2);
   addScoreTarget(scene, world, 0, 12, -2.56, 4, Math.PI);
-  for (const [x, z, w, d] of [[0, -83, 172, 6], [0, 83, 172, 6], [-83, 0, 6, 172], [83, 0, 6, 172]]) {
-    addBox(scene, world, x, 14, z, w, 40, d, 0xf4fbf2, { tex: 'canopy-wall', repeat: [10, 3] });
-  }
+  woodline(scene, world, false, {mat, triangleMeshColliderFromMesh});
   // Perimeter wall vines — scattered climbs at varied start/end heights.
   // Keep x ≈ ±54 clear on the north/south wall faces (river-mouth waterfalls).
   for (const [x, z, y0, y1, r, leanX, leanZ, exitX, exitZ] of [
@@ -6597,16 +6409,15 @@ function buildCanopy(scene) {
   // while leaving the jump-pad landing and platform collision untouched.
   addCanopyCrown(scene, 0, 50.5, 0, 16, 5, false, 40);
   world.foliageZones.push({ x: 0, y: 55, z: 0, r: 16 * 0.95 });
-  // A second, inaccessible tree line beyond the arena wall closes the horizon
-  // into a continuous canopy. These trees are presentation-only: their limbs
-  // never alter the playable collision or bot graph inside the village.
+  // Near trees frame the valley behind the playable village.
   const horizonBark = mat(0xffffff, { tex: 'canopy-bark', repeat: [2, 10], roughness: 0.96 });
   for (const [x, z, seed] of [
     [-98, -48, 11], [-98, 42, 12], [98, -40, 13], [98, 50, 14],
     [-44, -98, 15], [48, 98, 16],
   ]) {
     const trunk = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 4.1, 44, 10), horizonBark);
-    trunk.position.set(x, 22, z);
+    trunk.scale.y = 1.77;
+    trunk.position.set(x, 5, z);
     trunk.castShadow = trunk.receiveShadow = true;
     scene.add(trunk);
     addCanopyCrown(scene, x, 47, z, 11, seed, seed % 4 === 0, 42);
@@ -6626,14 +6437,7 @@ function buildCanopy(scene) {
   // toward mid from the old rows put several players directly into a hedge.
   for (const dz of [25, 35, 45, 55, 65]) world.spawns.blue.push(V(-70, 0.1, dz));
   for (const dz of [-65, -55, -45, -35, -25]) world.spawns.red.push(V(70, 0.1, dz));
-  // Keep these clear of trunks, ramps, and hedges. The multiplayer server
-  // mirrors this pool so its authoritative position cannot snap a player into
-  // scenery after the local spawn selection has placed them safely.
-  for (const [x, y, z] of [[-32, 10.2, -40], [32, 10.2, 40], [0, 8.2, -7], [-68, 0.1, 25], [68, 0.1, -25],
-                           [-40, 20.2, 40], [40, 20.2, -40], [8, 10.2, 45], [-8, 10.2, -45],
-                           [-34, 0.1, -30], [34, 0.1, -30], [-34, 0.1, 30], [34, 0.1, 30]]) {
-    world.spawns.ffa.push(V(x, y, z));
-  }
+  world.spawns.ffa.push(...SHARED_STARTS.canopy.map(p => V(...p)));
 
   // Pickups
   pk(world, 'shield', 40, 10.4, 40);                     // NE 10-deck
@@ -6806,18 +6610,6 @@ function addCityPresentation(scene, world) {
   registerWallFeature(world, 'galleria-south', 'Vice Galleria sign', -12, 29.2, 17, 3.6);
   registerWallFeature(world, 'east-tower-north', 'Laser Palms sign', 32, 22.5, 14, 3.2);
   registerWallFeature(world, 'arcade-south', 'Midnight Arcade sign', -12, 14.3, 16, 3.2);
-
-  // A striped synthwave sun is an unlit skyline landmark. Every stripe has
-  // its own geometry, so there are no transparent coplanar layers to flicker.
-  const sunMat = new THREE.MeshBasicMaterial({ color: 0xff6a73, toneMapped: false, side: THREE.DoubleSide });
-  for (let i = 0; i < 7; i++) {
-    const y = 19 + i * 1.18;
-    const half = Math.sqrt(Math.max(0, 64 - (y - 23) * (y - 23)));
-    const stripe = new THREE.Mesh(new THREE.PlaneGeometry(half * 2, 0.72), sunMat);
-    stripe.position.set(47, y, 63.7);
-    stripe.rotation.y = Math.PI;
-    standard.add(stripe);
-  }
 
   arcadeFront(essential);
 
@@ -7193,13 +6985,28 @@ function addNeonDistricts(scene, world) {
   }
   const hotel = citySurface('rooms', {color:0x514669});
   for (let i=0; i<30; i++) {
-    const angle=i*Math.PI/15, r=148+i%3*19, x=Math.cos(angle)*r, z=Math.sin(angle)*r;
-    const h=33+i*17%47, w=10+i%4*3, d=w*(i%2?.76:1.12);
-    batch.box(x,h/2-1,z,w,h,d,hotel);
+    const angle=i*Math.PI/15, r=129+i%3*22, x=Math.cos(angle)*r, z=Math.sin(angle)*r;
+    if (x < -68) continue;
+    const h=15+i*17%46, w=10+i%4*3, d=w*(i%2?.76:1.12);
+    batch.box(x,-5,z,w+8,8,d+8,dark);
+    batch.box(x,-1.05,z,w+8.2,.18,d+8.2,i%3?cyan:pink);
+    batch.box(x,-.55,z,w+5,.95,d+5,dark);
+    batch.box(x,h/2-1,z,w,h+2,d,hotel);
     for(let j=0;j<1+i%3;j++){
       const scale=.84-j*.18, y=h+j*2.2;
       batch.box(x,y,z,w*scale,2.2,d*scale,hotel);
       if(i%3!==0)batch.box(x,y+1.12,z,w*scale+.1,.16,d*scale+.1,i%2?pink:cyan);
+    }
+  }
+  for (const sign of [-1,1]) {
+    batch.box(-136,-4,sign*178,76,11.96,57,dark);
+    batch.box(-136,1.3,sign*178,76.2,.22,57.2,pink);
+    for (let j=0;j<4;++j) {
+      const x=-164+19*j, z=sign*(j%2?184:164), h=9+(j+(sign+1))%4*7;
+      batch.box(x,h/2+1,z,14,h+2,15,hotel);
+      batch.box(x,h+2,z,12,.37,13,cyan);
+      batch.box(x,h+4,z,10,3,11,hotel);
+      batch.box(x,h+5.5,z,10.1,.17,11.1,pink);
     }
   }
   batch.flush("neon-district-architecture");
@@ -7207,12 +7014,16 @@ function addNeonDistricts(scene, world) {
 
 function buildCity(scene) {
   const world = newWorld({ killY: -20, waypointLinkDist: 24, waypointLinkDy: 4.6 });
+  world.startHeading = p => {
+    if (p.x < -75 && p.z < -40) return Math.PI;
+    if (p.y > 26) return 2.83;
+  };
   scene.background = new THREE.Color(0x0b1026);
-  scene.fog = new THREE.Fog(0x272443, 100, 330);
+  scene.fog = new THREE.Fog(0x472c73, 92, 295);
   const key = baseLighting(scene, 0xaabafa, 0x62445f, [-60, 110, 40], 130);
   key.intensity = 2.15;
   scene.environmentIntensity = .27;
-  citySky(scene);
+  citySky(scene, world);
 
   // Street (split into bands leaving two subway stair openings)
   addBox(scene, world, -17.5, -0.5, -39.5, 139, 1, 55, 0x3a3f4a, { tex: 'neonfloor', repeat: [16, 7] });
@@ -7250,11 +7061,7 @@ function buildCity(scene) {
   const tubeLight = new THREE.PointLight(0xffe040, 30, 34);
   tubeLight.position.set(0, -3, -7);
   scene.add(tubeLight);
-  for (const [x, z, w, d] of [[0, -67, 182, 6], [0, 67, 182, 6]]) {
-    addBox(scene, world, x, 14, z, w, 40, d, 0x1d2433, { tex: 'neonwall' });
-  }
-  // Solid city limits: the entire transit circuit now stays inside these walls.
-  for (const x of [-88, 88]) addBox(scene, world, x, 14, 0, 6, 40, 128, 0x1d2433, { tex: 'neonwall' });
+  waterfront(scene,world,addBox);
   addNeonTransit(scene, world);
 
   // Buildings [x, z, size, height, color] — roofs are the playground.
@@ -7466,11 +7273,7 @@ function buildCity(scene) {
   // Spawns
   for (const dz of [-56, -20, 0, 8, 56]) world.spawns.blue.push(V(-76, 0.1, dz));
   for (const dz of [-38, -20, 0, 20, 56]) world.spawns.red.push(V(78, 0.1, dz));
-  for (const [x, y, z] of [[-58, 12.2, -35], [32, 18.2, 34], [64, 10.2, 30], [0, 0.1, -56],
-                           [0, 0.1, 56], [-40, 0.1, 0], [52, 0.1, 0], [-18, 20.2, -42],
-                           [-21, 8.2, 32], [-64, 24.2, 39], [8, 10.2, 5.3], [22.5, 28.2, -38]]) {
-    world.spawns.ffa.push(V(x, y, z));
-  }
+  for (const [x, y, z] of SHARED_STARTS.city) world.spawns.ffa.push(V(x, y, z));
 
   // Pickups
   pk(world, 'shield', -12, 20.2, -32);                   // A2 rooftop
@@ -7930,11 +7733,9 @@ function addOlympusLavaMoat(
 
 function buildSanctum(scene) {
   const world = newWorld({ killY: -25, waypointLinkDist: 20, waypointLinkDy: 4.6 });
+  world.podiumAnchor = V(22, .09, 22);
   scene.background = new THREE.Color(0x0a0714);
   scene.fog = new THREE.Fog(0x0a0714, 70, 220);
-  // This is a sealed cavern: lava, runes, portals, and the engine are the
-  // only light sources. Global fill would make the enclosing rock read like
-  // an outdoor arena instead of letting those local glows reveal the maze.
   const STONE = 0x3e3358, FLOOR = 0x2c2440, DARK = 0x14101f;
   // Deliberately identical. Color-coded wings turned the labyrinth into a
   // compass; matching runes make every threshold feel plausibly familiar.
@@ -8325,10 +8126,7 @@ function buildSanctum(scene) {
   // Spawns
   for (const dz of [-44, -20, 20, 44]) world.spawns.blue.push(V(-47, 0.1, dz));
   for (const dz of [-44, -20, 20, 44]) world.spawns.red.push(V(47, 0.1, dz));
-  for (const [x, z] of [[44, 44], [-44, 44], [44, -44], [-44, -44], [0, 30], [0, -35],
-                        [35, 14], [-35, 6], [16, 22], [-16, 22], [22, -22], [-16, -22]]) {
-    world.spawns.ffa.push(V(x, 0.1, z));
-  }
+  for (const [x, y, z] of SHARED_STARTS.sanctum) world.spawns.ffa.push(V(x, y, z));
 
   // Pickups
   pk(world, 'gold', -8, -5.8, 0);                         // crypt heart, clear of the arc lift
@@ -8415,7 +8213,7 @@ function buildSanctum(scene) {
     [-20, 0, -40, 0, 6.5, -35, true],
     [28, 0, 46, -28, 0, -46, false],      // diagonal court portal pair
   );
-  mergeStatic(scene, world);
+  mergeStatic(scene, world, lightLabyrinth(scene, world, aiTex('sanctum-guardian').map));
   return world;
 }
 
@@ -8437,6 +8235,7 @@ function buildPrism(scene) {
     waypointLinkDist: 16, waypointLinkDy: 3,
     availableWeapons: ['blaster', 'scatter', 'pulsar', 'sidewinder', 'zooka', 'hyper', 'parasite', 'whomper', 'refractor'],
   });
+  world.podiumAnchor = V(0, .09, -12);
   scene.background = new THREE.Color(0x05030f);
   baseLighting(scene, 0xc8a8ff, 0x1a0f2e, [40, 90, -30], 110);
 
@@ -8591,7 +8390,7 @@ function buildPrism(scene) {
   pk(world, 'star', -23.4, 35, 5, { hidden: true });      // high on the -X wall
   pk(world, 'star', 17, 40, 17, { hidden: true });        // high on a corner pillar
   pk(world, 'star', 0, 12 + BEAM_WIDTH / 2, 9, { hidden: true }); // lower inner ring
-  pk(world, 'weapon', 0, 0.2, 20, { weapon: 'zooka' });   // floor
+  pk(world, 'weapon', -4, 0.2, 20, { weapon: 'zooka' });   // floor
   pk(world, 'weapon', 23.4, 12, 0, { weapon: 'scatter' }); // low on +X wall
   pk(world, 'weapon', 0, CY + BEAM_WIDTH / 2, 12, { weapon: 'pulsar' }); // main ring
   pk(world, 'weapon', -6, 46.6, 12, { weapon: 'hyper' });  // ceiling
@@ -8599,15 +8398,15 @@ function buildPrism(scene) {
   pk(world, 'weapon', -9, 36 + BEAM_WIDTH / 2, 0, { weapon: 'whomper' }); // upper inner ring
   pk(world, 'weapon', -23.4, 20, 0, { weapon: 'parasite' });   // mid on -X wall
   pk(world, 'weapon', 0, 37.5, -23.4, { weapon: 'refractor' }); // secret-map beam gun
-  pk(world, 'ammo', 0, 0.2, -20, { weapon: 'zooka' });
+  pk(world, 'ammo', 4, 0.2, -20, { weapon: 'zooka' });
   pk(world, 'ammo', 17, CY + BEAM_WIDTH / 2, 0, { weapon: 'scatter' });
   pk(world, 'ammo', 0, CY + BEAM_WIDTH / 2, -12, { weapon: 'pulsar' });
   pk(world, 'ammo', 6, 46.6, 12, { weapon: 'hyper' });
   pk(world, 'ammo', 23.4, 27, -5, { weapon: 'sidewinder' });
   pk(world, 'ammo', -23.4, 26, 0, { weapon: 'parasite' });
   pk(world, 'ammo', 4, 14, 23.4, { weapon: 'refractor' });
-  pk(world, 'health', -20, 0.2, 8);
-  pk(world, 'health', 20, 0.2, -8);
+  pk(world, 'health', -20, 0.2, 5);
+  pk(world, 'health', 20, 0.2, -5);
   pk(world, 'health', 0, 47.7, 12);                       // ceiling
 
   // Waypoints on ALL SIX faces (bots roam every surface, not just the floor).
@@ -8689,6 +8488,7 @@ function buildInfiniteBloom(scene) {
     waypointLinkDy: 5.4,
     availableWeapons: ['blaster', 'scatter', 'pulsar', 'sidewinder', 'loophole', 'hyper', 'parasite', 'whomper'],
   });
+  world.podiumAnchor = V(25, .09, 14);
   world.playerCount = 4;
   world.recursivePortal = {
     half: PORTAL_HALF,
@@ -9498,11 +9298,7 @@ function buildInfiniteBloom(scene) {
   };
 
   const syncEffectMirrors = effects => {
-    // Projectiles themselves are never capped. Only secondary trail/impact
-    // puffs use this ceiling so a four-player rapid-fire exchange cannot turn
-    // the two presentation layers into hundreds of extra draw calls.
-    const mirroredEffects = effects?.length > 24 ? effects.slice(-24) : (effects || []);
-    const live = new Set(mirroredEffects);
+    const live = new Set(effects);
     for (const effect of live) {
       const source = effect?.m;
       if (!source) continue;
@@ -11270,6 +11066,7 @@ export function buildAtrium(scene) {
   world.portals = [];
   const bays = [
     ['hall', 'HALL OF FAME', 0xffd45a, 'n', 0, 'hall'],
+    ['pinball', 'PINBALL PANIC', 0xff3388, 's', -22, 'map'],
     ['orrery', 'THE ORRERY', 0xc3e3c1, 's', 22, 'map'],
     ['fortress', 'FORTRESS FALLS', 0x9a6fe0, 'w', 36, 'map'],
     ['oldwest', 'RED ROCK RANGE', 0xd46a32, 'w', 12, 'map'],
@@ -11285,7 +11082,7 @@ export function buildAtrium(scene) {
     const horiz = wall === 'n' || wall === 's';
     const sgn = (wall === 'e' || wall === 's') ? 1 : -1;
     const px = horiz ? off : sgn * 31.2, pz = horiz ? sgn * 47.2 : off;  // back face flush with wall
-    const frameId = id === 'orrery' ? 'fortress' : id === 'hall' ? 'arena' : id === 'multiplayer' ? 'sanctum' : id;
+    const frameId = id === 'pinball' ? 'city' : id === 'orrery' ? 'fortress' : id === 'hall' ? 'arena' : id === 'multiplayer' ? 'sanctum' : id;
     const openingHeight = ATRIUM_GATE_OPENING_HEIGHT;
     const openingWidth = ATRIUM_GATE_OPENING_WIDTH;
     addAtriumGateBrickFrame(scene, world, frameId, color, px, pz, horiz);
@@ -15357,7 +15154,7 @@ function buildMeteorSurfaceIndex(world, cellSize = 16) {
 function buildOlympusMons(scene) {
   const world = newWorld({
     killY: -34,
-    matchTime: 10 * 60,
+    matchTime: mapMatchTime('olympus'),
     playerSpeed: 11.2,
     playerCount: 16,
     waypointLinkDist: 38,
@@ -16119,7 +15916,7 @@ function buildOlympusMons(scene) {
     ['weapon', 0, 74.8, -20, { weapon: 'parasite' }],
     ['weapon', 14, 78.8, -44, { weapon: 'thunderbolt' }],
     ['gold', -14, 78.8, -44, {}], ['silver', 18, 18.4, -8, {}],
-    ['health', -30, 0.65, -24, {}], ['health', 0, 0.25, 102, {}],
+    ['health', -30, 0.65, -26, {}], ['health', 0, 0.25, 102, {}],
     ['shield', -44, 60.8, 15, {}], ['shield', 44, 60.8, 15, {}],
     ['shield', 0, 91.2, 71, {}],
     ['jetpack', 100, 50.3, 68, {}],
@@ -16611,6 +16408,7 @@ function buildSolarFlare(scene) {
 
   scene.environmentIntensity = 0.29;
   world.toneMappingExposure = .9;
+  world.startHeading = p => p.y > 14 && p.y < 16 ? Math.atan2(p.x, p.z + 32) : undefined;
   solarInstruments(scene);
 
   // Deep star field with a hot red corona behind the station.
@@ -16880,6 +16678,17 @@ function buildSolarFlare(scene) {
   // collision; the floor's east face stays buried under the sill.
   for (const [x, z, w, d] of [[63.5, 0, 17, 12], [75, 8, 18, 16], [88, 0, 20, 18]])
     addBox(scene, world, x, 7.0, z, w, 0.9, d, hull, { tex: 'solar-hull' }); // top 7.45
+  // Aft maintenance loop. Split the deck at the edges of the existing hull.
+  for (const [x,z,w,d] of [[70,-8,4,4], [76,-12,16,4], [82,-9.5,4,1]]) {
+    addBox(scene, world, x, 7, z, w, .9, d, 0x566680, { tex: 'solar-hull' });
+  }
+  for (const [x,z,w,d] of [[76,-13.81,16,.38], [68.19,-9.81,.38,7.62], [83.81,-11.31,.38,4.62]]) {
+    addBox(scene, world, x, 7.94, z, w, .98, d, 0xd85b1c, { tex:'solar-hull' });
+    addBox(scene, world, x, 8.48, z, w, .1, d, cool, { emissive:cool, emissiveIntensity:.8 });
+  }
+  for (const x of [70,74,78,82]) {
+    addSurfacePanel(world, { x, y:7.45, z:-13.15, width:1.88, height:.19, normal:[0,1,0], color:0xffba30 });
+  }
   addBox(scene, world, 54.5, 7.0, 0, 5.5, 0.9, 5.5, hull, { tex: 'solar-hull' }); // through curtain
   // Science-roof curtain: relay deck 7.4 → roof walk 6.9. The relay floor's
   // west face begins at x=35, so the ramp must reach full height there; letting
@@ -17242,18 +17051,18 @@ function buildSolarFlare(scene) {
   // Indoor starts plus dedicated exterior hull spawns so bots actually contest
   // the flare-exposed arsenal instead of looping the pressurized rooms.
   world.spawns.blue.push(
-    V(-8, 0.1, -8), V(-8, 0.1, 3), V(-11, 7.4, 8),
-    V(0, 14.5, -8), V(-12, 14.5, 8), V(5, 7.4, -8),
+    V(-8, 0.1, -8), V(-8, 0.1, 1), V(-11, 7.4, 8),
+    V(3, 14.5, -8), V(-12, 14.5, 8), V(5, 7.4, -8),
   );
   world.spawns.red.push(
-    V(30, 0.1, 20), V(33, 0.1, 31), V(49, 7.4, 6),
-    V(63, 7.5, -3), V(75, 7.5, 8), V(88, 7.5, 0), V(28, 7.3, 30),
+    V(33, 0.1, 20), V(33, 0.1, 31), V(51, 7.4, 6),
+    V(63, 7.5, -3), V(78, 7.5, 8), V(91, 7.5, 0), V(28, 7.3, 30),
   );
   world.spawns.ffa.push(
     ...world.spawns.blue, ...world.spawns.red,
     V(0, 0.1, 5), V(8, 0.1, 8),
     V(56, 7.5, 0), V(70, 7.5, 0), V(82, 7.5, -2),
-    V(0, 14.5, 0), V(0, hubY + 0.2, hubZ), V(70, 7.5, -12),
+    V(0, 14.5, 0), V(3, hubY + 0.2, hubZ), V(70, 7.5, -12),
   );
   for (const [x, y, z] of [
     [-8, 0.1, -8], [-8, 0.1, 3], [0, 0.1, 0], [8, 0.1, 8],
@@ -17277,8 +17086,8 @@ function buildSolarFlare(scene) {
     [63, 7.5, 0], [63, 7.5, -4], [63, 7.5, 4],
     [70, 7.5, 0], [70, 7.5, 8], [75, 7.5, 4], [75, 7.5, 8], [75, 7.5, 12],
     [82, 7.5, 0], [88, 7.5, -4], [88, 7.5, 0], [88, 7.5, 4],
-    // Solar-arm approach from the aft deck lip.
-    [70, 7.5, -8], [70, 7.5, -12],
+    // Outer service walk from the hatch to the dish.
+    [70, 7.5, -8], [70, 7.5, -12], [76, 7.5, -12], [82, 7.5, -12], [82, 7.5, -6],
   ]) wp(world, x, y, z);
   for (const t of [0, 0.25, 0.5, 0.75, 1])
     wp(world, 0, armRoot.y + armRise * t, armRoot.z - armRun * t);
@@ -17312,6 +17121,10 @@ function buildSolarFlare(scene) {
     [75, 7.5, 8, 88, 7.5, 0],
     [63, 7.5, 0, 70, 7.5, -8],
     [70, 7.5, -8, 70, 7.5, -12],
+    [70, 7.5, -12, 76, 7.5, -12],
+    [76, 7.5, -12, 82, 7.5, -12],
+    [82, 7.5, -12, 82, 7.5, -6],
+    [82, 7.5, -6, 82, 7.5, 0],
     // Upper roof hop onto the science exterior deck / aft pads.
     [8, 14.5, 0, 28, 7.3, 30],
     [42, 14.4, 0, 56, 7.5, 0],
@@ -17339,7 +17152,7 @@ function buildSolarFlare(scene) {
   pk(world, 'ammo', 14, 14.5, 9, { weapon: 'pulsar' });
   pk(world, 'gold', -10, 14.5, -4);
   pk(world, 'weapon', 75, 7.3, 8, { weapon: 'whomper' });
-  pk(world, 'ammo', 70, 7.3, 0, { weapon: 'whomper' });
+  pk(world, 'ammo', 74, 7.3, 0, { weapon: 'whomper' });
   pk(world, 'health', 88, 7.3, 0);
   pk(world, 'star', 0, 14.5, -8, { hidden: true });
   // Solar wing — Hyperstrike climb reward only (do not add more here).
@@ -17654,16 +17467,15 @@ function addMyceliumFairyToads(scene, world) {
   const shadowMaterial = new THREE.MeshBasicMaterial({
     color: 0x06120f, transparent: true, opacity: 0.3, depthWrite: false,
   });
-  const eyeMaterial = new THREE.MeshStandardMaterial({
-    color: 0xf6efce, roughness: 0.6, emissive: 0x7869a6, emissiveIntensity: 0.12,
-  });
-  const pupilMaterial = new THREE.MeshBasicMaterial({ color: 0x10151c });
-  const mouthMaterial = new THREE.MeshBasicMaterial({ color: 0x35243b });
-  const makeBox = (parent, material, sx, sy, sz, x, y, z) => {
-    const piece = new THREE.Mesh(unitBox, material);
+  const lit = [], accents = [];
+  const eyeMaterial = { color: 0xf6efce };
+  const pupilMaterial = { color: 0x10151c, unlit: true };
+  const mouthMaterial = { color: 0x35243b, unlit: true };
+  const makeBox = (parent, paint, sx, sy, sz, x, y, z) => {
+    const piece = new THREE.Object3D();
     piece.scale.set(sx, sy, sz);
     piece.position.set(x, y, z);
-    piece.castShadow = piece.receiveShadow = true;
+    (paint.unlit ? accents : lit).push({ piece, color: paint.color });
     parent.add(piece);
     return piece;
   };
@@ -17739,23 +17551,9 @@ function addMyceliumFairyToads(scene, world) {
     const model = new THREE.Group();
     root.add(model);
 
-    const bodyMaterial = new THREE.MeshStandardMaterial({
-      color: palette.body,
-      roughness: 0.78,
-      emissive: new THREE.Color(palette.body).multiplyScalar(0.28),
-      emissiveIntensity: 0.18,
-      flatShading: true,
-    });
-    const bellyMaterial = new THREE.MeshStandardMaterial({
-      color: palette.belly, roughness: 0.82, flatShading: true,
-    });
-    const accentMaterial = new THREE.MeshStandardMaterial({
-      color: palette.accent,
-      roughness: 0.64,
-      emissive: palette.accent,
-      emissiveIntensity: 0.58,
-      flatShading: true,
-    });
+    const bodyMaterial = { color: palette.body };
+    const bellyMaterial = { color: palette.belly };
+    const accentMaterial = { color: palette.accent, unlit: true };
 
     makeBox(model, bodyMaterial, 1.08, 0.5, 0.9, 0, 0.36, -0.08);
     makeBox(model, bodyMaterial, 1.2, 0.44, 0.58, 0, 0.48, 0.42);
@@ -17793,7 +17591,7 @@ function addMyceliumFairyToads(scene, world) {
       }
     }
 
-    const shadow = new THREE.Mesh(shadowGeometry, shadowMaterial);
+    const shadow = new THREE.Object3D();
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 0.018;
     shadow.renderOrder = 1;
@@ -17818,6 +17616,32 @@ function addMyceliumFairyToads(scene, world) {
       touching: new WeakSet(),
     });
   });
+
+  // Keep the animated poses and triggers independent. Submit the whole colony in three draws.
+  const batch = (parts, geometry, material) => {
+    const mesh = new THREE.InstancedMesh(geometry, material, parts.length);
+    mesh.name = 'Fairy toads';
+    mesh.frustumCulled = false;
+    mesh.receiveShadow = mesh.castShadow = material.isMeshStandardMaterial === true;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    parts.forEach(({ color }, i) => {
+      if (color != null) mesh.setColorAt(i, new THREE.Color(color));
+    });
+    scene.add(mesh);
+    return () => {
+      for (let i = 0; i < parts.length; i++) mesh.setMatrixAt(i, parts[i].piece.matrixWorld);
+      mesh.instanceMatrix.needsUpdate = true;
+    };
+  };
+  const poses = [
+    batch(lit, unitBox, new THREE.MeshStandardMaterial({ roughness: .78, flatShading: true })),
+    batch(accents, unitBox, new THREE.MeshBasicMaterial()),
+    batch(toads.map(({ shadow }) => ({ piece: shadow })), shadowGeometry, shadowMaterial),
+  ];
+  world.beforeRender = () => {
+    for (const toad of toads) toad.root.updateMatrixWorld(true);
+    for (const draw of poses) draw();
+  };
 
   // Keep the three touch personalities evenly represented while hiding which
   // individual toad has which effect. A new map build gets a fresh shuffle;
@@ -18095,6 +17919,7 @@ function addBouncyMushroom(scene, world, x, baseY, z, stemHeight, radius, vy, co
   cap.add(dome, underside);
   const spotGeometry = new THREE.SphereGeometry(1, 7, 5);
   const spotMaterial = new THREE.MeshBasicMaterial({ color: 0xfff4d8, toneMapped: false });
+  const spots = [];
   for (let i = 0; i < 9; i++) {
     const angle = i * 2.39996;
     const spread = radius * (0.18 + (i % 4) * 0.16);
@@ -18105,8 +17930,10 @@ function addBouncyMushroom(scene, world, x, baseY, z, stemHeight, radius, vy, co
       Math.sin(angle) * spread,
     );
     spot.scale.setScalar(radius * (0.055 + (i % 3) * 0.018));
-    cap.add(spot);
+    spot.updateMatrix();
+    spots.push(spotGeometry.clone().applyMatrix4(spot.matrix));
   }
+  cap.add(new THREE.Mesh(mergeGeometries(spots), spotMaterial));
   scene.add(cap);
 
   const topY = baseY + stemHeight + radius * 0.42;
@@ -18552,7 +18379,7 @@ function addMyceliumRingDeck(scene, world, x, y, z, outerRadius, innerRadius, co
       curveSegments: 40,
       steps: 1,
     }),
-    mat(color, { tex: 'mycelium-painted-bark', repeat: [3, 3], roughness: 0.98, side: THREE.DoubleSide }),
+    mat(color, { tex: 'mycelium-painted-bark', repeat: [.155, .155], roughness: 0.98, side: THREE.DoubleSide }),
   );
   // Extrusion runs along local +Z. Rotating +90 degrees puts the cap at y and
   // gives the balcony a real outer wall, inner wall, and underside down to the
@@ -18734,46 +18561,21 @@ function addHollowMyceliumTree(scene, world, x, baseY, z) {
     [baseY + 14.05, baseY + 17.35, branchDoors, 0.36],
     [baseY + 17.35, baseY + trunkHeight, [], 0],
   ];
-  const wallPieces = [];
+  const bark = mat(0xffffff, {
+    tex: 'mycelium-painted-bark', roughness: .99, vertexColors: true, side: THREE.DoubleSide,
+  });
+  hollowTree(scene,world,x,baseY,z,innerRadius,radius,wallBands,wallSegments,bark);
   for (const [minY, maxY, doors, doorHalfAngle] of wallBands) {
-    for (let i = 0; i < wallSegments; i++) {
-      const angle = i * Math.PI * 2 / wallSegments;
-      if (doors.some(door => angleDistance(angle, door) < doorHalfAngle)) continue;
-      wallPieces.push({ angle, minY, maxY });
+    for (let i=0; i<wallSegments; i++) {
+      const a=i*Math.PI*2/wallSegments;
+      if (doors.some(door=>angleDistance(a,door)<doorHalfAngle)) continue;
+      const cos=Math.cos(a), sin=Math.sin(a);
+      const cx=x+cos*wallMidRadius, cz=z+sin*wallMidRadius;
+      const hx=(Math.abs(sin)*tangentWidth + Math.abs(cos)*wallThickness)/2;
+      const hz=(Math.abs(cos)*tangentWidth + Math.abs(sin)*wallThickness)/2;
+      world.colliders.push({type:'box',min:V(cx-hx,minY,cz-hz),max:V(cx+hx,maxY,cz+hz)});
     }
   }
-  const bark = mat(0xffffff, {
-    tex: 'mycelium-painted-bark', repeat: [2, 7], roughness: 0.99,
-  });
-  const shell = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), bark, wallPieces.length);
-  const matrix = new THREE.Matrix4();
-  const position = new THREE.Vector3();
-  const rotation = new THREE.Quaternion();
-  const scale = new THREE.Vector3();
-  wallPieces.forEach((piece, index) => {
-    const { angle, minY, maxY } = piece;
-    const yaw = Math.PI / 2 - angle;
-    const height = maxY - minY;
-    const cos = Math.cos(angle);
-    const sin = Math.sin(angle);
-    position.set(x + cos * wallMidRadius, (minY + maxY) / 2, z + sin * wallMidRadius);
-    rotation.setFromAxisAngle(V(0, 1, 0), yaw);
-    scale.set(tangentWidth, height, wallThickness);
-    matrix.compose(position, rotation, scale);
-    shell.setMatrixAt(index, matrix);
-    const halfTangent = tangentWidth / 2;
-    const halfWall = wallThickness / 2;
-    const extentX = Math.abs(Math.cos(yaw)) * halfTangent + Math.abs(Math.sin(yaw)) * halfWall;
-    const extentZ = Math.abs(Math.sin(yaw)) * halfTangent + Math.abs(Math.cos(yaw)) * halfWall;
-    world.colliders.push({
-      type: 'box',
-      min: V(position.x - extentX, minY, position.z - extentZ),
-      max: V(position.x + extentX, maxY, position.z + extentZ),
-    });
-  });
-  shell.instanceMatrix.needsUpdate = true;
-  shell.castShadow = shell.receiveShadow = true;
-  scene.add(shell);
 
   addMyceliumRingDeck(scene, world, x, baseY + 8, z, 7.25, 3.15, 0x5b4638);
   addMyceliumRingDeck(scene, world, x, baseY + 15, z, 7.05, 3.15, 0x654a3a);
@@ -19320,49 +19122,7 @@ function addMyceliumEnvironment(scene, world) {
         4,
       );
     }
-  // A continuous, irregular rock crown encloses the grove. The lower wall
-  // faces keep their original location for the established fungus climbs.
-  for (const [x, z, w, d] of [
-    [0, -82, 168, 4],
-    [0, 82, 168, 4],
-    [-82, 0, 4, 168],
-    [82, 0, 4, 168],
-  ]) {
-    const g = new THREE.BoxGeometry(
-      w,
-      38,
-      d,
-      Math.ceil(w / 5),
-      6,
-      Math.ceil(d / 5),
-    );
-    const p = g.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      let px = p.getX(i) + x,
-        py = p.getY(i) + 17,
-        pz = p.getZ(i) + z;
-      const u = w > d ? px : pz,
-        upper = THREE.MathUtils.smoothstep(py, 18, 36);
-      py += upper * (3 + 2.5 * Math.sin(u * 0.14) + 1.6 * Math.sin(u * 0.31));
-      const retreat = upper * (1.2 + 0.9 * Math.sin(u * 0.21));
-      if (w > d) pz += Math.sign(z) * retreat;
-      else px += Math.sign(x) * retreat;
-      p.setXYZ(i, px, py, pz);
-    }
-    g.computeVertexNormals();
-    const mesh = new THREE.Mesh(
-      g,
-      mat(0xc7d1ca, {
-        tex: "mycelium-mossy-slab",
-        repeat: [3, 1.5],
-        roughness: 1,
-      }),
-    );
-    mesh.name = "mycelium-sculpted-rock-boundary";
-    mesh.receiveShadow = mesh.castShadow = true;
-    scene.add(mesh);
-    world.colliders.push(triangleMeshColliderFromMesh(mesh, mesh.name, true));
-  }
+  woodline(scene, world, true, {mat, triangleMeshColliderFromMesh});
   batch.flush("mycelium-grown-shelf-details");
 }
 
@@ -19437,7 +19197,7 @@ function buildMyceliumGrove(scene) {
   });
   scene.environmentIntensity = .1;
   scene.background = new THREE.Color(0x192b50);
-  scene.fog = new THREE.Fog(0x504e78, 24, 165);
+  scene.fog = new THREE.Fog(0x393d70, 30, 218);
   const moonlight = baseLighting(scene, 0xaabdf8, 0x94789e, [-52, 94, 28], 78);
   moonlight.color.set(0xc5d4ff);
   addGroveStars(scene);
@@ -19471,10 +19231,6 @@ function buildMyceliumGrove(scene) {
   ]) addBox(scene, world, x, -0.72, z, w, 1.44, d, 0x658454, {
     tex: 'grass', repeat, debugName: 'mycelium-understory-bed',
   });
-  // The perimeter must contain players launched from the upper branch network,
-  // not only people walking at ground level. Raise the continuous rock ring
-  // above every playable canopy route and bury its foot below the safety bed so
-  // there is no ledge or lower seam to slip through.
   // Keep the new art between the north-wall shelf clusters. At this height it
   // reads from the ground and branch routes without blocking either climb.
   for (const x of [-23, 23]) addDecal(scene, 'poster-mycelium', x, 14, -79.94, 10, 0);
@@ -19685,6 +19441,8 @@ function buildMyceliumGrove(scene) {
     addMyceliumTree(scene, world, x, baseY, z, decks, seed, options);
   }
   addHollowMyceliumTree(scene, world, 0, 0, 8);
+  world.startHeading = p => Math.abs(p.x) < 7 && Math.abs(p.z-8) < 1 && p.y > 7
+    ? -Math.sign(p.x) * Math.PI/2 : undefined;
   for (const [a, b, radius, options] of [
     [V(-37, 7, -5), V(-7, 8, 8), 1.18], [V(7, 8, 8), V(37, 7, -4), 1.18],
     [V(-37, 7, -5), V(-31, 7, 44), 1.12], [V(37, 7, -4), V(29, 8, 43), 1.12],
@@ -19825,17 +19583,10 @@ function buildMyceliumGrove(scene) {
     [51, -16, 2.2, 14], [-48, -20, 2.2, 13],
   ]) addMyceliumLog(scene, world, x, z, w, d);
 
-  world.spawns.blue.push(
-    V(-72, 0.1, 55), V(-72, 2.3, -25), V(-34.2, 7.2, -5), V(-10, 10.2, -66),
-  );
-  world.spawns.red.push(
-    V(72, 0.1, 55), V(72, 0.1, -25), V(34.2, 7.2, -4), V(10, 10.2, -66),
-  );
-  world.spawns.ffa.push(
-    ...world.spawns.blue, ...world.spawns.red,
-    V(0, 0.1, 63), V(0, 0.1, 18), V(3.1, 8.2, 8), V(3.1, 15.2, 8),
-    V(-4, 0.25, -66), V(-52, 10.3, 43),
-  );
+  const groveStarts = SHARED_STARTS.mycelium.map(p => V(...p));
+  world.spawns.blue.push(...groveStarts.slice(0,4));
+  world.spawns.red.push(...groveStarts.slice(4,8));
+  world.spawns.ffa.push(...groveStarts);
 
   pk(world, 'weapon', -52, 0.2, 35, { weapon: 'scatter' });
   pk(world, 'ammo', -52, 0.2, 45, { weapon: 'scatter' });
@@ -20767,7 +20518,7 @@ function buildSunkenReef(scene) {
   ]) {
     const base = reefSurfaceY(x, z);
     addAsteroid(scene, world, x, base + radius * sy * 0.34, z, radius, 0x315651, true, {
-      scaleX: sx, scaleY: sy, scaleZ: 0.78,
+      scaleX: sx, scaleY: sy, scaleZ: 0.78, lockRotation: true,
       materialColor: 0x315651, roughness: 0.98,
     });
   }
@@ -20846,12 +20597,7 @@ function buildSunkenReef(scene) {
     addPosterStand(scene, 'poster-reef', x, reefSurfaceY(x, z), z, 7, yaw, 7, 0x315f5e);
   }
 
-  const spawnXZ = [
-    [-72, -24], [72, 24], [-52, 43], [50, -44],
-    [-20, -66], [23, 67], [-13, 15], [18, -16],
-    [-47, -19], [39, 30], [0, 54], [4, -54],
-  ];
-  for (const [x, z] of spawnXZ) world.spawns.ffa.push(V(x, reefSurfaceY(x, z) + 0.3, z));
+  world.spawns.ffa.push(...SHARED_STARTS.reef.map(p => V(...p)));
   world.spawns.blue.push(...world.spawns.ffa.filter((_, i) => i % 2 === 0).map(v => v.clone()));
   world.spawns.red.push(...world.spawns.ffa.filter((_, i) => i % 2 === 1).map(v => v.clone()));
 
@@ -20899,6 +20645,10 @@ function buildSunkenReef(scene) {
 }
 
 export const MAPS = [
+  { id: 'pinball', name: 'PINBALL PANIC', emoji: '🎱',
+    desc: 'Ride the bumpers to the lit bank. Hold it uncontested for 750 points.',
+    thumb: 'linear-gradient(135deg,#41198a,#ff328d 60%,#ffb32b)',
+    build: scene => buildPinball(scene, { newWorld, triangleMeshColliderFromMesh, baseLighting, addBox, addRamp, mergeStatic, wp, pk, aiTex }) },
   { id: 'orrery', name: 'THE ORRERY', emoji: '⚙️',
     desc: 'A clockwork observatory in the eye of a storm. Fight through vaulted galleries and a star archive, then ride the turning celestial deck between upper sanctuaries.',
     thumb: 'linear-gradient(135deg,#0a2536,#427b79 52%,#d2b56e)',
@@ -20907,7 +20657,7 @@ export const MAPS = [
     desc: 'Indoor labyrinth: crate maze, mezzanine, grand atrium with a floating gold platform, sunken basement.',
     thumb: 'linear-gradient(135deg,#c8461e,#d88a2b)', build: buildArena },
   { id: 'fortress', name: 'FORTRESS FALLS', emoji: '🏰',
-    desc: 'A royal canal fortress: three bridges, sniper battlements, a ramp-fed siege deck, close-range sluice, and a keep with a concealed rear passage.',
+    desc: 'Ride a canal jet to the bridge towers or take the outer walkways above the falls.',
     thumb: 'linear-gradient(135deg,#5c24c9,#35cce6 58%,#ffb527)', build: buildFortress },
   { id: 'oldwest', name: 'RED ROCK RANGE', emoji: '🤠',
     desc: 'A vast Utah-style frontier range built for horseback combat: open desert, wide red hills, cactus fields, a frontier strip, a towering stone arch, and an eastern cliff.',

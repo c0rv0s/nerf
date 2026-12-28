@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Landscape } from './horizon.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const textures = new Map();
@@ -32,7 +33,22 @@ export function rangeSky(scene) {
       }`
   });
   const sky=new THREE.Mesh(new THREE.SphereGeometry(2,48,24),material);
-  sky.frustumCulled=false;sky.renderOrder=-1000;scene.add(sky);
+  sky.frustumCulled=false;sky.renderOrder=990;scene.add(sky);
+  const desert = new Landscape(scene, 4283);
+  desert.ridge(514, -9, 38, [0xb86948,0xca7b54,0xd79168,0xdc986e], 160);
+  const strata = [
+    [0,1,0xbd6940],[.22,.53,0xbd6342],[.3,.42,0xa94e36],[.42,.34,0x913d2f],
+    [.56,.31,0xb95537],[.6,.28,0xd78050],[.63,.31,0x9c412f],[.9,.29,0xc86a43],
+    [.94,.31,0xe38a56],[1,.26,0xdb7b50],
+  ];
+  for (const [x,z,r,h,w] of [
+    [-313,42,48,48,.9],[-327,72,45,71,.7],[-339,-190,78,43,1.5],
+    [16,-393,101,79,.72],[51,-379,57,50,.86],[81,-388,28,37,.8],
+    [307,-251,115,81,1.1],[388,-75,48,55,1.5],[376,71,43,37,.78],
+    [68,374,145,64,.54],[-54,352,32,46,1.6],[-72,364,43,48,1.24],
+    [-245,307,60,57,1.04],[-398,148,84,79,1.31],
+  ]) desert.mound(x,z,r,-1,h,strata,17,w);
+  desert.finish('Copper Wash');
 }
 
 export function rangeSurface(kind,color) {

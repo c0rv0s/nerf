@@ -60,7 +60,9 @@ export class VRUI {
     const status = game.over ? 'SCORES TO YOUR RIGHT · B: menu' : paused ? 'PAUSED' : blocked ? 'LOADING / MENU OPEN' :
       !p.alive ? 'TAGGED · RESPAWNING' : needsNeutral ? 'Release the sticks and triggers' :
       game.atrium ? 'Walk into a gate · B: pause' : `${Math.floor(Math.max(0,game.timeLeft)/60)}:${String(Math.floor(Math.max(0,game.timeLeft)%60)).padStart(2,'0')}  ·  SCORE ${p.score || 0}  ·  B: pause`;
-    const key = [hp,p.shield,p.weapon,ammo,status].join('|');
+    const dash = p.world?.mounted ? 'GRIP · GALLOP' : p.dash?.cooldown > 0
+      ? `DASH  ${Math.ceil(p.dash.cooldown)}` : 'GRIP · DASH';
+    const key = [hp,p.shield,p.weapon,ammo,status,dash].join('|');
     this.vitals.mesh.visible = !paused;
     if (key !== this.vitals.key) {
       this.vitals.key = key;
@@ -76,6 +78,7 @@ export class VRUI {
       c.fillStyle = critical ? RED : gradient; c.fillRect(24,127,328*Math.min(100,hp)/100,16);
       card(c,390,4,630,158,lowAmmo ? RED : '#505b78');
       text(c,'LOADOUT',410,36,20,'#b7c1d9');
+      text(c,dash,990,36,20,CYAN,'right',245);
       text(c,WEAPONS[p.weapon]?.name || p.weapon,410,75,29,CYAN,'left',470);
       text(c,ammo,990,135,68,lowAmmo ? RED : PAPER,'right',150);
       text(c,lowAmmo ? 'LOW AMMO' : 'AMMO',410,131,20,lowAmmo ? RED : '#b7c1d9');

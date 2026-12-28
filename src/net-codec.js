@@ -132,11 +132,11 @@ function quantizePlayer(p) {
     deaths: p.deaths || 0,
     shotAck: p.shotAck || 0,
     motionEpoch: p.motionEpoch || 0,
-    awards: p.awards || {},
+    awards: { ...p.awards },
     respawn: q(p.respawn, 100),
     weapon: p.weapon || 'blaster',
-    weapons: p.weapons || ['blaster'],
-    ammo: p.ammo || {},
+    weapons: p.weapons?.slice() || ['blaster'],
+    ammo: { ...p.ammo },
     damageMult: p.damageMult ?? 1,
     powerup: p.powerup ? { kind: p.powerup.kind, timeLeft: q(p.powerup.timeLeft, 10) } : null,
     warmup: q(p.warmup ?? -1, 100),
@@ -317,11 +317,13 @@ export class SnapshotDeltaEncoder {
   constructor(keyframeInterval = 20) {
     this.keyframeInterval = Math.max(1, keyframeInterval);
     this.keyframe = null;
+    this.baseById = null;
     this.framesSinceKeyframe = 0;
   }
 
   reset() {
     this.keyframe = null;
+    this.baseById = null;
     this.framesSinceKeyframe = 0;
   }
 
@@ -337,7 +339,8 @@ export class SnapshotDeltaEncoder {
       mapId: snap.mapId,
       mode: snap.mode || 'ffa',
       worldTime: q(snap.worldTime, 1000),
-      scores: snap.scores || { blue: 0, red: 0 },
+      scores: { blue: snap.scores?.blue ?? 0, red: snap.scores?.red ?? 0 },
+      jackpot: snap.jackpot?.slice(),
       players: quantizedPlayers,
       events: snap.events || [],
       drops: snap.drops || [],
@@ -348,10 +351,12 @@ export class SnapshotDeltaEncoder {
       this.keyframe &&
       this.keyframe.authorityEpoch === normalized.authorityEpoch &&
       this.keyframe.mapId === normalized.mapId &&
+      this.keyframe.shotProtocol === normalized.shotProtocol &&
       this.framesSinceKeyframe < this.keyframeInterval;
 
     if (!canDelta) {
       this.keyframe = normalized;
+      this.baseById = new Map(quantizedPlayers.map(p => [p.id, p]));
       this.framesSinceKeyframe = 0;
       const pkt = {
         t: 'sk',
@@ -370,18 +375,18 @@ export class SnapshotDeltaEncoder {
       if (normalized.events.length) pkt.ev = normalized.events;
       if (normalized.drops.length) pkt.dr = normalized.drops;
       if (normalized.pickups.length) pkt.pk = normalized.pickups;
+      if (normalized.jackpot) pkt.j = normalized.jackpot;
       if (normalized.targetCooldowns.length) pkt.tc = normalized.targetCooldowns;
       return pkt;
     }
 
     this.framesSinceKeyframe++;
     const base = this.keyframe;
-    const baseById = new Map(base.players.map(p => [p.id, p]));
     const curIds = new Set(quantizedPlayers.map(p => p.id));
     const added = [];
     const changed = [];
     for (const p of quantizedPlayers) {
-      const bp = baseById.get(p.id);
+      const bp = this.baseById.get(p.id);
       if (!bp) added.push(packPlayerFull(p));
       else {
         const diff = diffPlayer(bp, p);
@@ -407,6 +412,7 @@ export class SnapshotDeltaEncoder {
     if (normalized.events.length) pkt.ev = normalized.events;
     if (!sameShallow(normalized.drops, base.drops)) pkt.dr = normalized.drops;
     if (!sameShallow(normalized.pickups, base.pickups)) pkt.pk = normalized.pickups;
+    if (!sameShallow(normalized.jackpot, base.jackpot)) pkt.j = normalized.jackpot;
     if (!sameShallow(normalized.targetCooldowns, base.targetCooldowns)) pkt.tc = normalized.targetCooldowns;
     return pkt;
   }
@@ -447,6 +453,7 @@ export class SnapshotDeltaDecoder {
         events: pkt.ev || [],
         drops: pkt.dr || [],
         pickups: pkt.pk || [],
+        ...(pkt.j && { jackpot: pkt.j }),
         targetCooldowns: pkt.tc || [],
       };
       this.keyframes.set(snap.seq, snap);
@@ -490,6 +497,7 @@ export class SnapshotDeltaDecoder {
       events: pkt.ev || [],
       drops: pkt.dr ?? base.drops,
       pickups: pkt.pk ?? base.pickups,
+      ...((pkt.j || base.jackpot) && { jackpot: pkt.j ?? base.jackpot }),
       targetCooldowns: pkt.tc ?? base.targetCooldowns,
     };
   }

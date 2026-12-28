@@ -1,4 +1,5 @@
-import { buildHorseVisual } from './horse-visual.js';
+import { keepModel } from './render-resources.js';
+import { buildHorseVisual, ride } from './horse-visual.js';
 // NPC bots: waypoint patrol + combat (strafe, aim with error, fire).
 // On low-gravity maps they make ballistic jumps between waypoints.
 import * as THREE from 'three';
@@ -9,11 +10,11 @@ import {
   inRampFootprint, rampSurfaceY, triangleMeshSurfaceY,
 } from './engine.js';
 import { WEAPONS, WEAPON_ORDER, buildBlaster, updateWeaponWarmupVisual } from './weapons.js';
-import { aiTex } from './maps.js';
+import { buildRunner } from './runner.js';
 import { HORSE_HEIGHT_DELTA } from './mount.js';
 import { startWhomperWarmup } from './audio.js';
 import { stepJetpack } from './jetpack.js';
-import { chooseCombatIntent, combatTargetScore, pickupUtility } from './bot-strategy.js';
+import { chooseCombatIntent, combatTargetScore, leadTarget, pickupUtility } from './bot-strategy.js';
 import { clearDrowningState, waterSpeedMultiplier } from './water-movement.js';
 import { weaponShotCooldown } from './weapon-cadence.js';
 import { showSpawnedMesh } from './spawn-visual.js';
@@ -79,7 +80,7 @@ function buildJetpackVisual() {
   root.add(shell, flames);
   root._flames = flames;
   root._phase = Math.random() * Math.PI * 2;
-  return root;
+  return keepModel(root);
 }
 
 export function syncJetpackVisual(character, dt = 0, visual = character?.jetpackVisual) {
@@ -97,41 +98,28 @@ export function syncJetpackVisual(character, dt = 0, visual = character?.jetpack
 }
 
 export function buildBotMesh(color, mounted = false) {
-  const g = new THREE.Group();
-  const skin = (c, extra = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, ...extra });
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 0.8, 4, 10),
-    skin(color, aiTex('suit', 2, 1)));
-  body.position.y = 0.85;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), skin(0xf0c090));
-  head.position.y = 1.62;
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.2),
-    skin(0x203040, { emissive: color, emissiveIntensity: 0.6 }));
-  visor.position.set(0, 1.66, 0.22);
+  const g = buildRunner(color, mounted);
   const jetpack = buildJetpackVisual();
   let horse = null;
   let horseLegs = [];
   if (mounted) {
     const lift = 0.95 + HORSE_HEIGHT_DELTA;
-    body.position.y += lift;
-    head.position.y += lift;
-    visor.position.y += lift;
     jetpack.position.y += lift;
 
     const hat = new THREE.Group();
-    const felt = skin(0x4a2b1d, { roughness: 0.96 });
+    const felt = new THREE.MeshStandardMaterial({ color: 0x4a2b1d, roughness: 0.96 });
     const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.08, 16), felt);
     const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.33, 0.38, 12), felt);
     crown.position.y = 0.22;
     hat.add(brim, crown);
-    hat.position.y = 2.86 + HORSE_HEIGHT_DELTA;
+    hat.position.y = 2.63 + HORSE_HEIGHT_DELTA;
     g.add(hat);
 
     ({ horse, horseLegs } = buildHorseVisual());
     g.add(horse);
   }
-  for (const m of [body, head, visor]) m.castShadow = true;
-  g.add(body, head, visor, jetpack);
-  return { group: g, body, head, visor, jetpack, horse, horseLegs };
+  g.add(jetpack);
+  return { group: g, jetpack, horse, horseLegs };
 }
 
 export class Bot {
@@ -139,6 +127,7 @@ export class Bot {
     this.world = world;
     this.team = team;
     this.name = name;
+    if (world.jackpot) this.bankRunner = (world.nextRunner = (world.nextRunner || 0) + 1);
     this.isPlayer = false;
 
     this.pos = new THREE.Vector3();
@@ -331,6 +320,7 @@ export class Bot {
     this._noticedDropPending = false;
     this.stuckT = 0;
     this._lowGravHop = false;
+    this._canalLaunch = false;
     this._lastPos.copy(pos);
     this.avoid = null;
     this.avoidT = 0;
@@ -517,6 +507,17 @@ export class Bot {
     if (!force && this.lootLock > 0 && this.path && this.pathIdx < this.path.length) return;
     const loot = this.shopping;
     const hasRoute = this.path && this.pathIdx < this.path.length;
+    const bank = this.world.jackpot;
+    const pursueBank = bank && bank.progress < 1 && this.hp + this.shield > 33 &&
+      ((this.bankRunner + bank.round) % 3 === 0 || this.pos.distanceToSquared(bank.zone) < 68);
+    if (pursueBank) {
+      if (!force && hasRoute && this._strategyGoal === bank.zone) return;
+      this._strategyGoalType = 'bank';
+      this._strategyGoal = bank.zone;
+      this.path = this._pathTowardPosition(this.reachableNearest(), bank.zone);
+      this.pathIdx = 0;
+      return;
+    }
     const desiredType = (this.combatIntent === 'recover' || this.combatIntent === 'loot') && loot
       ? 'loot'
       : this.combatIntent === 'evade' && this.target
@@ -765,6 +766,7 @@ export class Bot {
       const aim = this.target.pos.clone().addScaledVector(this.target.up || UPY, 0.9);
       const e = this.aimError * 9;
       aim.x += rand(-1, 1) * e; aim.y += rand(-1, 1) * e; aim.z += rand(-1, 1) * e;
+      leadTarget(aim, origin, this.target.vel, w, this.world.gravity);
       const dir = aim.sub(origin).normalize();
       this._face = dir.clone();
       const side = this.shotHandSide();
@@ -918,7 +920,18 @@ export class Bot {
       if (waterVineGoal) wpTarget = waterVineGoal;
     }
 
-    if (waterRecoveryGoal || waterVineGoal) {
+    const bank = this._strategyGoalType === 'bank' ? this.world.jackpot : null;
+    if (bank && bank.progress < 1 && bank.zone === this._strategyGoal) {
+      const goal = this.pos.distanceToSquared(bank.zone) < 30 ? bank.zone : (wpTarget || bank.zone);
+      const x = goal.x - this.pos.x, z = goal.z - this.pos.z;
+      const d = Math.hypot(x, z);
+      if (d > (goal === bank.zone ? 2.25 : .35)) {
+        moveX = x / d; moveZ = z / d;
+      }
+      this.facing = this.target
+        ? Math.atan2(this.target.pos.x - this.pos.x, this.target.pos.z - this.pos.z)
+        : Math.atan2(x, z);
+    } else if (waterRecoveryGoal || waterVineGoal) {
       const to = new THREE.Vector3().subVectors(waterRecoveryGoal || waterVineGoal, this.pos);
       to.y = 0;
       const d = to.length();
@@ -1019,7 +1032,7 @@ export class Bot {
     // --- movement physics ---
     // Mid-flight on a committed low-grav hop: don't drag horizontal speed down
     // toward walk speed or the arc falls short. Accidental falls still steer.
-    const inFlight = lowGrav && !this.grounded && this._lowGravHop;
+    const inFlight = !this.grounded && ((lowGrav && this._lowGravHop) || this._canalLaunch);
     if (!inFlight) {
       const ml = Math.hypot(moveX, moveZ);
       if (ml > 1) { moveX /= ml; moveZ /= ml; }
@@ -1087,7 +1100,7 @@ export class Bot {
       this.vel.z += (moveZ * speed - this.vel.z) * Math.min(1, accel * dt);
     }
     if (vine) this._applyVineMotion(vine, dt, moveX, moveZ, wpTarget);
-    else if (water && !wading) {
+    else if (water && !wading && !this._canalLaunch) {
       this._applyWaterMotion(water, dt, wpTarget);
       // Open-ocean recovery: keep a real swim toward the ladder. Default water
       // drag otherwise leaves bots paddling forever far from the rig.
@@ -1107,7 +1120,7 @@ export class Bot {
     const wasAirborne = !this.grounded;
     this.grounded = moveCharacter(this, this.world, dt);
     this._syncGrappleVisual();
-    if (this.grounded) this._lowGravHop = false;
+    if (this.grounded) this._lowGravHop = this._canalLaunch = false;
     if (vine) this._trackVineStall(vine, dt, moveX, moveZ, wpTarget);
     else this._resetVineStall();
     if (lowGrav && wasAirborne && this.grounded) {
@@ -1124,7 +1137,7 @@ export class Bot {
     const aligned = this.target && Math.abs(angDiff(
       Math.atan2(this.target.pos.x - this.pos.x, this.target.pos.z - this.pos.z),
       this.aimYaw)) < 0.3;
-    const wantsFire = this.target && aligned && this.reactionTimer <= 0;
+    const wantsFire = this.target?.alive && aligned && this.reactionTimer <= 0;
     if (this.weaponTriggerReady(dt, wantsFire)) {
       const w = WEAPONS[this.weapon];
       const origin = this.eye();
@@ -1134,8 +1147,7 @@ export class Bot {
         this.target.pos.x + rand(-1, 1) * this.aimError * 10 * targetScale,
         this.target.pos.y + (this.world.mounted ? 2.05 + HORSE_HEIGHT_DELTA : 1.2) * targetScale + rand(-1, 1) * this.aimError * 8 * targetScale,
         this.target.pos.z + rand(-1, 1) * this.aimError * 10 * targetScale);
-      // lead the target a little (sloppily — beatable on the move)
-      if (this.target.vel) aimAt.addScaledVector(this.target.vel, origin.distanceTo(aimAt) / w.speed * 0.35);
+      leadTarget(aimAt, origin, this.target.vel, w, this.world.gravity);
       const dir = aimAt.sub(origin).normalize();
       const side = this.shotHandSide();
       const right = new THREE.Vector3().crossVectors(dir, this.up || UPY).normalize();
@@ -1154,7 +1166,7 @@ export class Bot {
       this.horseVisual.rotation.y = this.horseHeading - this.aimYaw;
       const pace = Math.min(1, Math.hypot(this.vel.x, this.vel.z) / Math.max(1, this.world.playerSpeed));
       const gait = performance.now() * 0.012;
-      for (const leg of this.horseLegs) leg.rotation.x = Math.sin(gait + leg.userData.gaitPhase) * 0.48 * pace;
+      ride(this.horseVisual, this.horseLegs, gait, pace);
       this.horseVisual.position.y = Math.abs(Math.sin(gait * 2)) * 0.035 * pace;
     }
 

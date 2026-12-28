@@ -6,12 +6,13 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
+import { SnapshotDeltaEncoder, SnapshotDeltaDecoder } from '../src/net-codec.js';
 import { RED_ROCK_RANGE_BOUNDS } from '../src/map-rules.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 class TestClient {
-  constructor(url, name, resumeToken) {
+  constructor(url, name, resumeToken, options = {}) {
     this.messages = [];
     this.waiters = [];
     this.ws = new WebSocket(url);
@@ -30,7 +31,7 @@ class TestClient {
       }
     });
     this.joined = this.opened.then(() => {
-      this.send({ type: 'hello', name, resumeToken });
+      this.send({ type: 'hello', name, resumeToken, ...options });
       return this.waitFor(message => message.type === 'joinedLobby');
     });
   }
@@ -76,6 +77,7 @@ async function startServer(port, env = {}) {
     env: {
       ...process.env,
       PORT: String(port),
+      BIND_ADDRESS: '127.0.0.1',
       DATABASE_URL: '',
       VOTE_TIME: '0.5',
       MATCH_TIME: '10',
@@ -139,116 +141,68 @@ test('The Orrery is publicly selectable and preserves the rotating deck clock', 
     { x: 44.5, y: 10, z: 0 });
 });
 
-test('Red Rock snapshots use the 500 by 400 metre rectangular bounds', {
-  skip: typeof WebSocket === 'undefined' ? 'Requires the Node WebSocket client' : false,
-}, async (t) => {
+test('Red Rock Range measures 500 by 400 metres', () => {
   assert.deepEqual(RED_ROCK_RANGE_BOUNDS, {
     width: 500, depth: 400, halfX: 250, halfZ: 200, expansionPerEdge: 21.5,
   });
-  const port = await freePort();
-  const server = await startServer(port);
-  const clients = [];
-  t.after(async () => {
-    for (const client of clients) client.close();
-    server.kill('SIGTERM');
-    await once(server, 'exit').catch(() => {});
-  });
-
-  const url = `ws://127.0.0.1:${port}/ws`;
-  const host = new TestClient(url, 'Host', 'redrock_bounds_host_12345');
-  clients.push(host);
-  const hostJoined = await host.joined;
-  const guest = new TestClient(url, 'Guest', 'redrock_bounds_guest_1234');
-  clients.push(guest);
-  await guest.joined;
-
-  host.send({ type: 'voteMap', mapId: 'oldwest' });
-  guest.send({ type: 'voteMap', mapId: 'oldwest' });
-  const playing = await host.waitFor(message =>
-    message.type === 'phaseChanged' && message.phase === 'playing', 4000);
-
-  host.send({
-    type: 'hostSnapshot',
-    authorityEpoch: playing.authorityEpoch,
-    seq: 1,
-    snapshot: {
-      players: [{
-        id: hostJoined.slotId,
-        name: 'Host',
-        human: true,
-        pos: { x: 999, y: 0.1, z: 999 },
-        hp: 100,
-        alive: true,
-        weapons: ['blaster'],
-        ammo: {},
-      }],
-      events: [],
-      drops: [],
-    },
-  });
-
-  const snapshot = await guest.waitFor(message => message.type === 'snapshot' && message.seq === 1);
-  const hostState = snapshot.players.find(player => player.id === hostJoined.slotId);
-  assert.deepEqual(hostState.pos, {
-    x: RED_ROCK_RANGE_BOUNDS.halfX,
-    y: 0.1,
-    z: RED_ROCK_RANGE_BOUNDS.halfZ,
-  });
 });
 
-test('Olympus snapshots preserve the expanded lava moat bounds', {
-  skip: typeof WebSocket === 'undefined' ? 'Requires the Node WebSocket client' : false,
-}, async (t) => {
-  const port = await freePort();
-  const server = await startServer(port);
-  const clients = [];
-  t.after(async () => {
-    for (const client of clients) client.close();
-    server.kill('SIGTERM');
-    await once(server, 'exit').catch(() => {});
+for (const [mapId, fromX, fromZ, x, z] of [
+  ['oldwest', 999, 999, 250, 200],
+  ['olympus', 999, 999, 430, 430],
+  ['arena', -74, -5, -74, -5],
+  ['arena', 999, -999, 80, -62],
+]) {
+  test(`${mapId} snapshot maps (${fromX}, ${fromZ}) to (${x}, ${z})`, {
+    skip: typeof WebSocket === 'undefined' ? 'Requires the Node WebSocket client' : false,
+  }, async t => {
+    const port = await freePort();
+    const server = await startServer(port);
+    const clients = [];
+    t.after(async () => {
+      for (const client of clients) client.close();
+      server.kill('SIGTERM');
+      await once(server, 'exit').catch(() => {});
+    });
+
+    const url = `ws://127.0.0.1:${port}/ws`;
+    const host = new TestClient(url, 'Host', mapId + "_bounds_host_12345");
+    clients.push(host);
+    const hostJoined = await host.joined;
+    const guest = new TestClient(url, 'Guest', mapId + "_bounds_guest_1234");
+    clients.push(guest);
+    await guest.joined;
+
+    host.send({ type: 'voteMap', mapId });
+    guest.send({ type: 'voteMap', mapId });
+    const playing = await host.waitFor(message =>
+      message.type === 'phaseChanged' && message.phase === 'playing', 4000);
+
+    host.send({
+      type: 'hostSnapshot',
+      authorityEpoch: playing.authorityEpoch,
+      seq: 1,
+      snapshot: {
+        players: [{
+          id: hostJoined.slotId,
+          name: 'Host',
+          human: true,
+          pos: { x: fromX, y: 0.1, z: fromZ },
+          hp: 100,
+          alive: true,
+          weapons: ['blaster'],
+          ammo: {},
+        }],
+        events: [],
+        drops: [],
+      },
+    });
+
+    const snapshot = await guest.waitFor(message => message.type === 'snapshot' && message.seq === 1);
+    const hostState = snapshot.players.find(player => player.id === hostJoined.slotId);
+    assert.deepEqual(hostState.pos, { x, y: 0.1, z });
   });
-
-  const url = `ws://127.0.0.1:${port}/ws`;
-  const host = new TestClient(url, 'Host', 'olympus_bounds_host_12345');
-  clients.push(host);
-  const hostJoined = await host.joined;
-  const guest = new TestClient(url, 'Guest', 'olympus_bounds_guest_1234');
-  clients.push(guest);
-  await guest.joined;
-
-  host.send({ type: 'voteMap', mapId: 'olympus' });
-  guest.send({ type: 'voteMap', mapId: 'olympus' });
-  const playing = await host.waitFor(message =>
-    message.type === 'phaseChanged' && message.phase === 'playing', 4000);
-
-  host.send({
-    type: 'hostSnapshot',
-    authorityEpoch: playing.authorityEpoch,
-    seq: 1,
-    snapshot: {
-      players: [{
-        id: hostJoined.slotId,
-        name: 'Host',
-        human: true,
-        pos: { x: 999, y: 0.1, z: 999 },
-        hp: 100,
-        alive: true,
-        weapons: ['blaster'],
-        ammo: {},
-      }],
-      events: [],
-      drops: [],
-    },
-  });
-
-  const snapshot = await guest.waitFor(message => message.type === 'snapshot' && message.seq === 1);
-  const hostState = snapshot.players.find(player => player.id === hostJoined.slotId);
-  assert.deepEqual(hostState.pos, {
-    x: 430,
-    y: 0.1,
-    z: 430,
-  });
-});
+}
 
 test('guest input follows the host spawn and loadout snapshots include dropped weapons', {
   skip: typeof WebSocket === 'undefined' ? 'Requires the Node WebSocket client' : false,
@@ -843,4 +797,126 @@ test('compact inputs, Sanctum portal teleports, and WebRTC rtcSignal relay work 
   const offer = await guest.waitFor(m => m.type === 'rtcSignal' && m.signal?.kind === 'offer');
   assert.equal(offer.fromSlotId, h.slotId);
   assert.equal(offer.signal.sdp.sdp, 'v=0');
+});
+
+test('compact relay stays compatible, gives late joiners a base and preserves host migration', {
+  skip: typeof WebSocket === 'undefined' ? 'Requires the Node WebSocket client' : false,
+}, async (t) => {
+  const port = await freePort();
+  const server = await startServer(port);
+  const clients = [];
+  t.after(async () => {
+    for (const client of clients) client.close();
+    server.kill('SIGTERM');
+    await once(server, 'exit').catch(() => {});
+  });
+  const join = async (name, compact = 1) => {
+    const client = new TestClient(`ws://127.0.0.1:${port}/ws`, name, name + '_relay_resume_token', { compact });
+    clients.push(client);
+    await client.joined;
+    return client;
+  };
+  const host = await join('Host');
+  const guest = await join('Guest');
+  const legacy = await join('Legacy', 0);
+  host.send({ type: 'voteMap', mapId: 'pinball' });
+  const playing = await host.waitFor(msg => msg.type === 'phaseChanged' && msg.phase === 'playing');
+  const { authorityEpoch, slots, mapId } = playing;
+  assert.equal(mapId, 'pinball');
+  const encoder = new SnapshotDeltaEncoder();
+  const decoder = new SnapshotDeltaDecoder();
+  const send = seq => {
+    const snapshot = encoder.encode({
+      ...playing, seq, sampledAt: Date.now(), shotProtocol: 1, worldTime: seq * .025,
+      scores: { blue: seq * 100, red: 0 }, jackpot: [0, slots[1].id, seq * 10, 0],
+      players: slots.filter(s => s.human).map((s, i) => ({
+        ...s, pos: { x: seq + i, y: 4, z: 28 }, hp: 100, score: i ? 0 : seq * 100,
+      })),
+    });
+    host.send({ type: 'hostSnapshot', authorityEpoch, seq, snapshot });
+  };
+  for (const seq of [1, 2]) {
+    send(seq);
+    const packet = await guest.waitFor(m => m.q === seq);
+    assert.equal(packet.t, seq === 1 ? 'sk' : 'sd');
+    const state = decoder.decode(packet);
+    const previousFormat = await legacy.waitFor(m => m.type === 'snapshot' && m.seq === seq);
+    assert.ok(JSON.stringify(packet).length < JSON.stringify(previousFormat).length * .5);
+    assert.equal(state.players[0].pos.x, seq);
+    assert.equal(state.scores.blue, seq * 100);
+    assert.deepEqual(state.jackpot, previousFormat.jackpot);
+    assert.equal(state.jackpot[2], seq * 10);
+  }
+  const late = await join('Late');
+  send(3);
+  const first = await late.waitFor(m => m.q === 3);
+  assert.equal(first.t, 'sk');
+  assert.equal(new SnapshotDeltaDecoder().decode(first).players.length, 4);
+  host.send({ type: 'leaveLobby' });
+  const migration = await guest.waitFor(m => m.type === 'hostChanged' && m.authorityEpoch > authorityEpoch);
+  assert.equal(migration.isHost, true);
+  assert.equal(migration.snapshot.jackpot[2], 30);
+  assert.equal(migration.snapshot.scores.blue, 300);
+});
+
+test('eight-player room waits for its host, isolates matchmaking and sends smaller motion updates', {
+  skip: typeof WebSocket === 'undefined' ? 'Requires the Node WebSocket client' : false,
+}, async (t) => {
+  const port = await freePort();
+  const server = await startServer(port, { VOTE_TIME: '0.18' });
+  const clients = [];
+  t.after(async () => {
+    for (const client of clients) client.close();
+    server.kill('SIGTERM');
+    await once(server, 'exit').catch(() => {});
+  });
+  const connect = async options => {
+    const n = clients.length;
+    const player = new TestClient(`ws://127.0.0.1:${port}/ws`, 'Runner' + n, 'large_room_resume_token_' + n, options);
+    clients.push(player);
+    return player.joined;
+  };
+  const { lobbyId, room } = await connect({ createRoom: true, compact: 1 });
+  assert.match(room, /^[A-F\d]{8}$/);
+  const outsider = await connect({});
+  assert.notEqual(outsider.lobbyId, lobbyId);
+  for (let i = 1; i < 8; i++) {
+    const player = await connect({ room: room.toLowerCase(), compact: i === 1 ? 0 : 1 });
+    assert.equal(player.lobbyId, lobbyId);
+  }
+  const [host, , legacy, guest] = clients;
+  guest.send({ type: 'voteMap', mapId: 'pinball' });
+  guest.send({ type: 'startRoom' });
+  await clients[1].waitFor(msg => msg.type === 'phaseChanged' && msg.phase === 'playing');
+  assert.equal(host.messages.some(msg => msg.type === 'phaseChanged'), false);
+  host.send({ type: 'startRoom' });
+  const phase = await host.waitFor(msg => msg.type === 'phaseChanged' && msg.phase === 'playing');
+  assert.equal(phase.mapId, 'pinball');
+  const encoder = new SnapshotDeltaEncoder();
+  const frames = 42;
+  for (let seq = 1; seq <= frames; seq++) {
+    const players = phase.slots.map((s, i) => ({
+      ...s, pos: { x: i * 3 - 10, y: 0, z: 20 - seq / 4 }, vel: { x: 0, y: 0, z: -10 },
+      yaw: seq * .01, pitch: i * .05, hp: 100, score: seq * i, weapons: ['blaster', 'pulsar'],
+      ammo: { pulsar: 59 }, aim: { x: Math.sin(seq * .01), y: 0, z: -Math.cos(seq * .01) },
+    }));
+    const snapshot = encoder.encode({ ...phase, seq, sampledAt: Date.now(), worldTime: seq / 40, players });
+    host.send({ type: 'hostSnapshot', authorityEpoch: phase.authorityEpoch, seq, snapshot });
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  await legacy.waitFor(m => m.type === 'snapshot' && m.seq === frames);
+  const size = messages => messages.reduce((n, m) => n + Buffer.byteLength(JSON.stringify(m)), 0);
+  const fullSize = size(legacy.messages.filter(m => m.type === 'snapshot'));
+  for (const client of clients.slice(3)) {
+    await client.waitFor(m => m.q === frames);
+    const decoder = new SnapshotDeltaDecoder();
+    const packets = client.messages.filter(m => ['sd', 'sk'].includes(m.t));
+    assert.equal(packets.length, frames);
+    const received = packets.map(m => decoder.decode(m));
+    assert.ok(received.every(s => s.players.length === 8));
+    assert.equal(received.at(-1).players.at(-1).score, frames * 7);
+    const compactSize = size(packets);
+    assert.ok(compactSize < fullSize * .3);
+    if (client === guest) t.diagnostic(`42 frames per guest: ${compactSize} compact bytes vs ${fullSize} full bytes`);
+  }
 });

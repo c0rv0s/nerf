@@ -1,3 +1,5 @@
+import { Parts } from './toy-parts.js';
+import { radialFog } from './horizon.js';
 import * as THREE from 'three';
 import { EnvironmentBatch } from './environment-design.js';
 
@@ -12,14 +14,154 @@ function texture(name) {
   return art.get(name);
 }
 
-export function citySky(scene) {
-  const map = texture('neon-night-skyline');
-  map.wrapS = THREE.MirroredRepeatWrapping;
-  const g = new THREE.SphereGeometry(410, 80, 48), uv = g.attributes.uv;
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i)*4, THREE.MathUtils.clamp(.09+(uv.getY(i)-.5)*2.25, 0, 1));
-  scene.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({map, side:THREE.BackSide, fog:false})));
+export function citySky(scene, world) {
+  const sky = texture('neon-night-skyline');
+  sky.wrapS = THREE.MirroredRepeatWrapping;
+  sky.wrapT = THREE.ClampToEdgeWrapping;
+  const night = new THREE.Mesh(new THREE.SphereGeometry(510,64,40), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite:false,
+    uniforms:{sky:{value:sky}},
+    vertexShader:`
+      varying vec2 st;
+      varying vec3 direction;
+      void main(){
+        direction=position;
+        st = vec2(.5 + uv.x * 3., .31 + (uv.y-.5)*4.4);
+        gl_Position = projectionMatrix * vec4(mat3(viewMatrix)*position,1.);
+        gl_Position.z = gl_Position.w;
+      }`,
+    fragmentShader:`
+      varying vec2 st;
+      varying vec3 direction;
+      uniform sampler2D sky;
+      void main(){
+        vec3 city = texture2D(sky,st).rgb;
+        city = mix(vec3(.006,.005,.051), city, 1.-smoothstep(.76,1.,st.y));
+        city = mix(vec3(.067,.028,.155),city,.46+.54*smoothstep(.21,.82,st.y));
+        vec3 ray=normalize(direction);
+        float r=length(ray-normalize(vec3(-1.,.244,.095)));
+        city+=vec3(.32,.02,.067)*exp(-r*r*12.);
+        if(r<.173) {
+          float line=smoothstep(.085,.41,ray.y);
+          float gap=smoothstep(.28*(1.-line),.31*(1.-line)+.015,fract(ray.y*45.));
+          vec3 sun=mix(vec3(.94,.014,.18),vec3(1.6,.72,.085),line);
+          city=mix(city,sun,gap*smoothstep(.077,.164,ray.y));
+        }
+        gl_FragColor = vec4(city,1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  }));
+  night.frustumCulled=false;
+  night.renderOrder=999;
+  night.name='Neon afterglow';
+  scene.add(night);
+
+  const time={value:0};
+  const bay=new THREE.Mesh(new THREE.CircleGeometry(560,64).rotateX(-Math.PI/2), new THREE.ShaderMaterial({
+    uniforms:{sky:{value:sky},time},
+    vertexShader:`
+      varying vec3 water;
+      void main(){
+        water = (modelMatrix * vec4(position,1.)).xyz;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+      }`,
+    fragmentShader: noise + `
+      varying vec3 water;
+      uniform sampler2D sky;
+      uniform float time;
+      void main(){
+        vec3 ray=normalize(water-cameraPosition);
+        float d=length(water-cameraPosition);
+        float fade=smoothstep(35.,210.,d);
+        vec2 ripple=vec2(water.z*.19+time*.56,water.x*.83-time*.74);
+        float n=cityNoise(ripple);
+        float a=atan(ray.z,-ray.x);
+        float u=.5+fract(a*.159155)*3. + (n-.5)*.021;
+        vec3 lights=texture2D(sky,vec2(u,.26-.24*ray.y + .092*n)).rgb;
+        vec3 c=mix(vec3(.009,.008,.055),vec3(.023,.016,.08),n) + lights*(.14+.26*n*n);
+        float warm=1.-smoothstep(.09,.28,abs(a-.095)+(n-.5)*.18);
+        float bridge=1.-smoothstep(0.,25.,abs(water.x+136.+5.*n));
+        c += (warm*vec3(.48,.085,.135)+bridge*vec3(.012,.21,.32))*n*n;
+        gl_FragColor=vec4(mix(c,vec3(.056,.023,.129),fade),1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  }));
+  bay.position.y=-8.8;
+  bay.name='Mirror Bay';
+  scene.add(bay);
+  world.anim.push((dt,t)=>{ time.value=t; });
 }
 
+export function waterfront(scene,world,addBox) {
+  world.updraft={ x:86.5,z:65.5 };
+  const slab=(x,y,z,w,h,d,c)=>addBox(scene,world,x,y,z,w,h,d,c,{tex:'neonwall'});
+  const p = new Parts();
+  const cyan = new THREE.Color(0x3affff).multiplyScalar(2.25), pink = new THREE.Color(0xff2593).multiplyScalar(2);
+  const dark = 0x0a112c;
+  // Seawalls, with a separate physical mount behind each billboard.
+  for (const s of [-1,1]) {
+    slab(0,-4.11,s*65.4,176,10.38,2.8,0x2c3955);
+    slab(86.42*s,-4.11,0,2.84,10.38,128,0x1d2433);
+    const light = s>0 ? cyan : pink;
+    for (const h of [.34,1.08]) {
+      p.box(light,0,h,s*64.26,174,.078,.7);
+      p.box(light,85.26*s,h,0,.7,.078,127.94);
+    }
+    for (let n=-80;n<82;n+=8) {
+      p.box(dark,n,.82,64.26*s,.59,1.62,.86);
+      p.box(cyan,n,1.61,64.26*s,.39,.13,.72);
+    }
+    for (let n=-60;n<61;n+=8) {
+      p.box(dark,85.28*s,.83,n,.86,1.62,.59);
+      p.box(pink,85.28*s,1.63,n,.72,.12,.39);
+    }
+  }
+  for (const [x,z,w,h] of [[-40,-67,15.7,22],[40,-67,14,21],[0,67,18,21.5],[88,20,14,19.1]]) {
+    const east = x === 88;
+    slab(x,(h+1.08)/2,z,east?6:w,h-1.08,east?w:6,0x333261);
+    p.box(pink,x,h+.09,z,east?6.35:w+.2,.18,east?w+.2:6.35);
+  }
+
+  // A suspended expressway leaves a broad stretch of open water to the west.
+  const steel=0x282059, span=75;
+  p.box(steel,-136,1,0,9,2,300);
+  for (const side of [-1,1]) {
+    const x = -136+side*4.35;
+    p.box(side>0 ? cyan : pink,x,2.06,0,.22,.19,300);
+    for (const z of [-span,span]) {
+      p.box(steel,x,14,z,2.5,49,4.2);
+      p.box(pink,x+1.29,19,z,.14,38,3.32);
+      p.box(cyan,x,38.69,z,2.66,.29,4.33);
+      if (side===1) for (const y of [8,26,36]) p.box(steel,-136,y,z,9,2.56,3.2);
+    }
+    for (let z=-150;z<150;z+=5) {
+      const height = t => 6 + 31 * (Math.min(Math.abs(t),150-Math.abs(t))/span)**2;
+      p.link(cyan,[x,height(z),z],[x,height(z+5),z+5],.134,.134,4);
+      p.box(steel,x,1+height(z)/2,z,.15,height(z)-2,.15);
+    }
+  }
+  const promenade=new THREE.Mesh(p.geometry(),new THREE.MeshBasicMaterial({vertexColors:true}));
+  promenade.name='Mirror Bay causeway';
+  promenade.material.onBeforeCompile = radialFog;
+  scene.add(promenade);
+  const traffic=new THREE.InstancedMesh(new THREE.BoxGeometry(.81,.29,3.4),new THREE.MeshBasicMaterial(),48);
+  const matrix = new THREE.Matrix4();
+  for (let i=0; i<traffic.count; ++i) traffic.setColorAt(i,i%2 ? new THREE.Color(3,.24,.41) : new THREE.Color(3.4,2.9,1.65));
+  traffic.frustumCulled=false;
+  traffic.name='Express lanes';
+  traffic.material.onBeforeCompile = radialFog;
+  scene.add(traffic);
+  world.anim.push((dt,t)=>{
+    for (let i=0; i<traffic.count; i++) {
+      const dir=i%2 ? 1:-1;
+      const z=((i*79.371 + t*(21+i%4))%300-150)*dir;
+      traffic.setMatrixAt(i,matrix.makeTranslation(-136+dir*(i%4<2 ? 1.11:2.8),2.48,z));
+    }
+    traffic.instanceMatrix.needsUpdate=true;
+  });
+}
 const noise = `
 float cityHash(vec2 p) { return fract(sin(dot(mod(p,997.),vec2(12.9898,78.233)))*4375.5453); }
 float cityNoise(vec2 p) {

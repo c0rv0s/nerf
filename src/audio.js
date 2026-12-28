@@ -1,148 +1,389 @@
-// Tiny procedural sound effects — no assets needed.
-let ctx = null;
-let masterBus = null;
-let masterVolume = 1;
-let effectsVolume = 1;
-let rainAmbience = null;
-let jetpackAmbience = null;
-let _sourceAt = null;
-const noiseBuffers = new Map();
-const sampleBuffers = new Map();
-const sampleSequence = new Map();
-const sampleLoads = new Map();
-let sampleWarmPromise = null;
+import { CALLS, EFFECTS } from './audio-cues.js';
+
+const SPRITE = 'arcade/effects.mp3';
+const ANNOUNCER = 'arcade/calls.mp3';
+const FX_TRIM = .5;
+const MASTER_TRIM = .9;
+const MUSIC_LUFS = -19;
+const MIX = {
+  blaster: .4, scatter: .6, pulsar: .275, disc: .46, zooka: .6, hyper: .5,
+  parasite: .48, whomp: .65, loophole: .55, refractor: .46, bolt: .55,
+  equip: .36, dry: .35, tap: .25, impact: .19, ricochet: .31, whizz: .32,
+  hit: .43, hurt: .42, kill: .56, coin: .41, pin: .51, boing: .51, land: .28,
+  shoe: .145, grit: .19, hoof: .22, cheer: .19, jump: .23, death: .41,
+  shieldup: .36, pickup: .31, powerup: .42, explode: .52, zip: .35, charge: .25,
+};
+const INTERVAL = { hit: .048, hurt: .07, impact: .06, ricochet: .072, whizz: .24,
+  coin: .05, tap: .05, kill: .16, pin: .13, cheer: 2.8, shoe: .045, grit: .045, hoof: .075 };
+const BANKS = { shoe: 2, grit: 4, hoof: 3, blaster: 5, pulsar: 4, impact: 4 };
+const DIRECT = new Set(['hit', 'kill', 'coin', 'tap', 'cheer']);
+const REFLECTIONS = {
+  arena: .13, pinball: .078, atrium: .12, orrery: .17, sanctum: .21,
+  city: .067, prism: .1, fortress: .06, tidebreaker: .04, oldwest: .03,
+};
+const AMBIENCE = {
+  pinball: ['crowd', .068], arena: ['crowd', .052], atrium: ['crowd', .045],
+  canopy: ['forest', .105], fortress: ['forest', .066], mycelium: ['forest', .085, .78],
+  tidebreaker: ['surf', .18], reef: ['surf', .17, .65],
+  oldwest: ['forest', .05, .68], city: ['ship', .045, 1.48], orrery: ['ship', .055],
+  asteroids: ['ship', .082], prism: ['ship', .055, 1.36], sanctum: ['ship', .058, .8],
+  olympus: ['ship', .082, .77], solar: ['ship', .065, 1.1], bloom: ['ship', .074, .86],
+};
 const SAMPLE_GROUPS = {
-  small: Array.from({ length: 5 }, (_, i) => `laserSmall_${String(i).padStart(3, '0')}.ogg`),
-  retro: Array.from({ length: 5 }, (_, i) => `laserRetro_${String(i).padStart(3, '0')}.ogg`),
-  large: Array.from({ length: 5 }, (_, i) => `laserLarge_${String(i).padStart(3, '0')}.ogg`),
-  impact: Array.from({ length: 5 }, (_, i) => `impactMetal_${String(i).padStart(3, '0')}.ogg`),
-  explosion: Array.from({ length: 5 }, (_, i) => `explosionCrunch_${String(i).padStart(3, '0')}.ogg`),
+  impact: ['impactMetal_000.ogg', 'impactMetal_002.ogg'],
+  explosion: ['explosionCrunch_000.ogg', 'explosionCrunch_003.ogg'],
   chomp: ['gator-chomp.mp3'],
   splashstep: ['water-step-1.ogg', 'water-step-2.ogg'],
 };
+const clamp = value => Math.max(0, Math.min(1, Number(value) || 0));
+let ctx, mixer, rainAmbience, jetpackAmbience, arena, bed, call, sampleWarmPromise;
+let masterVolume = 1, effectsVolume = 1, voiceVolume = .75;
+let output = null;
+const noiseBuffers = new Map(), sampleBuffers = new Map(), sampleLoads = new Map();
+const sampleSequence = new Map(), lastPlayed = new Map();
+const listener = { x: 0, y: 0, z: 0 };
+const falls = [];
+let activeSpatial = 0, activeSamples = 0;
+let underwater = false, nextRetry = 0;
+
+// Leave normal levels linear. Round off only the rare summed peaks above -2 dB.
+function safetyCurve() {
+  const curve = new Float32Array(4097);
+  for (let i = 0; i < curve.length; i++) {
+    const x = i / 2048 - 1;
+    curve[i] = Math.abs(x) < .8 ? x : Math.sign(x) * (.8 + .16 * Math.tanh((Math.abs(x) - .8) / .16));
+  }
+  return curve;
+}
+
 function ac() {
-  if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-  if (ctx.state === 'suspended') ctx.resume();
+  if (!ctx) {
+    const Context = window.AudioContext || window.webkitAudioContext;
+    ctx = new Context({ latencyHint: 'interactive' });
+    const master = ctx.createGain(), fx = ctx.createGain(), voice = ctx.createGain();
+    const bedGain = ctx.createGain(), action = ctx.createGain(), direct = ctx.createGain();
+    const music = ctx.createGain();
+    music.gain.value = 0;
+    const surface = ctx.createBiquadFilter();
+    surface.type = 'lowpass';
+    surface.Q.value = -.8;
+    surface.frequency.value = Math.min(21000, ctx.sampleRate * .47);
+    const room = ctx.createGain(), reflection = ctx.createBiquadFilter();
+    room.gain.value = 0;
+    reflection.type = 'lowpass';
+    reflection.frequency.value = 4100;
+    // Two shared, damped reflections give indoor shots a short tail.
+    action.connect(reflection);
+    for (const [time, gain] of [[.046, .8], [.109, .46]]) {
+      const delay = ctx.createDelay(.15), level = ctx.createGain();
+      delay.delayTime.value = time;
+      level.gain.value = gain;
+      reflection.connect(delay).connect(level).connect(room);
+    }
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -13;
+    limiter.knee.value = 14;
+    limiter.ratio.value = 10;
+    limiter.attack.value = .002;
+    limiter.release.value = .115;
+    master.gain.value = MASTER_TRIM * masterVolume;
+    fx.gain.value = FX_TRIM * effectsVolume;
+    voice.gain.value = voiceVolume;
+    room.connect(surface);
+    bedGain.connect(surface);
+    action.connect(surface);
+    // Keep the fader after compression. A volley must never duck the soundtrack.
+    surface.connect(limiter);
+    direct.connect(limiter);
+    limiter.connect(fx).connect(master);
+    voice.connect(master);
+    music.connect(master);
+    const safety = ctx.createWaveShaper();
+    safety.curve = safetyCurve();
+    master.connect(safety).connect(ctx.destination);
+    mixer = { master, fx, voice, music, direct, bedGain, action, limiter, room, surface };
+  }
   return ctx;
+}
+
+function bus() { return mixer.action; }
+function smooth(node, value, seconds = .015) {
+  const now = ctx.currentTime;
+  node.gain.cancelScheduledValues(now);
+  node.gain.setTargetAtTime(value, now, seconds);
+}
+export function setMasterVolume(value) {
+  masterVolume = clamp(value);
+  if (mixer) smooth(mixer.master, MASTER_TRIM * masterVolume);
+}
+export function setEffectsVolume(value) {
+  effectsVolume = clamp(value);
+  if (mixer) smooth(mixer.fx, FX_TRIM * effectsVolume);
+}
+export function setVoiceVolume(value) {
+  voiceVolume = clamp(value);
+  if (mixer) smooth(mixer.voice, voiceVolume);
+}
+
+export function setMusicLevel(element, volume, lufs) {
+  const gain = clamp(volume) * 10 ** ((MUSIC_LUFS - lufs) / 20);
+  if (!mixer?.track) {
+    try {
+      const source = ac().createMediaElementSource(element);
+      source.connect(mixer.music);
+      mixer.track = source;
+      element.volume = 1;
+    } catch {
+      // A browser without media-element routing can still stream the track.
+      element.volume = clamp(MASTER_TRIM * masterVolume * gain);
+      return;
+    }
+  }
+  smooth(mixer.music, gain, .022);
 }
 
 function loadSampleFile(file) {
   if (sampleBuffers.has(file)) return Promise.resolve(sampleBuffers.get(file));
   if (sampleLoads.has(file)) return sampleLoads.get(file);
-  const load = fetch(`./assets/sfx/${file}`)
+  const load = fetch('./assets/sfx/' + file)
     .then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error('sample unavailable')))
-    .then(data => ctx?.decodeAudioData(data))
-    .then((buffer) => {
-      if (buffer) sampleBuffers.set(file, buffer);
-      return buffer;
-    })
-    .catch(() => null);
+    .then(data => ctx.decodeAudioData(data))
+    .then(buffer => { sampleBuffers.set(file, buffer); return buffer; })
+    .catch(() => null)
+    .finally(() => sampleLoads.delete(file));
   sampleLoads.set(file, load);
   return load;
 }
 
-function waitForAudioIdleSlice() {
-  return new Promise((resolve) => {
-    if (typeof requestIdleCallback === 'function') requestIdleCallback(resolve, { timeout: 1200 });
-    else setTimeout(resolve, 16);
-  });
-}
-
-// Called from the player's first Atrium interaction, when creating/resuming an
-// AudioContext is allowed. Decode one short sample per idle slice instead of
-// releasing 28 concurrent decodes during the gate transition.
+// Resume inside the user gesture, including a second gesture after an interruption.
 export function warmAudioSamplesInBackground() {
-  if (sampleWarmPromise) return sampleWarmPromise;
-  try { ac(); } catch { return Promise.resolve(); }
-  const all = Object.values(SAMPLE_GROUPS).flat();
-  const priority = [
-    SAMPLE_GROUPS.small[0], SAMPLE_GROUPS.impact[0], SAMPLE_GROUPS.large[0],
-    SAMPLE_GROUPS.explosion[0], SAMPLE_GROUPS.retro[0],
-    SAMPLE_GROUPS.splashstep[0], SAMPLE_GROUPS.chomp[0],
-  ];
-  const queue = [...new Set([...priority, ...all])];
-  sampleWarmPromise = (async () => {
-    for (const file of queue) {
-      await waitForAudioIdleSlice();
-      await loadSampleFile(file);
-    }
-  })();
+  try {
+    const a = ac();
+    if (a.state !== 'running') a.resume().catch(() => {});
+  } catch { return Promise.resolve(); }
+  if (!sampleWarmPromise || (ctx.currentTime >= nextRetry &&
+      (!sampleBuffers.has(SPRITE) || !sampleBuffers.has(ANNOUNCER)))) {
+    nextRetry = ctx.currentTime + 8;
+    sampleWarmPromise = Promise.all([loadSampleFile(SPRITE), loadSampleFile(ANNOUNCER)])
+      .then(async () => {
+        for (const file of Object.values(SAMPLE_GROUPS).flat()) {
+          await new Promise(resolve => setTimeout(resolve, 35));
+          await loadSampleFile(file);
+        }
+      });
+  }
   return sampleWarmPromise;
 }
 
-// Olympus is the one arena where a random impact sample, an arena-wide meteor
-// boom, and Thunderbolt can all make their first appearance during the same
-// busy fight. Finish those small decodes under its loading screen instead of
-// letting a first hit race the background warmer during gameplay.
 export async function warmOlympusImpactAudio() {
-  let audio;
-  try { audio = ac(); } catch { return; }
-  noiseBuffer(audio, 1.7); // Thunderbolt's procedural thunder buffer.
-  const files = [...SAMPLE_GROUPS.impact, ...SAMPLE_GROUPS.explosion];
-  for (const file of files) await loadSampleFile(file);
-}
-// All sfx route through a limiter — a busy firefight used to sum a dozen raw
-// oscillators past 0dB and clip into a horrible buzz.
-function bus(a) {
-  if (!masterBus) {
-    const comp = a.createDynamicsCompressor();
-    comp.threshold.value = -16;
-    comp.knee.value = 20;
-    comp.ratio.value = 10;
-    comp.attack.value = 0.002;
-    comp.release.value = 0.12;
-    masterBus = a.createGain();
-    masterBus.gain.value = 0.8 * masterVolume * effectsVolume;
-    masterBus.connect(comp);
-    comp.connect(a.destination);
-  }
-  return masterBus;
-}
-
-export function setMasterVolume(value) {
-  masterVolume = Math.max(0, Math.min(1, Number(value) || 0));
-  if (masterBus) masterBus.gain.value = 0.8 * masterVolume * effectsVolume;
-}
-
-export function setEffectsVolume(value) {
-  effectsVolume = Math.max(0, Math.min(1, Number(value) || 0));
-  if (masterBus) masterBus.gain.value = 0.8 * masterVolume * effectsVolume;
-}
-
-// Distance attenuation: sfx(name, at) scales volume by how far `at` is from
-// the listener (set every frame). sfx(name) plays at full volume (your own).
-const _listener = { x: 0, y: 0, z: 0 };
-export function setListener(pos) {
-  _listener.x = pos.x; _listener.y = pos.y; _listener.z = pos.z;
   if (!ctx) return;
-  const L = ctx.listener;
-  if (L.positionX) {
-    L.positionX.value = pos.x; L.positionY.value = pos.y; L.positionZ.value = pos.z;
+  noiseBuffer(ctx, 1.7);
+  await Promise.all([...SAMPLE_GROUPS.impact, ...SAMPLE_GROUPS.explosion].map(loadSampleFile));
+}
+
+export function setListener(pos, forward, up) {
+  listener.x = pos.x; listener.y = pos.y; listener.z = pos.z;
+  if (!ctx) return;
+  const l = ctx.listener;
+  if (l.positionX) {
+    l.positionX.value = pos.x; l.positionY.value = pos.y; l.positionZ.value = pos.z;
+    l.forwardX.value = forward.x; l.forwardY.value = forward.y; l.forwardZ.value = forward.z;
+    l.upX.value = up.x; l.upY.value = up.y; l.upZ.value = up.z;
   } else {
-    L.setPosition(pos.x, pos.y, pos.z);
+    l.setPosition(pos.x, pos.y, pos.z);
+    l.setOrientation(forward.x, forward.y, forward.z, up.x, up.y, up.z);
+  }
+  for (const { at, panner } of falls) {
+    if (panner.positionY) panner.positionY.value = Math.max(at.bottom+1, Math.min(at.top-1, pos.y));
   }
 }
-let _mult = 1;
 
-function connectOutput(a, node) {
-  if (_sourceAt && a.createPanner) {
-    const p = a.createPanner();
-    p.panningModel = 'HRTF';
-    p.distanceModel = 'inverse';
-    p.refDistance = 4;
-    p.maxDistance = 100;
-    p.rolloffFactor = 1.15;
-    if (p.positionX) {
-      p.positionX.value = _sourceAt.x;
-      p.positionY.value = _sourceAt.y;
-      p.positionZ.value = _sourceAt.z;
-    } else {
-      p.setPosition(_sourceAt.x, _sourceAt.y, _sourceAt.z);
-    }
-    node.connect(p).connect(bus(a));
-  } else {
-    node.connect(bus(a));
+function distanceSq(p) {
+  return (p.x - listener.x) ** 2 + (p.y - listener.y) ** 2 + (p.z - listener.z) ** 2;
+}
+
+// One panner per event. The panner alone controls distance falloff.
+function spatial(at) {
+  if (!at || !ctx.createPanner) return bus();
+  const p = ctx.createPanner();
+  p.panningModel = distanceSq(at) < 22 * 22 && activeSpatial < 8 ? 'HRTF' : 'equalpower';
+  p.distanceModel = 'inverse';
+  p.refDistance = 4;
+  p.rolloffFactor = .58;
+  if (p.positionX) {
+    p.positionX.value = at.x; p.positionY.value = at.y; p.positionZ.value = at.z;
+  } else p.setPosition(at.x, at.y, at.z);
+  p.connect(bus());
+  return p;
+}
+function connectOutput(node) { node.connect(output || bus()); }
+
+function playClip(name, at, gain, rate) {
+  const buffer = sampleBuffers.get(SPRITE);
+  if (!buffer) return false;
+  const a = ctx, now = a.currentTime;
+  const interval = INTERVAL[name];
+  if (interval) {
+    const key = at ? name + ':world' : name;
+    if (now - lastPlayed.get(key) < interval) return true;
+    lastPlayed.set(key, now);
   }
+  if (BANKS[name]) {
+    const key = at ? name + ':world' : name;
+    const n = ((sampleSequence.get(key) ?? -1) + 1) % BANKS[name];
+    sampleSequence.set(key, n);
+    name += n;
+  }
+  const region = EFFECTS[name];
+  if (!region) return false;
+  const source = a.createBufferSource();
+  source.buffer = buffer;
+  source.playbackRate.value = rate * (.965 + Math.random() * .07);
+  const level = a.createGain();
+  level.gain.value = gain;
+  const destination = !at && DIRECT.has(name) ? mixer.direct : spatial(at);
+  source.connect(level).connect(destination);
+  activeSamples++;
+  if (at) activeSpatial++;
+  source.onended = () => {
+    activeSamples--;
+    if (at) activeSpatial--;
+    if (at && destination !== bus()) destination.disconnect();
+  };
+  source.start(now, region[0], region[1]);
+  return true;
+}
+
+function stopCall() {
+  if (!call) return;
+  smooth(call.level, 0, .01);
+  if (ctx.currentTime < call.until) call.source.stop(ctx.currentTime + .055);
+  call = null;
+  smooth(bus(), 1, .09);
+}
+export function callout(name, priority = 1) {
+  const buffer = sampleBuffers.get(ANNOUNCER), clip = CALLS[name];
+  if (!buffer || !clip || !masterVolume || !voiceVolume || ctx.state !== 'running') return false;
+  const now = ctx.currentTime;
+  if (call && now < call.until && priority < 4) return false;
+  if (now - lastPlayed.get(name) < (priority >= 3 ? 2 : 7)) return false;
+  stopCall();
+  lastPlayed.set(name, now);
+  const source = ctx.createBufferSource(), level = ctx.createGain();
+  source.buffer = buffer;
+  source.connect(level).connect(mixer.voice);
+  level.gain.value = .82;
+  const duration = clip[1];
+  call = { source, level, until: now + duration + (priority < 2 ? 1.8 : .5) };
+  smooth(bus(), 1 - .5 * voiceVolume, .04);
+  bus().gain.setTargetAtTime(1, now + duration - .17, .16);
+  source.start(now, clip[0], duration);
+  return true;
+}
+
+function startFalls(at, i) {
+  const panner = ctx.createPanner(), level = ctx.createGain();
+  panner.panningModel = 'equalpower';
+  panner.distanceModel = 'inverse';
+  panner.refDistance = Math.max(4, at.width*.67);
+  panner.rolloffFactor = 1.45;
+  panner.setPosition(at.x,at.bottom+1,at.z);
+  level.gain.value = 0;
+  panner.connect(level).connect(mixer.bedGain);
+  const source = ctx.createBufferSource();
+  source.buffer = noiseBuffer(ctx, 3);
+  source.loop = true;
+  source.playbackRate.value = .89+i*.17;
+  for (const [hz, amount] of [[315,.4],[2350,.025]]) {
+    const wash=ctx.createBiquadFilter(), mix=ctx.createGain();
+    wash.type='lowpass';
+    wash.frequency.value=hz;
+    wash.Q.value=-2;
+    mix.gain.value=amount;
+    source.connect(wash).connect(mix).connect(panner);
+  }
+  falls.push({ at, panner, level, source });
+  source.start(0,i*.77);
+  smooth(level,.65,.22);
+}
+
+export function setArenaAudio(id, cascades) {
+  if (!ctx || id === arena) return;
+  arena = id;
+  smooth(mixer.room, REFLECTIONS[id] || 0, .075);
+  stopCall();
+  lastPlayed.clear();
+  for (const fall of falls) {
+    smooth(fall.level,0,.075);
+    fall.source.stop(ctx.currentTime+.5);
+  }
+  falls.length = 0;
+  if (ctx.createPanner) cascades?.forEach(startFalls);
+  if (bed) {
+    smooth(bed.level, 0, .12);
+    bed.source.stop(ctx.currentTime + .75);
+    bed = null;
+  }
+  const ambience = AMBIENCE[id];
+  if (!ambience) return;
+  const [file, volume, rate = 1] = ambience;
+  loadSampleFile('arcade/' + file + '.mp3').then(buffer => {
+    if (arena !== id || !buffer || bed) return;
+    const source = ctx.createBufferSource(), level = ctx.createGain();
+    source.buffer = buffer;
+    source.loop = true;
+    source.playbackRate.value = rate;
+    level.gain.value = 0;
+    source.connect(level).connect(mixer.bedGain);
+    bed = { source, level };
+    source.start();
+    smooth(level, volume, .42);
+  });
+}
+
+export function setSubmerged(active) {
+  if (!mixer || active === underwater) return;
+  underwater = active;
+  const cutoff = mixer.surface.frequency;
+  cutoff.cancelScheduledValues(ctx.currentTime);
+  cutoff.setTargetAtTime(active ? 1050 : Math.min(21000, ctx.sampleRate * .47),
+    ctx.currentTime, active ? .046 : .028);
+}
+
+let quiet = false;
+export function setAudioPaused(paused) {
+  if (!mixer || quiet === paused) return;
+  quiet = paused;
+  smooth(mixer.bedGain, paused ? 0 : 1, .075);
+  if (paused) stopCall();
+}
+
+export function stepSound(wading, at = null) {
+  if (wading) sfx('splashstep', at);
+  else if (arena === 'oldwest') sfx('hoof', at);
+  else if (arena === 'mycelium' || arena === 'canopy' || arena === 'fortress' || arena === 'olympus') sfx('grit', at);
+  else sfx('shoe', at);
+}
+
+// Trigger on the closest pass, once per dart. Contacts play their own cue.
+export function flyBy(p) {
+  if (!ctx || p.heard || p.owner?.isPlayer) return;
+  const dx = p.pos.x - listener.x;
+  if (Math.abs(dx) > 2.65) return;
+  const dy = p.pos.y - listener.y, dz = p.pos.z - listener.z;
+  const d = dx * dx + dy * dy + dz * dz;
+  if (d > 7 || d < .34 || dx * p.vel.x + dy * p.vel.y + dz * p.vel.z < 0) return;
+  p.heard = true;
+  sfx('whizz', p.pos);
+}
+
+export function audioStats() {
+  return { state: ctx?.state, arena, activeSamples, activeSpatial,
+    effects: sampleBuffers.has(SPRITE), calls: sampleBuffers.has(ANNOUNCER),
+    ambience: !!bed, waterfalls:falls.length, underwater, cutoff: mixer?.surface.frequency.value,
+    compression: mixer?.limiter.reduction || 0, musicRouted: !!mixer?.track,
+    levels: mixer && { master: mixer.master.gain.value, effects: mixer.fx.gain.value,
+      voice: mixer.voice.gain.value, music: mixer.music.gain.value } };
 }
 
 function blip({ freq = 440, end = freq, type = 'square', dur = 0.1, vol = 0.15, delay = 0 }) {
@@ -154,36 +395,34 @@ function blip({ freq = 440, end = freq, type = 'square', dur = 0.1, vol = 0.15, 
     o.type = type;
     o.frequency.setValueAtTime(freq, t);
     o.frequency.exponentialRampToValueAtTime(Math.max(end, 1), t + dur);
-    g.gain.setValueAtTime(vol * _mult, t);
+    g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     o.connect(g);
-    connectOutput(a, g);
+    connectOutput(g);
     o.start(t); o.stop(t + dur + 0.02);
   } catch { /* audio blocked — fine */ }
 }
 
-function noiseBurst({ dur = 0.08, vol = 0.1, low = 180, high = 3200, delay = 0 } = {}) {
+function waveBreak() {
   try {
     const a = ac();
-    const t = a.currentTime + delay;
+    const t = a.currentTime;
     const source = a.createBufferSource();
-    source.buffer = noiseBuffer(a, Math.max(0.12, dur + 0.04));
+    source.buffer = noiseBuffer(a, 1);
     const hp = a.createBiquadFilter();
-    hp.type = 'highpass'; hp.frequency.value = low;
+    hp.type = 'highpass'; hp.frequency.value = 45;
     const lp = a.createBiquadFilter();
-    lp.type = 'lowpass'; lp.frequency.value = high;
+    lp.type = 'lowpass'; lp.frequency.value = 1450;
     const g = a.createGain();
-    g.gain.setValueAtTime(Math.max(0.001, vol * _mult), t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    g.gain.setValueAtTime(.12, t);
+    g.gain.exponentialRampToValueAtTime(.001, t + .78);
     source.connect(hp).connect(lp).connect(g);
-    connectOutput(a, g);
-    source.start(t); source.stop(t + dur + 0.03);
+    connectOutput(g);
+    source.start(t); source.stop(t + .81);
   } catch { /* audio blocked — fine */ }
 }
 
-// Short filtered inhale used when a swimmer breaks the surface. Keeping this
-// procedural makes the breath cue universal without adding another cold audio
-// fetch to the first swim of a session.
+// Inhale as the swimmer surfaces.
 function airGasp() {
   try {
     const a = ac();
@@ -197,14 +436,14 @@ function airGasp() {
     const lp = a.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.setValueAtTime(1250, t);
-    lp.frequency.exponentialRampToValueAtTime(3600, t + 0.25);
+    lp.frequency.exponentialRampToValueAtTime(2650, t + 0.25);
     const gain = a.createGain();
     gain.gain.setValueAtTime(0.001, t);
-    gain.gain.exponentialRampToValueAtTime(0.105 * _mult, t + 0.055);
-    gain.gain.exponentialRampToValueAtTime(0.16 * _mult, t + 0.22);
+    gain.gain.exponentialRampToValueAtTime(0.07, t + 0.055);
+    gain.gain.exponentialRampToValueAtTime(0.11, t + 0.22);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.46);
     source.connect(hp).connect(lp).connect(gain);
-    connectOutput(a, gain);
+    connectOutput(gain);
     source.start(t);
     source.stop(t + 0.49);
   } catch { /* audio blocked — fine */ }
@@ -236,41 +475,45 @@ function sample(group, { vol = 0.12, rate = 1, delay = 0, alternate = false } = 
     source.buffer = buffer;
     source.playbackRate.value = rate * (0.97 + Math.random() * 0.06);
     const g = a.createGain();
-    g.gain.value = vol * _mult;
+    g.gain.value = vol;
     source.connect(g);
-    connectOutput(a, g);
+    connectOutput(g);
     source.start(a.currentTime + delay);
   } catch { /* audio blocked — fine */ }
 }
 
+function snap(freq, vol, delay = 0) {
+  blip({ freq, end: freq * .32, dur: .026, vol, type: 'triangle', delay });
+}
+
 const SFX = {
-  blaster:  () => { sample('small', { vol: 0.13, rate: 0.92 });
-                    noiseBurst({ dur: 0.055, vol: 0.05, low: 450, high: 5200 });
-                    blip({ freq: 980, end: 240, dur: 0.09, vol: 0.1 });
+  blaster:  () => { snap(2470, .13);
+                    blip({ freq: 980, end: 240, dur: 0.07, vol: 0.1, type: 'triangle' });
                     blip({ freq: 190, end: 95, dur: 0.08, vol: 0.07, type: 'sine' }); },
-  scatter:  () => { sample('large', { vol: 0.18, rate: 0.72 });
-                    noiseBurst({ dur: 0.18, vol: 0.12, low: 90, high: 2300 });
-                    blip({ freq: 180, end: 52, dur: 0.24, vol: 0.19, type: 'sawtooth' });
-                    blip({ freq: 1250, end: 720, dur: 0.045, vol: 0.07, delay: 0.02 }); },
-  pulsar:   () => { sample('small', { vol: 0.085, rate: 1.24 });
-                    noiseBurst({ dur: 0.032, vol: 0.03, low: 800, high: 6500 });
-                    blip({ freq: 1450, end: 620, dur: 0.055, vol: 0.075 }); },
-  zooka:    () => { sample('large', { vol: 0.2, rate: 0.62 });
-                    noiseBurst({ dur: 0.28, vol: 0.14, low: 45, high: 900 });
-                    blip({ freq: 170, end: 38, dur: 0.38, vol: 0.22, type: 'sawtooth' }); },
-  hyper:    () => { sample('large', { vol: 0.15, rate: 1.12 });
-                    noiseBurst({ dur: 0.12, vol: 0.075, low: 700, high: 7200 });
-                    blip({ freq: 2100, end: 180, dur: 0.24, vol: 0.14, type: 'sawtooth' }); },
-  whomp:    () => { sample('explosion', { vol: 0.19, rate: 0.78 });
+  scatter:  () => { snap(1680, .18); snap(2690, .11, .08);
+                    blip({ freq: 180, end: 52, dur: 0.18, vol: 0.19, type: 'triangle' }); },
+  pulsar:   () => { snap(2950, .11);
+                    blip({ freq: 1250, end: 270, dur: 0.055, vol: 0.085, type: 'triangle' }); },
+  zooka:    () => { snap(1480, .19);
+                    blip({ freq: 230, end: 38, dur: 0.26, vol: 0.22, type: 'triangle' }); },
+  hyper:    () => { snap(3160, .16);
+                    blip({ freq: 2100, end: 180, dur: 0.15, vol: 0.14, type: 'triangle' }); },
+  bolt:     () => { snap(2750, .17); snap(3430, .08, .045);
+                    blip({ freq: 690, end: 105, dur: .16, vol: .15, type: 'triangle' }); },
+  arcstrike:() => { snap(3300, .16); snap(1820, .12, .021); snap(3920, .075, .048);
+                    blip({ freq: 350, end: 72, dur: .135, vol: .19, type: 'sine' }); },
+  whomp:    () => { snap(1580, .19); snap(820, .16, .052);
                     blip({ freq: 120, end: 40, dur: 0.35, vol: 0.28, type: 'sine' });
                     blip({ freq: 300, end: 80, dur: 0.15, vol: 0.15, type: 'square' }); },
-  disc:     () => { sample('retro', { vol: 0.12, rate: 1.08 });
+  disc:     () => { snap(2140, .14);
                     blip({ freq: 1100, end: 1600, dur: 0.12, vol: 0.07, type: 'triangle' }); },
-  footstep: () => { noiseBurst({ dur: 0.075, vol: 0.045 + Math.random() * 0.018, low: 80, high: 900 });
+  impact:   () => { snap(1630, .13); snap(370, .12, .008); },
+  ricochet: () => { snap(3120, .12); snap(1940, .09, .027); },
+  footstep: () => { snap(650 + Math.random()*90, .04);
                     blip({ freq: 105 + Math.random() * 24, end: 58, dur: 0.09, vol: 0.045, type: 'sine' }); },
   splashstep: () => sample('splashstep', { vol: 0.2, rate: 1, alternate: true }),
   gasp:     () => airGasp(),
-  land:     () => { noiseBurst({ dur: 0.16, vol: 0.1, low: 55, high: 1200 });
+  land:     () => { snap(490, .085); snap(630, .052, .032);
                     blip({ freq: 92, end: 38, dur: 0.18, vol: 0.11, type: 'sine' }); },
   equip:    () => { blip({ freq: 720, end: 480, dur: 0.045, vol: 0.045, type: 'square' });
                     blip({ freq: 260, end: 190, dur: 0.075, vol: 0.045, type: 'triangle', delay: 0.035 }); },
@@ -278,12 +521,12 @@ const SFX = {
                     blip({ freq: 95, end: 70, dur: 0.06, vol: 0.04, type: 'triangle', delay: 0.035 }); },
   coin:     () => { blip({ freq: 990, dur: 0.07, vol: 0.14, type: 'square' });
                     blip({ freq: 1320, dur: 0.18, vol: 0.14, type: 'square', delay: 0.07 }); },
-  hit:      () => { sample('impact', { vol: 0.095, rate: 1.35 });
+  hit:      () => {
                     blip({ freq: 1400, end: 1000, dur: 0.05, vol: 0.07, type: 'triangle' }); },
   hurt:     () => blip({ freq: 200, end: 90, dur: 0.18, vol: 0.2, type: 'sawtooth' }),
   chomp:    () => sample('chomp', { vol: 1.275, rate: 1 }),
   gatorhit: () => { sample('impact', { vol: 0.13, rate: 0.72 });
-                    noiseBurst({ dur: 0.11, vol: 0.09, low: 70, high: 1600 });
+                    snap(850, .09);
                     blip({ freq: 120, end: 55, dur: 0.16, vol: 0.14, type: 'sawtooth' }); },
   jump:     () => blip({ freq: 300, end: 500, dur: 0.1, vol: 0.06, type: 'triangle' }),
   boing:    () => blip({ freq: 180, end: 700, dur: 0.25, vol: 0.16, type: 'triangle' }),
@@ -294,12 +537,12 @@ const SFX = {
   star:     () => { for (let i = 0; i < 4; i++) blip({ freq: 700 + i * 200, dur: 0.09, vol: 0.12, type: 'triangle', delay: i * 0.06 }); },
   powerup:  () => { for (let i = 0; i < 5; i++) blip({ freq: 400 + i * 180, dur: 0.12, vol: 0.14, type: 'square', delay: i * 0.08 }); },
   portal:   () => {
-    noiseBurst({ dur: 0.34, vol: 0.105, low: 240, high: 4200 });
+    snap(1560, .125);
     blip({ freq: 180, end: 1180, dur: 0.28, vol: 0.15, type: 'sine' });
     blip({ freq: 1320, end: 210, dur: 0.38, vol: 0.12, type: 'triangle', delay: 0.08 });
   },
   kill:     () => { blip({ freq: 500, end: 800, dur: 0.1, vol: 0.14 }); blip({ freq: 800, end: 1100, dur: 0.12, vol: 0.14, delay: 0.09 }); },
-  death:    () => blip({ freq: 400, end: 60, dur: 0.5, vol: 0.2, type: 'sawtooth' }),
+  death:    () => blip({ freq: 400, end: 60, dur: 0.48, vol: 0.17, type: 'triangle' }),
   siren:    () => {
     for (let i = 0; i < 4; i++) {
       blip({ freq: i % 2 ? 510 : 340, end: i % 2 ? 340 : 510, dur: 0.72,
@@ -307,17 +550,17 @@ const SFX = {
     }
   },
   wave:     () => {
-    noiseBurst({ dur: 0.9, vol: 0.2, low: 45, high: 2100 });
+    waveBreak();
     blip({ freq: 82, end: 34, dur: 0.78, vol: 0.18, type: 'sine' });
   },
-  explode:  () => { sample('explosion', { vol: 0.22, rate: 0.82 });
-                    blip({ freq: 150, end: 30, dur: 0.4, vol: 0.25, type: 'sawtooth' });
-                    blip({ freq: 90, end: 25, dur: 0.5, vol: 0.2, type: 'square', delay: 0.03 }); },
+  explode:  () => { sample('explosion', { vol: 0.33, rate: 0.84 });
+                    blip({ freq: 150, end: 30, dur: 0.4, vol: 0.24, type: 'sine' });
+                    blip({ freq: 90, end: 25, dur: 0.5, vol: 0.12, type: 'triangle', delay: 0.03 }); },
   thunder:  () => thunder(),
 };
 
 function noiseBuffer(a, seconds = 2) {
-  const key = `${a.sampleRate}:${seconds.toFixed(2)}`;
+  const key = seconds;
   if (noiseBuffers.has(key)) return noiseBuffers.get(key);
   const buffer = a.createBuffer(1, Math.floor(a.sampleRate * seconds), a.sampleRate);
   const data = buffer.getChannelData(0);
@@ -337,10 +580,11 @@ function thunder() {
     lp.frequency.setValueAtTime(520, t);
     lp.frequency.exponentialRampToValueAtTime(70, t + 1.55);
     const g = a.createGain();
-    g.gain.setValueAtTime(0.001 * _mult, t);
-    g.gain.exponentialRampToValueAtTime(0.26 * _mult, t + 0.045);
-    g.gain.exponentialRampToValueAtTime(0.018 * _mult, t + 1.65);
-    noise.connect(lp).connect(g).connect(bus(a));
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.exponentialRampToValueAtTime(0.26, t + 0.045);
+    g.gain.exponentialRampToValueAtTime(0.018, t + 1.65);
+    noise.connect(lp).connect(g);
+    connectOutput(g);
     noise.start(t);
     noise.stop(t + 1.75);
 
@@ -350,7 +594,8 @@ function thunder() {
 }
 
 export function setRainAmbience(level = 0) {
-  const target = Math.max(0, Math.min(1, Number(level) || 0));
+  const target = clamp(level);
+  if ((!rainAmbience && !target) || rainAmbience?.target === target) return;
   try {
     const a = ac();
     if (!rainAmbience) {
@@ -362,16 +607,17 @@ export function setRainAmbience(level = 0) {
       hp.frequency.value = 650;
       const lp = a.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.value = 5200;
+      lp.frequency.value = 3200;
       const gain = a.createGain();
       gain.gain.value = 0.001;
-      source.connect(hp).connect(lp).connect(gain).connect(bus(a));
+      source.connect(hp).connect(lp).connect(gain).connect(mixer.bedGain);
       source.start();
       rainAmbience = { gain };
     }
+    rainAmbience.target = target;
     const now = a.currentTime;
     rainAmbience.gain.gain.cancelScheduledValues(now);
-    rainAmbience.gain.gain.setTargetAtTime(0.06 * target, now, 0.25);
+    rainAmbience.gain.gain.setTargetAtTime(0.036 * target, now, 0.25);
   } catch { /* audio blocked — fine */ }
 }
 
@@ -391,9 +637,9 @@ export function setJetpackThrust(active = false) {
       const hp = a.createBiquadFilter();
       hp.type = 'highpass'; hp.frequency.value = 75;
       const lp = a.createBiquadFilter();
-      lp.type = 'lowpass'; lp.frequency.value = 1250; lp.Q.value = 0.65;
+      lp.type = 'lowpass'; lp.frequency.value = 900; lp.Q.value = 0.65;
       const exhaustGain = a.createGain();
-      exhaustGain.gain.value = 0.82;
+      exhaustGain.gain.value = 0.4;
 
       const turbine = a.createOscillator();
       turbine.type = 'sawtooth';
@@ -411,7 +657,7 @@ export function setJetpackThrust(active = false) {
       gain.gain.value = 0.001;
       exhaust.connect(hp).connect(lp).connect(exhaustGain).connect(gain);
       turbine.connect(turbineGain).connect(gain);
-      gain.connect(bus(a));
+      gain.connect(bus());
       exhaust.start(); turbine.start(); flutter.start();
       jetpackAmbience = { gain, active: false };
     }
@@ -427,9 +673,7 @@ export function setJetpackThrust(active = false) {
   } catch { /* audio blocked — fine */ }
 }
 
-// Three-second Whomper charge: a rising oscillator stack plus filtered noise.
-// The returned stop function lets trigger release, weapon swaps, and deaths
-// cut the riser immediately instead of leaving an orphaned sound behind.
+// The Whomper's ratchet speeds up as the spring loads.
 export function startWhomperWarmup(at = null, duration = 3, startProgress = 0) {
   try {
     const a = ac();
@@ -443,13 +687,10 @@ export function startWhomperWarmup(at = null, duration = 3, startProgress = 0) {
     output.gain.exponentialRampToValueAtTime(0.115, t + riseTime * 0.94);
     output.gain.exponentialRampToValueAtTime(0.001, t + riseTime + 0.08);
 
-    const previousAt = _sourceAt;
-    _sourceAt = at;
-    connectOutput(a, output);
-    _sourceAt = previousAt;
+    output.connect(spatial(at));
 
     const low = a.createOscillator();
-    low.type = 'sawtooth';
+    low.type = 'triangle';
     low.frequency.setValueAtTime(ramped(82, 720), t);
     low.frequency.exponentialRampToValueAtTime(720, t + riseTime);
     const lowGain = a.createGain();
@@ -464,20 +705,24 @@ export function startWhomperWarmup(at = null, duration = 3, startProgress = 0) {
     highGain.gain.value = 0.24;
     high.connect(highGain).connect(output);
 
-    const noise = a.createBufferSource();
-    noise.buffer = noiseBuffer(a, riseTime + 0.2);
-    const filter = a.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.Q.value = 1.4;
-    filter.frequency.setValueAtTime(ramped(240, 3100), t);
-    filter.frequency.exponentialRampToValueAtTime(3100, t + riseTime);
-    const noiseGain = a.createGain();
-    noiseGain.gain.value = 0.28;
-    noise.connect(filter).connect(noiseGain).connect(output);
-
-    low.start(t); high.start(t); noise.start(t);
+    const pawl = a.createOscillator();
+    pawl.type = 'triangle';
+    const click = a.createGain();
+    click.gain.value = 0;
+    pawl.connect(click).connect(output);
+    for (let dt = .045; dt < riseTime; ) {
+      const tension = progress + (1 - progress) * dt / riseTime;
+      const when = t + dt;
+      pawl.frequency.setValueAtTime(1530 + 880 * tension, when);
+      pawl.frequency.exponentialRampToValueAtTime(420, when + .023);
+      click.gain.setValueAtTime(0, when);
+      click.gain.linearRampToValueAtTime(1, when + .001);
+      click.gain.exponentialRampToValueAtTime(.001, when + .029);
+      dt += .305 - .232 * tension;
+    }
+    low.start(t); high.start(t); pawl.start(t);
     const naturalStop = t + riseTime + 0.12;
-    low.stop(naturalStop); high.stop(naturalStop); noise.stop(naturalStop);
+    low.stop(naturalStop); high.stop(naturalStop); pawl.stop(naturalStop);
 
     let stopped = false;
     return () => {
@@ -489,7 +734,7 @@ export function startWhomperWarmup(at = null, duration = 3, startProgress = 0) {
         output.gain.setTargetAtTime(0.001, now, 0.025);
         low.stop(now + 0.09);
         high.stop(now + 0.09);
-        noise.stop(now + 0.09);
+        pawl.stop(now + 0.09);
       } catch { /* source already ended */ }
     };
   } catch {
@@ -497,17 +742,24 @@ export function startWhomperWarmup(at = null, duration = 3, startProgress = 0) {
   }
 }
 
+
+const FALLBACK = { shoe: 'footstep', grit: 'footstep', hoof: 'footstep',
+  parasite: 'hyper', loophole: 'zooka', refractor: 'hyper', pin: 'boing', tap: 'dry' };
+
 export function sfx(name, at = null) {
+  if (!masterVolume || !effectsVolume || !ctx || ctx.state !== 'running') return;
   if (at) {
-    const dx = at.x - _listener.x, dy = at.y - _listener.y, dz = at.z - _listener.z;
-    const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    if (dist > 90) return;                    // out of earshot
-    _mult = 1 / (1 + dist * 0.07);            // gentle rolloff
-  } else {
-    _mult = 1;
+    const d = distanceSq(at);
+    if (!Number.isFinite(d) || d > 90 * 90 || (activeSpatial >= 12 && d > 15 * 15) ||
+      (d > 32 * 32 && (name === 'impact' || name === 'ricochet')) || activeSpatial >= 20) return;
   }
-  _sourceAt = at;
-  (SFX[name] || (() => {}))();
-  _sourceAt = null;
-  _mult = 1;
+  try {
+    if (MIX[name] && playClip(name, at, MIX[name], 1)) return;
+    const fn = SFX[FALLBACK[name] || name];
+    if (fn) {
+      output = spatial(at);
+      fn();
+    }
+  } catch { /* A suspended audio device must not interrupt play. */ }
+  finally { output = null; }
 }

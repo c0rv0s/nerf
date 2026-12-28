@@ -1,12 +1,16 @@
 // Spinning/bobbing pickup items: weapons, ammo, health, traversal gear,
 // hidden stars, and the gold/silver Nerf medal powerups.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { WEAPONS, buildBlaster } from './weapons.js';
+import { Parts } from './toy-parts.js';
+import { keepModel } from './render-resources.js';
 import { aiTex } from './maps.js';
 
 const RESPAWN = { weapon: 18, ammo: 14, health: 16, shield: 40, star: 45, gold: 60, silver: 50, speed: 45, djump: 45, jetpack: 60, grapple: 60, 'dual-blaster': 15 };
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 const weaponPickupModels = {};
+const pickupModels = new Map();
 const temporaryPickupModels = {};
 
 function weaponPickupModel(id) {
@@ -47,7 +51,7 @@ function rememberTemporaryPickupModel(def, source = null) {
     // Temporary drops are short-lived and can appear during combat. Reuse all
     // geometry/materials, and never let a new drop change the scene light
     // count: that would force every lit Olympus material to recompile.
-    const model = source ? source.clone(true) : makeMesh(def);
+    const model = source ? source.clone(true) : pickupModel(def);
     removePointLights(model);
     temporaryPickupModels[key] = model;
   }
@@ -89,6 +93,90 @@ function pointBadge(amount) {
   return _badgeTex[amount];
 }
 
+function pickupModel(def) {
+  const key = temporaryPickupKey(def);
+  if (!pickupModels.has(key)) {
+    const model = makeMesh(def);
+    const buckets = new Map();
+    for (const part of model.children) {
+      if (!part.isMesh || part.children.length) continue;
+      if (!buckets.has(part.material)) buckets.set(part.material, []);
+      buckets.get(part.material).push(part);
+    }
+    for (const [material, parts] of buckets) {
+      if (parts.length < 2) continue;
+      const geometry = mergeGeometries(parts.map(part => {
+        part.updateMatrix();
+        const g = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry;
+        return g.applyMatrix4(part.matrix);
+      }), false);
+      model.remove(...parts);
+      model.add(new THREE.Mesh(geometry, material));
+    }
+    pickupModels.set(key, keepModel(model));
+  }
+  return pickupModels.get(key).clone(true);
+}
+
+// Baked highlights keep the icons legible in both sun and shadow.
+const supplyPaint = new THREE.MeshBasicMaterial({ vertexColors: true });
+function supply(def) {
+  const p = new Parts();
+  const ink = 0x0c1335, white = 0xfafaff, orange = 0xff570e;
+  if (def.kind === 'ammo') {
+    const paint = WEAPONS[def.weapon].color;
+    p.box(ink, 0, -.107, 0, .85, .44, .41);
+    p.box(paint, 0, -.14, 0, .88, .26, .434);
+    p.box(ink, 0, -.14, 0, .49, .215, .45);
+    for (const i of [-1, 0, 1]) p.box(white, i * .121, -.14, 0, .065, .155, .47, 0, -.29);
+    for (const sign of [-1, 1]) {
+      p.box(paint, sign * .413, .074, 0, .106, .19, .438);
+      p.box(white, sign * .413, .017, 0, .108, .054, .45);
+    }
+    for (const x of [-.255, -.085, .085, .255]) {
+      p.link(paint, [x, .1, 0], [x, .286, 0], .075, .075, 7);
+      p.link(orange, [x, .286, 0], [x, .383, 0], .081, .072, 7);
+    }
+  } else if (def.kind === 'health') {
+    const red = 0xff2457;
+    p.box(ink, 0, -.032, 0, .98, .714, .55);
+    p.box(white, 0, -.026, 0, .85, .674, .625);
+    p.box(red, 0, .466, 0, .45, .087, .15);
+    for (const s of [-1, 1]) {
+      p.box(red, .186 * s, .385, 0, .084, .152, .148);
+      p.box(red, .47 * s, -.032, 0, .064, .277, .583);
+    }
+    p.box(red, 0, -.026, 0, .189, .532, .697);
+    p.box(red, 0, -.026, 0, .529, .188, .697);
+  } else if (def.kind === 'shield') {
+    for (const [r, c, depth] of [[.591, 0x33e6ff, .18], [.49, ink, .218], [.419, 0x116bde, .24]]) {
+      p.tube(c, 0, 0, 0, r, r, depth, 6);
+    }
+    for (const s of [-1, 1]) {
+      p.box(white, s * .113, -.062, 0, .29, .114, .27, 0, s * .513);
+      p.box(white, s * .202, .049, 0, .089, .228, .27);
+    }
+    p.box(white, 0, .202, 0, .48, .088, .27);
+  } else {
+    const color = def.kind === 'speed' ? 0x73ff3b : 0x32eaff;
+    for (const y of [-.231, .187]) for (const s of [-1, 1]) {
+      p.box(ink, s * .19, y, 0, .557, .241, .188, 0, -s * .539);
+      p.box(color, s * .19, y, 0, .483, .165, .22, 0, -s * .539);
+      p.box(white, s * .19, y + .049, 0, .444, .04, .232, 0, -s * .539);
+    }
+  }
+  const geometry = p.geometry();
+  if (def.kind === 'speed') geometry.rotateZ(-Math.PI / 2);
+  const { color, normal } = geometry.attributes;
+  for (let i = 0; i < color.count; ++i) {
+    const light = 1.04 + .53 * normal.getY(i) + .24 * normal.getX(i);
+    color.setXYZ(i, color.getX(i) * light, color.getY(i) * light, color.getZ(i) * light);
+  }
+  const mesh = new THREE.Mesh(geometry, supplyPaint);
+  mesh.name = def.kind + ' pickup';
+  return mesh;
+}
+
 function makeMesh(def) {
   const g = new THREE.Group();
   const glowMat = (color, glow = 0.45) => new THREE.MeshStandardMaterial({
@@ -110,22 +198,8 @@ function makeMesh(def) {
     gun.rotation.y = Math.PI / 2;
     gun.rotation.z = -0.15;
     g.add(gun);
-  } else if (def.kind === 'ammo') {
-    const w = WEAPONS[def.weapon];
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(0.7, 0.5, 0.4),
-      new THREE.MeshStandardMaterial({ color: w.color, roughness: 0.5,
-        emissive: w.color, emissiveIntensity: 0.4, ...aiTex('plastic') }));
-    g.add(body);
-  } else if (def.kind === 'health') {
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 0.8),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 }));
-    g.add(box);
-    for (const rot of [0, Math.PI / 2]) {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.2, 0.85), glowMat(0xe03030, 0.6));
-      bar.rotation.z = rot;
-      g.add(bar);
-    }
+  } else if (['ammo', 'health', 'djump', 'speed', 'shield'].includes(def.kind)) {
+    g.add(supply(def));
   } else if (def.kind === 'points') {
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
       map: pointBadge(def.amount),
@@ -137,27 +211,6 @@ function makeMesh(def) {
     sprite.renderOrder = 30;
     sprite.scale.setScalar(1.7);
     g.add(sprite);
-  } else if (def.kind === 'shield') {
-    const bubble = new THREE.Mesh(new THREE.SphereGeometry(0.6, 14, 10),
-      new THREE.MeshStandardMaterial({ color: 0x7fd0ff, transparent: true, opacity: 0.35,
-        roughness: 0.1, emissive: 0x3aa0e0, emissiveIntensity: 0.5 }));
-    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.28), glowMat(0x7fd0ff, 1.2));
-    g.add(bubble, core);
-  } else if (def.kind === 'djump') {
-    // stacked up-chevrons — jump, then jump again
-    for (const dy of [-0.18, 0.24]) {
-      const c = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.45, 4), glowMat(0x30e0ff, 1.2));
-      c.position.y = dy;
-      g.add(c);
-    }
-  } else if (def.kind === 'speed') {
-    // double chevron — go faster
-    for (const dx of [-0.22, 0.22]) {
-      const c = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.55, 4), glowMat(0x6dff6d, 1.2));
-      c.rotation.z = -Math.PI / 2;
-      c.position.x = dx;
-      g.add(c);
-    }
   } else if (def.kind === 'jetpack') {
     const shell = new THREE.MeshStandardMaterial({
       color: 0x26354b, roughness: 0.34, metalness: 0.58,
@@ -264,12 +317,12 @@ function makeMesh(def) {
         blending: THREE.AdditiveBlending,
       });
       const halo = new THREE.Mesh(new THREE.TorusGeometry(0.94, 0.018, 5, 42), haloMat);
-      const arc = new THREE.Mesh(new THREE.TorusGeometry(1.03, 0.012, 5, 32, Math.PI * 1.35), haloMat.clone());
+      const arc = new THREE.Mesh(new THREE.TorusGeometry(1.03, 0.012, 5, 32, Math.PI * 1.35), haloMat);
       arc.rotation.z = -0.65;
       g.add(halo, arc);
+      const glint = new THREE.MeshBasicMaterial({ color: edgeColor });
       for (const [x, y, s] of [[-0.92, 0.42, .11], [.86, -.5, .085], [.18, .96, .07]]) {
-        const spark = new THREE.Mesh(new THREE.OctahedronGeometry(s, 0),
-          new THREE.MeshBasicMaterial({ color: edgeColor }));
+        const spark = new THREE.Mesh(new THREE.OctahedronGeometry(s, 0), glint);
         spark.position.set(x, y, 0);
         g.add(spark);
       }
@@ -286,7 +339,7 @@ export class PickupManager {
     this.scene = scene;
     this.hooks = hooks;
     this.items = defs.map((def, index) => {
-      const mesh = makeMesh(def);
+      const mesh = pickupModel(def);
       // Existing map pickups seed the transient cache for free. Olympus
       // already contains every meteor reward, so impact-time work is clones.
       rememberTemporaryPickupModel(def, mesh);

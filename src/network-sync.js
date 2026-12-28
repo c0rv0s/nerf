@@ -10,6 +10,33 @@ const DURABLE_WORLD_EVENT_TYPES = new Set([
   "comet-impact",
 ]);
 
+// Ordered feedback and unordered motion can arrive over different transports.
+// Never roll motion back, but let an overtaken elimination play exactly once.
+export class SnapshotOrder {
+  constructor() {
+    this.seen = new Float64Array(96);
+    this.reset();
+  }
+
+  reset() {
+    this.latest = -1;
+    this.seen.fill(-1);
+  }
+
+  accept(seq, events, state = true) {
+    if (!Number.isSafeInteger(seq) || seq < 0 || seq <= this.latest - this.seen.length) return null;
+    const fresh = state && seq > this.latest;
+    if (fresh) this.latest = seq;
+    const slot = seq % this.seen.length;
+    let feedback = [];
+    if (events?.length && this.seen[slot] !== seq) {
+      feedback = fresh ? events : events.filter(e => e?.type !== 'shot');
+      this.seen[slot] = seq;
+    }
+    return fresh || feedback.length ? { fresh, feedback } : null;
+  }
+}
+
 export function advanceNetworkTimer(timer, dt, hz) {
   const interval = 1 / hz;
   const remaining = (Number.isFinite(timer) ? timer : 0) - Math.max(0, dt || 0);

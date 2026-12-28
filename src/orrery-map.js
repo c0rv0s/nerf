@@ -1,4 +1,5 @@
 import { atlasTexture } from './atlas-finishes.js';
+import { SHARED_STARTS } from './map-rules.js';
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { EnvironmentBatch, ribbonSolid } from "./environment-design.js";
@@ -135,6 +136,7 @@ export function buildOrrery(scene, kit) {
     aiTex,
   } = kit;
   const world = newWorld({
+    podiumAnchor: V(-48, .09, 2),
     gravity: 23,
     jumpVel: 9.4,
     playerSpeed: 11.5,
@@ -1042,29 +1044,10 @@ export function buildOrrery(scene, kit) {
     ["star", 14, 10.25, -8, { hidden: true }],
   ])
     pk(world, kind, x, y, z, extra);
-  // Every start has a solid floor, cover nearby, and two exits.
-  for (const p of [
-    [-50, 0.1, 10],
-    [-50, 0.1, -10],
-    [-46, 0.1, 0],
-    [-14, 10.1, -8],
-  ])
-    world.spawns.blue.push(V(...p));
-  for (const p of [
-    [50, 0.1, 10],
-    [50, 0.1, -10],
-    [46, 0.1, 0],
-    [14, 10.1, 8],
-  ])
-    world.spawns.red.push(V(...p));
-  world.spawns.ffa.push(
-    ...world.spawns.blue,
-    ...world.spawns.red,
-    V(10, 0.1, 51),
-    V(-8, 0.1, -52),
-    V(0, 10.1, 44.5),
-    V(0, 10.1, -44.5),
-  );
+  const starts = SHARED_STARTS.orrery.map(p => V(...p));
+  world.spawns.blue.push(...starts.slice(0, 4));
+  world.spawns.red.push(...starts.slice(4, 8));
+  world.spawns.ffa.push(...starts);
   // Static graph connections deliberately do not promise a moving bridge.
   // Bots can fight and collect the whole permanent route network at any phase.
   for (const p of [

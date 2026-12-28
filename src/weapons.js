@@ -1,12 +1,15 @@
+import { RoundRack, aimRound } from './foam.js';
+import { keepModel } from './render-resources.js';
+import { fitBlaster } from './toy-parts.js';
 // Weapon definitions + shared projectile system (used by player and bots).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  hasLOS, pointHitsWorld, rand, rayHitsCylinderShell, rayHitsEllipsoid, rayHitsTriangleMesh,
-  shellInnerNormal,
+  hasLOS, pointHitsWorld, rand, rayHitsBox, rayHitsSphere, rayHitsRamp, rayHitsCylinderShell,
+  rayHitsEllipsoid, rayHitsTriangleMesh, shellInnerNormal,
 } from './engine.js';
 import { aiTex, onTextureReady } from './maps.js';
-import { sfx } from './audio.js';
+import { flyBy, sfx } from './audio.js';
 import { HORSE_HEIGHT_DELTA } from './mount.js';
 import { MAX_PROJECTILE_ADVANCE_SECONDS } from './network-sync.js';
 
@@ -45,7 +48,7 @@ export const WEAPONS = {
                 pellets: 1, ammo: 0, pickupAmmo: 8, color: 0x00f5d4, size: 0.14,
                 bounce: 1, split: 6, childDmg: 16, childSpeed: 105, childBounce: 2, texture: 'parasite',
                 homingRange: 38, homingTurn: 0.58, childHomingRange: 34, childHomingTurn: 0.72,
-                trail: true, sound: 'hyper' },
+                trail: true, sound: 'parasite' },
   loophole:   { name: 'LOOPHOLE',       slot: 5, dmg: 38, rof: 0.72, speed: 34, spread: 0.006,
                 pellets: 1, ammo: 0, pickupAmmo: 6, color: 0x79ff16, size: 0.52,
                 splash: 6.2, splashDmg: 38, gravity: true, trail: true, glowingProjectile: true,
@@ -53,16 +56,16 @@ export const WEAPONS = {
                 wallRestitution: 0.82, bounceFriction: 0.985, minBounceSpeed: 2.5,
                 projectileLife: 8, explodeOnExpiry: true,
                 explosionColor: 0x9dff24, remoteBounce: true,
-                secretMapOnly: true, texture: 'infinite-bloom-surface', sound: 'zooka' },
+                secretMapOnly: true, texture: 'infinite-bloom-surface', sound: 'loophole' },
   refractor:  { name: 'REFRACTOR',     slot: 9, dmg: 22, rof: 0.5, speed: 0,   spread: 0,
                 pellets: 1, ammo: 0, pickupAmmo: 5, color: 0xff4ff7, size: 0.09,
                 beam: true, beamBounces: 8, beamRange: 130, beamLife: 2.8, beamRetract: 0.9,
-                beamDamageInterval: 0.4, secretMapOnly: true, texture: 'refractor', sound: 'hyper' },
+                beamDamageInterval: 0.4, secretMapOnly: true, texture: 'refractor', sound: 'refractor' },
   thunderbolt:{ name: 'THUNDERBOLT',    slot: 9, dmg: 46, rof: 0.62, speed: 165, spread: 0.002,
                 pellets: 1, ammo: 0, pickupAmmo: 4, color: 0xffd43b, size: 0.18,
                 lightning: true, chainRange: 17, chainCount: 3, chainDmg: 27,
                 homingRange: 38, homingTurn: 0.58,
-                trail: true, secretMapOnly: true, texture: 'power-gold', sound: 'thunder' },
+                trail: true, secretMapOnly: true, texture: 'power-gold', sound: 'bolt' },
 };
 
 // Presentation-only weapon character. These values never change damage, spread,
@@ -91,8 +94,7 @@ export function nextLoadedWeaponAfter(currentId, owned = {}, ammo = {}) {
 }
 
 /* ---------------- procedural blaster models ----------------
-   Distinct Nerf-style silhouettes per weapon, merged into 2 draw calls each
-   (plastic shell with baked vertex colors + one emissive "energy" mesh). */
+   Distant models use two draws. Held models add molded details. */
 const _blasterMats = {};
 const _blasterModels = {};
 // Models cloned before the texture loads already share this material.
@@ -304,14 +306,14 @@ function createBlasterModel(id) {
 
   const { body, energy } = blasterMats(w.color, w.texture);
   const g = new THREE.Group();
-  const shellMesh = new THREE.Mesh(mergeGeometries(geos.map(x => x.toNonIndexed()), false), body);
+  const shellMesh = new THREE.Mesh(mergeGeometries(geos.map(x => x.index ? x.toNonIndexed() : x), false), body);
   // Keep live Three.js objects out of userData. Object3D.clone() serializes
   // userData, so storing a Material here prevented recursive arena copies from
   // cloning the real held-weapon hierarchy safely.
   shellMesh._baseMaterial = body;
   shellMesh.castShadow = true;
   g.add(shellMesh);
-  if (glow.length) g.add(new THREE.Mesh(mergeGeometries(glow.map(x => x.toNonIndexed()), false), energy));
+  if (glow.length) g.add(new THREE.Mesh(mergeGeometries(glow.map(x => x.index ? x.toNonIndexed() : x), false), energy));
   if (id === 'whomper') {
     const core = new THREE.Mesh(
       new THREE.SphereGeometry(1, 14, 10),
@@ -340,9 +342,10 @@ function createBlasterModel(id) {
   return g;
 }
 
-export function buildBlaster(id) {
-  const source = _blasterModels[id] ||= createBlasterModel(id);
+export function buildBlaster(id, detailed = false) {
+  const source = _blasterModels[id] ||= keepModel(createBlasterModel(id));
   const clone = source.clone(true);
+  if (detailed) fitBlaster(clone, id, WEAPONS[id].color);
   if (source.children[0]?._baseMaterial) {
     clone.children[0]._baseMaterial = source.children[0]._baseMaterial;
   }
@@ -415,8 +418,7 @@ export class ProjectileSystem {
     this.freeLightningArcs = [];
     this.nextShotId = 1;
     this.nextBeamId = 1;
-    this.geoBall = new THREE.SphereGeometry(1, 8, 6);
-    this.mats = {};
+    this.rounds = new RoundRack();
     this.beamMats = {};
     this._beamDirection = new THREE.Vector3();
     this._beamStart = new THREE.Vector3();
@@ -448,25 +450,6 @@ export class ProjectileSystem {
     return { id: this.nextShotId++, owner, weaponId: Object.keys(WEAPONS).find(id => WEAPONS[id] === weapon), kills: 0 };
   }
 
-  matFor(color, glowing = false) {
-    const key = `${color}:${glowing ? 'glow' : 'plain'}`;
-    if (!this.mats[key]) {
-      this.mats[key] = new THREE.MeshBasicMaterial({ color, toneMapped: !glowing });
-    }
-    return this.mats[key];
-  }
-
-  projectileAuraMatFor(color) {
-    const key = `${color}:aura`;
-    if (!this.mats[key]) {
-      this.mats[key] = new THREE.MeshBasicMaterial({
-        color, transparent: true, opacity: 0.24, depthWrite: false,
-        blending: THREE.AdditiveBlending, toneMapped: false,
-      });
-    }
-    return this.mats[key];
-  }
-
   beamMatFor(color, alpha = 0.68) {
     const key = `${color}:${alpha}`;
     if (!this.beamMats[key]) {
@@ -475,54 +458,6 @@ export class ProjectileSystem {
       });
     }
     return this.beamMats[key];
-  }
-
-  rayBox(origin, dir, box, maxDist) {
-    let tmin = -Infinity, tmax = Infinity;
-    const nmin = new THREE.Vector3();
-    const nmax = new THREE.Vector3();
-    const axes = [
-      ['x', new THREE.Vector3(-1, 0, 0), new THREE.Vector3(1, 0, 0)],
-      ['y', new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 1, 0)],
-      ['z', new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0, 1)],
-    ];
-    for (const [axis, lowNormal, highNormal] of axes) {
-      const o = origin[axis], d = dir[axis], mn = box.min[axis], mx = box.max[axis];
-      if (Math.abs(d) < 1e-6) {
-        if (o < mn || o > mx) return null;
-        continue;
-      }
-      let t1 = (mn - o) / d, t2 = (mx - o) / d;
-      let n1 = lowNormal, n2 = highNormal;
-      if (t1 > t2) {
-        [t1, t2] = [t2, t1];
-        [n1, n2] = [n2, n1];
-      }
-      if (t1 > tmin) { tmin = t1; nmin.copy(n1); }
-      if (t2 < tmax) { tmax = t2; nmax.copy(n2); }
-      if (tmin > tmax) return null;
-    }
-    const t = tmin > 0.03 ? tmin : tmax;
-    if (t <= 0.03 || t > maxDist) return null;
-    return { t, normal: (tmin > 0.03 ? nmin : nmax).clone() };
-  }
-
-  raySphere(origin, dir, sphere, maxDist) {
-    // All rayWorld callers pass a normalized direction. Solve the quadratic
-    // in its reduced form and choose the exit root when a shot begins inside
-    // a sphere, matching rayBox's inside-solid behaviour.
-    const offset = origin.clone().sub(sphere.center);
-    const projected = offset.dot(dir);
-    const discriminant = projected * projected
-      - (offset.lengthSq() - sphere.radius * sphere.radius);
-    if (discriminant < 0) return null;
-    const root = Math.sqrt(discriminant);
-    const near = -projected - root;
-    const far = -projected + root;
-    const t = near > 0.03 ? near : far;
-    if (t <= 0.03 || t > maxDist) return null;
-    const point = origin.clone().addScaledVector(dir, t);
-    return { t, normal: point.sub(sphere.center).normalize() };
   }
 
   rayShell(origin, dir, box, maxDist) {
@@ -541,21 +476,26 @@ export class ProjectileSystem {
       const v = origin[other] + dir[other] * t;
       if (v < box.min[other] - 0.03 || v > box.max[other] + 0.03) return null;
     }
-    return { t, normal: normal.clone() };
+    return { t, normal };
   }
 
   rayWorld(origin, dir, maxDist) {
     let best = null;
     for (const c of this.world.colliders || []) {
       let hit = null;
+      const limit = best?.t ?? maxDist;
       if (c.type === 'box') hit = c.shell
-        ? this.rayShell(origin, dir, c, maxDist)
-        : this.rayBox(origin, dir, c, maxDist);
-      else if (c.type === 'sphere') hit = this.raySphere(origin, dir, c, maxDist);
-      else if (c.type === 'ellipsoid') hit = rayHitsEllipsoid(origin, dir, c, maxDist);
-      else if (c.type === 'triangleMesh') hit = rayHitsTriangleMesh(origin, dir, c, maxDist);
-      else if (c.type === 'cylinderShell') hit = rayHitsCylinderShell(origin, dir, c, maxDist);
+        ? this.rayShell(origin, dir, c, limit)
+        : rayHitsBox(origin, dir, c, limit);
+      else if (c.type === 'sphere') hit = rayHitsSphere(origin, dir, c, limit);
+      else if (c.type === 'ellipsoid') hit = rayHitsEllipsoid(origin, dir, c, limit);
+      else if (c.type === 'triangleMesh') hit = rayHitsTriangleMesh(origin, dir, c, limit);
+      else if (c.type === 'cylinderShell') hit = rayHitsCylinderShell(origin, dir, c, limit);
       if (hit && (!best || hit.t < best.t)) best = hit;
+    }
+    for (const ramp of this.world.ramps) {
+      const hit = rayHitsRamp(origin,dir,ramp,best?.t ?? maxDist);
+      if (hit) best = hit;
     }
     return best;
   }
@@ -792,22 +732,11 @@ export class ProjectileSystem {
   }
 
   spawnProjectile(owner, origin, dir, weapon, opts = {}) {
-    const mesh = new THREE.Mesh(this.geoBall, this.matFor(weapon.color, weapon.glowingProjectile));
-    if (weapon.glowingProjectile) {
-      const aura = new THREE.Mesh(this.geoBall, this.projectileAuraMatFor(weapon.color));
-      aura.scale.setScalar(1.5);
-      mesh.add(aura);
-    }
-    if (weapon.disc) mesh.scale.set(weapon.size * 1.5, weapon.size * 0.35, weapon.size * 1.5);
-    else if (weapon.lightning) {
-      mesh.scale.set(weapon.size * 0.72, weapon.size * 0.72, weapon.size * 4.2);
-      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir.clone().normalize());
-    }
-    else mesh.scale.setScalar(opts.size ?? weapon.size);
+    const mesh = this.rounds.take(weapon, opts.size ?? weapon.size, dir);
     mesh.position.copy(origin);
     this.scene.add(mesh);
     const projectile = {
-      mesh, owner, weapon,
+      mesh, owner, weapon, muzzleOffset:opts.offset,
       pos: origin.clone(),
       vel: dir.clone().multiplyScalar(opts.speed ?? weapon.speed),
       life: opts.life ?? weapon.projectileLife ?? 4,
@@ -836,14 +765,16 @@ export class ProjectileSystem {
     // the first movement substep, otherwise the projectile can begin stranded
     // in a non-physical visual copy and never cross a boundary.
     if (this.world.prepareProjectile?.(projectile) === false) {
-      this.scene.remove(mesh);
+      this.rounds.put(mesh);
       return;
     }
     mesh.position.copy(projectile.pos);
+    if (opts.offset) mesh.position.add(opts.offset);
     this.projectiles.push(projectile);
   }
 
-  fire(owner, origin, dir, weaponId) {
+  fire(owner, origin, dir, weaponId, offset) {
+    if (!owner.isPlayer) owner.lastVisualShot = performance.now();
     const w = WEAPONS[weaponId];
     const shotGroup = this.makeShotGroup(owner, w);
     if (w.beam) {
@@ -857,7 +788,7 @@ export class ProjectileSystem {
       d.y += rand(-w.spread, w.spread);
       d.z += rand(-w.spread, w.spread);
       d.normalize();
-      this.spawnProjectile(owner, origin, d, w, { shotGroup });
+      this.spawnProjectile(owner, origin, d, w, { shotGroup, offset });
     }
     // muzzle flash only for other shooters — your own fills the screen
     if (!owner.isPlayer) this.fx.spawnPuff(origin, w.color, 0.3);
@@ -899,7 +830,7 @@ export class ProjectileSystem {
   dischargeThunderbolt(p, primary, characters) {
     if (p.discharged) return;
     p.discharged = true;
-    sfx('thunder', p.pos);
+    sfx('arcstrike', p.pos);
     this.fx.spawnPuff(p.pos, p.weapon.color, 2.5);
     let origin = p.pos.clone();
     let chainDistance = p.travelDistance;
@@ -1256,7 +1187,8 @@ export class ProjectileSystem {
       const maxStepDistance = Number.isFinite(requestedStepDistance) && requestedStepDistance > 0
         ? Math.min(0.5, requestedStepDistance)
         : 0.5;
-      const stepDt = speed > 1e-6 ? Math.min(remainingDt, maxStepDistance / speed) : remainingDt;
+      const limit = p.muzzleOffset && p.travelDistance < 1.2 ? Math.min(.1,maxStepDistance) : maxStepDistance;
+      const stepDt = speed > 1e-6 ? Math.min(remainingDt, limit / speed) : remainingDt;
       remainingDt -= stepDt;
       step.copy(p.vel).multiplyScalar(stepDt);
       p.travelDistance += step.length();
@@ -1287,6 +1219,7 @@ export class ProjectileSystem {
             shotGroup: p.shotGroup,
             headshot: hit.headshot,
             shotDistance: p.travelDistance,
+            bounces: p.bounced,
           });
           if (p.weapon.lightning) p.chainPrimary = ch;
           this.fx.spawnPuff(p.pos, p.currentColor || p.weapon.color, 0.6 * Math.sqrt(p.recursionScale || 1));
@@ -1301,6 +1234,7 @@ export class ProjectileSystem {
           break;
         }
       }
+      if (!dead && !p.directTarget) flyBy(p);
       // Map-specific shootables (comets and score posters) use the same
       // sub-stepped collision path as characters, so Hyperstrike and other
       // fast rounds cannot tunnel through them between frames.
@@ -1323,8 +1257,10 @@ export class ProjectileSystem {
           // near-elastic ricochet; Loophole uses a lower vertical response
           // and preserves planar speed so its orb skips along the ground.
           applyProjectileBounce(p, prev, step, probe, this.world);
+          if (p.vel.lengthSq() > 36) sfx('ricochet', p.pos);
           this.fx.spawnPuff(p.pos, p.currentColor || p.weapon.color, 0.3);
         } else {
+          if (!p.weapon.splash) sfx('impact', p.pos);
           dead = true;
         }
       }
@@ -1335,11 +1271,16 @@ export class ProjectileSystem {
       if (p.weapon.lightning && p.life > 0) this.dischargeThunderbolt(p, p.chainPrimary, characters);
       if (p.weapon.splash && (p.life > 0 || p.weapon.explodeOnExpiry)) this.explode(p);
       else if (p.life > 0) this.fx.spawnPuff(p.pos, p.currentColor || p.weapon.color, 0.5);
-      this.scene.remove(p.mesh);
+      this.rounds.put(p.mesh);
       this.projectiles.splice(pi, 1);
       return;
     }
     p.mesh.position.copy(p.pos);
+    if (p.muzzleOffset) {
+      if (p.bounced || p.travelDistance >= 5 || (p.recursionScale || 1) !== 1) p.muzzleOffset = null;
+      else p.mesh.position.addScaledVector(p.muzzleOffset,(1-p.travelDistance/5)**2);
+    }
+    aimRound(p.mesh, p.vel, p.weapon, p.life);
   }
 
   explode(p) {
@@ -1403,100 +1344,7 @@ export class ProjectileSystem {
     this.lightningArcs.length = 0;
     this.freeLightningArcs.length = 0;
     this.lightningArcPool.length = 0;
-  }
-}
-
-// Simple expanding-fading puff effects. These happen on almost every shot,
-// impact, trail tick, and damage event, so keep a bounded set of meshes and
-// materials alive instead of allocating and collecting them during a fight.
-export class FXPool {
-  constructor(scene, capacity = 72) {
-    this.scene = scene;
-    this.puffs = [];
-    this.free = [];
-    this.geo = new THREE.SphereGeometry(1, 8, 6);
-    this.ringGeo = new THREE.TorusGeometry(1, 0.09, 5, 18);
-    for (let i = 0; i < capacity; i++) this.free.push(this.createPuff());
-  }
-  setScene(scene) {
-    if (!scene || scene === this.scene) return;
-    // Release active effects from the previous world before rebinding. The
-    // geometry and materials stay warm and are reused by the next arena.
-    this.clear();
-    this.scene = scene;
-  }
-  createPuff() {
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff, transparent: true, opacity: 0.72, depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const group = new THREE.Group();
-    group.visible = false;
-    const core = new THREE.Mesh(this.geo, coreMat);
-    const ring = new THREE.Mesh(this.ringGeo, ringMat);
-    group.add(core, ring);
-    return { m: group, core, ring, coreMat, ringMat, t: 0, scale: 1 };
-  }
-  acquirePuff() {
-    if (this.free.length) return this.free.pop();
-    // Preserve a stable ceiling even when several rapid-fire effects overlap.
-    // Recycling the oldest puff is visually preferable to a GC spike.
-    const oldest = this.puffs.shift();
-    this.scene.remove(oldest.m);
-    return oldest;
-  }
-  releasePuff(p) {
-    this.scene.remove(p.m);
-    p.m.visible = false;
-    this.free.push(p);
-  }
-  spawnPuff(pos, color, scale = 1) {
-    const p = this.acquirePuff();
-    p.t = 0;
-    p.scale = scale;
-    p.coreMat.color.setHex(color);
-    p.ringMat.color.setHex(color);
-    p.coreMat.opacity = 0.72;
-    p.ringMat.opacity = 0.9;
-    p.ring.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
-    p.m.position.copy(pos);
-    p.m.scale.setScalar(scale * 0.22);
-    p.m.visible = true;
-    this.scene.add(p.m);
-    this.puffs.push(p);
-  }
-  update(dt) {
-    for (let i = this.puffs.length - 1; i >= 0; i--) {
-      const p = this.puffs[i];
-      p.t += dt * 3.5;
-      const ease = 1 - (1 - Math.min(1, p.t)) ** 3;
-      p.m.scale.setScalar(p.scale * (0.22 + ease * 0.9));
-      p.core.scale.setScalar(1 + ease * 0.35);
-      p.ring.scale.setScalar(0.7 + ease * 1.7);
-      p.coreMat.opacity = Math.max(0, 0.72 * (1 - p.t));
-      p.ringMat.opacity = Math.max(0, 0.9 * (1 - p.t) ** 1.5);
-      if (p.t >= 1) {
-        this.puffs.splice(i, 1);
-        this.releasePuff(p);
-      }
-    }
-  }
-  clear() {
-    while (this.puffs.length) this.releasePuff(this.puffs.pop());
-  }
-  dispose() {
-    this.clear();
-    for (const p of this.free) {
-      this.scene.remove(p.m);
-      p.coreMat.dispose();
-      p.ringMat.dispose();
-    }
-    this.free.length = 0;
-    this.geo.dispose();
-    this.ringGeo.dispose();
+    this.rounds.dispose();
+    for (const mat of Object.values(this.beamMats)) mat.dispose();
   }
 }

@@ -7,12 +7,17 @@
     "start": "node server/index.js",
     "dev": "node server/index.js",
     "check": "node tools/check-architecture.mjs && npm test",
-    "test": "node --test"
+    "test": "node --test",
+    "build:engine": "node tools/build-engine.mjs"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
     "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.3",
+    "three": "0.187.0"
   }
 }

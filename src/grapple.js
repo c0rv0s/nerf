@@ -1,6 +1,4 @@
-// Canopy's innate traversal grapple. Targeting is analytic so the hook uses
-// the same collision shapes as movement without turning decorative foliage
-// into solid geometry.
+// The Canopy grapple targets solid surfaces and otherwise passable treetops.
 import * as THREE from 'three';
 import { rayHitsCylinderShell, rayHitsEllipsoid, rayHitsTriangleMesh } from './engine.js';
 

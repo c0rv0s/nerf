@@ -1,17 +1,25 @@
+import { playerShot } from './shot-origin.js';
+import { ride } from './horse-visual.js';
+import { podium } from './toy-parts.js';
+import { finishRound, nextArena } from './arcade-records.js';
+import { aimRound, FXPool } from './foam.js';
+import { motionVelocity } from './dash.js';
+import { FrameBudget, RenderQueue, pixelRatio } from './frame-budget.js';
+import { createSkaterPass, poseRunner, setKitColor } from './runner.js';
+import { localLighting, releaseModels } from './render-resources.js';
+import { createLauncher } from './launcher.js';
+import { advanceJackpot, packJackpot, restoreJackpot, JACKPOT_BONUS } from './pinball.js';
 // Game bootstrap: menu, match loop, damage/kills/powerups, input plumbing.
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { createArenaGlow } from './arena-glow.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   MAPS, buildAtrium, buildHallOfFame, getSharedTextureLoadProgress,
-  getTextureLoadProgress, onTextureLoadProgress, prioritizeTextureLoading,
-  sharedTexturesReady, texturesReady,
+  getTextureLoadProgress, onTextureLoadProgress, loadArenaTextures, trimArenaTextures,
+  sharedTexturesReady,
 } from './maps.js';
 import {
-  buildCollisionIndex, buildWaypointGraph, pick, rand, inRampFootprint, rampSurfaceY, pointInZoneXZ,
+  buildCollisionIndex, buildWaypointGraph, pick, rand, inRampFootprint, rampSurfaceY, pointInZoneXZ, spawnRisk,
   cylinderShellSurfaceY, ellipsoidSurfaceY, pointHitsWorld,
   sphereHitsCylinderShell, sphereHitsEllipsoid, sphereHitsTriangleMesh, triangleMeshSurfaceY,
 } from './engine.js';
@@ -20,21 +28,21 @@ import { VRControls } from './vr.js';
 import { boundedVRMuzzle } from './vr-input.js';
 import { Bot, BOT_NAMES, buildBotMesh, syncJetpackVisual } from './bots.js';
 import {
-  ProjectileSystem, FXPool, WEAPONS, WEAPON_ORDER, buildBlaster,
+  ProjectileSystem, WEAPONS, WEAPON_ORDER, buildBlaster,
   blasterSkin, updateWeaponWarmupVisual, nextLoadedWeaponAfter, applyProjectileBounce,
 } from './weapons.js';
 import { PickupManager } from './pickups.js';
 import { HUD } from './hud.js';
 import {
-  sfx, setEffectsVolume, setJetpackThrust, setListener, setMasterVolume,
+  sfx, setEffectsVolume, setJetpackThrust, setListener, setMasterVolume, setMusicLevel,
   setRainAmbience, startWhomperWarmup, warmAudioSamplesInBackground,
-  warmOlympusImpactAudio,
+  warmOlympusImpactAudio, audioStats, callout, flyBy, setArenaAudio, setAudioPaused, setVoiceVolume, stepSound, setSubmerged,
 } from './audio.js';
 import { multiplayer } from './multiplayer.js';
 import { createJetpack } from './jetpack.js';
 import { unlockSecretMap } from './secret-maps.js';
 import { byId, setStyle, setText } from './dom.js';
-import { mapPlayerLimit } from './map-rules.js';
+import { mapPlayerLimit, DEFAULT_MATCH_TIME as MATCH_TIME } from './map-rules.js';
 import { HORSE_HEIGHT_DELTA } from './mount.js';
 import {
   damageMultiplierForPowerup, longShotAwardForDistance, resolveShieldedDamage,
@@ -57,7 +65,7 @@ import {
   resolveShotBasePos,
   computeAverageInterpDelay,
 } from './multiplayer-session.js';
-import { showSpawnedMesh } from './spawn-visual.js';
+import { openingView, showSpawnedMesh } from './spawn-visual.js';
 import {
   createGrappleVisual, disposeGrappleVisual, updateGrappleVisual,
 } from './grapple.js';
@@ -66,7 +74,6 @@ import {
 } from './toad-effects.js';
 import { clearDrowningState, DROWNING_GRACE_SECONDS } from './water-movement.js';
 
-const MATCH_TIME = 5 * 60; // no score limit — most points when time expires wins
 const RESPAWN_TIME = 3;
 const MULTIPLAYER_PODIUM_HOLD_MS = 15000;
 const REMOTE_HUMAN_PREDICT_LEAD = 0.035;
@@ -114,17 +121,16 @@ const SOLAR_FLARE = { name: 'Solar Flare', color: '#ff4b24', isPlayer: false, ki
 const EVENT_BLAST_RADIUS = 10;
 const EVENT_BLAST_DAMAGE = 50;
 
-// Soundtrack — matches only, never the lobby.
+// Integrated loudness measured from each complete MP3, before the music fader.
 const MUSIC = [
-  { title: 'Foam Dart Rumble', src: './music/track1.mp3' },
-  { title: 'Neon Foam Frenzy', src: './music/track2.mp3' },
-  { title: 'Photon Draft', src: './music/photon-draft.mp3' },
-  { title: 'Pixel Rush', src: './music/pixel-rush.mp3' },
-  { title: 'Pixel Arena', src: './music/pixel-arena.mp3' },
-  { title: 'Blaster Circuit', src: './music/blaster-circuit.mp3' },
-  { title: 'Pixel Blast', src: './music/pixel-blast.mp3' },
+  { title: 'Foam Dart Rumble', src: './music/track1.mp3', lufs: -12.5 },
+  { title: 'Neon Foam Frenzy', src: './music/track2.mp3', lufs: -13 },
+  { title: 'Photon Draft', src: './music/photon-draft.mp3', lufs: -13.8 },
+  { title: 'Pixel Rush', src: './music/pixel-rush.mp3', lufs: -13.3 },
+  { title: 'Pixel Arena', src: './music/pixel-arena.mp3', lufs: -12.5 },
+  { title: 'Blaster Circuit', src: './music/blaster-circuit.mp3', lufs: -13.6 },
+  { title: 'Pixel Blast', src: './music/pixel-blast.mp3', lufs: -13.8 },
 ];
-const MUSIC_BASE_VOLUME = 0.3;
 const MUSIC_STALL_RECOVERY_MS = 6000;
 const MUSIC_MAX_RECOVERY_ATTEMPTS = 2;
 let musicEl = null;
@@ -140,11 +146,17 @@ let musicUnlockAttempted = false;
 
 function updateTrackTitle() {
   const el = byId('tracktitle');
-  setText(el, currentTrackTitle || 'No track playing');
+  el.parentElement.hidden = !currentTrackTitle;
+  setText(el, currentTrackTitle || '');
+}
+
+function syncMusicLevel() {
+  if (!musicEl) return;
+  setMusicLevel(musicEl, musicShouldPlay ? musicMix : 0, MUSIC[loadedMusicIdx]?.lufs ?? -13);
 }
 
 function nextMusicIndex() {
-  if (MUSIC.length <= 1) return 0;
+  if (!navigator.onLine || MUSIC.length <= 1) return 0;
   let next = Math.floor(Math.random() * MUSIC.length);
   while (next === musicIdx) next = Math.floor(Math.random() * MUSIC.length);
   return next;
@@ -198,7 +210,7 @@ function ensureMusicElement() {
   if (musicEl) return musicEl;
   musicEl = new Audio();
   musicEl.preload = 'auto';
-  musicEl.volume = MUSIC_BASE_VOLUME * gameVolume * musicMix;
+  syncMusicLevel();
   musicEl.addEventListener('ended', () => {
     clearMusicRecovery();
     musicRecoveryAttempts = 0;
@@ -218,6 +230,7 @@ function ensureMusicElement() {
 }
 
 function playMusicIndex(idx) {
+  if (!navigator.onLine) idx = 0;
   const track = MUSIC[idx];
   if (!track) return;
   ensureMusicElement();
@@ -234,6 +247,7 @@ function playMusicIndex(idx) {
   // A track change normally resets this implicitly, but make the new-match
   // contract explicit even when the browser reuses a cached audio resource.
   try { musicEl.currentTime = 0; } catch { /* metadata may not be ready yet */ }
+  syncMusicLevel();
   tryMusicPlay();
 }
 
@@ -251,16 +265,13 @@ function prepareMusic(unlockPlayback = false) {
   }
   if (!unlockPlayback || musicUnlockAttempted) return;
   musicUnlockAttempted = true;
-  const intendedVolume = MUSIC_BASE_VOLUME * gameVolume * musicMix;
-  musicEl.volume = 0;
+  syncMusicLevel();
   musicEl.play().then(() => {
     if (!musicShouldPlay) {
       musicEl.pause();
       try { musicEl.currentTime = 0; } catch { /* metadata may still be loading */ }
     }
-    musicEl.volume = intendedVolume;
   }).catch(() => {
-    musicEl.volume = intendedVolume;
     musicUnlockAttempted = false;
   });
 }
@@ -272,6 +283,7 @@ function musicPlay() {
     startMatchMusic();
     return;
   }
+  syncMusicLevel();
   tryMusicPlay();
 }
 
@@ -284,6 +296,9 @@ function musicStop() {
   musicShouldPlay = false;
   clearMusicRecovery();
   musicEl?.pause();
+  syncMusicLevel();
+  currentTrackTitle = '';
+  updateTrackTitle();
 }
 
 const volumeStorageKey = 'nerf-arena-volume-v2';
@@ -291,7 +306,7 @@ const musicMixStorageKey = 'nerf-arena-music-mix-v1';
 const effectsMixStorageKey = 'nerf-arena-effects-mix-v1';
 let gameVolume = 1;
 let musicMix = 1;
-let effectsMix = 1;
+let effectsMix = .85;
 try {
   const storedVolume = localStorage.getItem(volumeStorageKey);
   const storedMusic = localStorage.getItem(musicMixStorageKey);
@@ -304,7 +319,7 @@ setMasterVolume(gameVolume);
 setEffectsVolume(effectsMix);
 
 const ua = navigator.userAgent || '';
-const isSafari = /\bSafari\//.test(ua) && !/\b(Chrome|Chromium|CriOS|FxiOS|Edg|OPR)\//.test(ua);
+const isSafari = /\bSafari\//.test(ua) && !/\b(Chrome|HeadlessChrome|Chromium|CriOS|FxiOS|Edg|OPR)\//.test(ua);
 const searchParams = new URLSearchParams(location.search);
 const requestedQuality = searchParams.get('quality');
 const GRAPHICS_PRESETS = {
@@ -317,8 +332,6 @@ const TARGET_FPS = 90;
 const FPS_FLOOR = 80;
 const AUTO_MATCH_CALIBRATION_SECONDS = 10;
 const ADAPTIVE_RENDER_MIN_SCALE = 0.68;
-const AUTO_EMERGENCY_DOWNSCALE_SECONDS = 1.25;
-const TARGET_FRAME_MS = 1000 / TARGET_FPS;
 const FLOOR_FRAME_MS = 1000 / FPS_FLOOR;
 const graphicsAutoStorageKey = 'nerf-arena-graphics-auto-v1';
 const graphicsOverrideStorageKey = 'nerf-arena-graphics-override-v1';
@@ -359,7 +372,7 @@ const performanceProfile = {
 function setGameVolume(value, persist = true) {
   gameVolume = Math.max(0, Math.min(1, Number(value) || 0));
   setMasterVolume(gameVolume);
-  if (musicEl) musicEl.volume = MUSIC_BASE_VOLUME * gameVolume * musicMix;
+  syncMusicLevel();
   if (volumeSlider) volumeSlider.value = String(Math.round(gameVolume * 100));
   setText(volumeValue, `${Math.round(gameVolume * 100)}%`);
   if (persist) {
@@ -369,7 +382,7 @@ function setGameVolume(value, persist = true) {
 
 function setMusicMix(value, persist = true) {
   musicMix = Math.max(0, Math.min(1, Number(value) || 0));
-  if (musicEl) musicEl.volume = MUSIC_BASE_VOLUME * gameVolume * musicMix;
+  syncMusicLevel();
   if (musicSlider) musicSlider.value = String(Math.round(musicMix * 100));
   setText(musicValue, `${Math.round(musicMix * 100)}%`);
   if (persist) {
@@ -387,6 +400,9 @@ function setEffectsMix(value, persist = true) {
   }
 }
 
+const titleScreen = byId('menu');
+const titleVisible = () => !titleScreen.hidden;
+let atriumReady;
 const canvas = document.getElementById('game');
 const mapLoadingScreen = document.getElementById('maploading');
 const mapLoadingTitle = document.getElementById('maploadingtitle');
@@ -401,6 +417,9 @@ let mapLoadingToken = 0;
 let mapLoadingProgress = 0;
 
 function clearVictoryPresentationUI() {
+  if (hud.els.board.parentElement === endScreen) setPauseScoreboardLayer(false);
+  endScreen.classList.remove('view-results');
+  byId('standings').setAttribute('aria-pressed', 'false');
   matchTransition?.classList.remove('active', 'leaving', 'switching');
   endScreen?.classList.remove('visible');
   setStyle(endScreen, 'display', 'none');
@@ -474,10 +493,10 @@ function paintLoadingStage() {
 }
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-// Post-processing multiplies per-pixel cost — cap the internal resolution.
-// (1.35× CSS pixels + 2× MSAA looks nearly identical to 2×/4× at half the GPU load.)
-renderer.setPixelRatio(Math.min(devicePixelRatio,
-  initialGraphicsPreset?.pixelRatioCap ?? performanceProfile.pixelRatioCap * initialAutoGraphicsScale));
+const frameBudget = new FrameBudget();
+const renderQueue = new RenderQueue(renderer.getContext());
+canvas.addEventListener('webglcontextlost', () => renderQueue.reset());
+let resolutionScale = initialAutoGraphicsScale;
 renderer.shadowMap.enabled = initialGraphicsPreset?.shadows ?? performanceProfile.shadows;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -597,28 +616,24 @@ function playSecretTransit(direction, onTransfer) {
   requestPresentationFrame(frame);
 }
 
-// Post-processing: MSAA render target → bloom on emissives → tonemap/output
-const composer = new EffectComposer(renderer,
-  new THREE.WebGLRenderTarget(1, 1, {
-    samples: initialGraphicsPreset?.postprocessing === false ? 0 : performanceProfile.msaaSamples,
-    type: performanceProfile.postprocessing ? THREE.HalfFloatType : THREE.UnsignedByteType,
-  }));
-const renderPass = new RenderPass(new THREE.Scene(), camera);
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.42, 0.58, 0.94);
-bloomPass.enabled = initialGraphicsPreset?.postprocessing ?? performanceProfile.postprocessing;
-const outputPass = new OutputPass();
-composer.addPass(renderPass);
-composer.addPass(bloomPass);
-composer.addPass(outputPass);
+const glow = createArenaGlow(renderer, performanceProfile.msaaSamples);
+let activeScene = new THREE.Scene();
 
 // Soft studio environment for PBR reflections (metal medals, station panels)
 const pmrem = new THREE.PMREMGenerator(renderer);
 const envTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+const viewport = new THREE.Vector2();
 
 function resize() {
   if (renderer.xr.isPresenting) return;
-  renderer.setSize(innerWidth, innerHeight, false);
-  composer.setSize(innerWidth, innerHeight);
+  const preset = GRAPHICS_PRESETS[graphicsMode];
+  const ratio = preset ? Math.min(devicePixelRatio, preset.pixelRatioCap)
+    : pixelRatio(devicePixelRatio, performanceProfile.pixelRatioCap, resolutionScale, innerWidth, innerHeight);
+  renderer.getSize(viewport);
+  if (viewport.x !== innerWidth || viewport.y !== innerHeight || Math.abs(renderer.getPixelRatio() - ratio) >= .005) {
+    renderer.setDrawingBufferSize(innerWidth, innerHeight, ratio);
+  }
+  glow.resize();
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   if (secretTransitCanvas.style.display !== 'none') sizeSecretTransitCanvas();
@@ -626,21 +641,11 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 
-// Hold a 90 fps work budget on capable/high-refresh hardware, with 80 fps as
-// the hard floor. Frame cadence catches real GPU pressure on 90-144 Hz panels;
-// measured main-thread work keeps the policy meaningful on a 60 Hz display,
-// where requestAnimationFrame cannot physically report 90 fps. Quality changes
-// are deliberately gradual so a map load or a single GC hitch cannot trigger a
-// visible downgrade.
+// Resolution can change during play. Switch shader and shadow tiers under the load screen.
 const adaptiveRender = {
   scale: initialAutoGraphicsScale,
   detectedScale: initialAutoGraphicsScale,
-  slowT: 0,
-  clearT: 0,
-  cooldown: 0,
-  fastestFrameMs: Infinity,
-  sampleT: 0,
-  adjustmentQueued: false,
+  resizePending: false,
   visualTier: initialGraphicsPreset?.tier ?? (initialAutoGraphicsScale < 0.76
     ? 'low'
     : initialAutoGraphicsScale < 0.92 ? 'standard' : 'high'),
@@ -696,14 +701,9 @@ function applyAdaptiveRenderScale() {
     syncRenderQuality();
     return;
   }
-  const preset = GRAPHICS_PRESETS[graphicsMode];
-  const ratioCap = preset?.pixelRatioCap ?? performanceProfile.pixelRatioCap * adaptiveRender.scale;
-  const ratio = Math.min(devicePixelRatio, ratioCap);
-  if (Math.abs(renderer.getPixelRatio() - ratio) >= 0.005) {
-    renderer.setPixelRatio(ratio);
-    composer.setPixelRatio?.(ratio);
-    resize();
-  }
+  resolutionScale = adaptiveRender.scale;
+  adaptiveRender.resizePending = false;
+  resize();
   syncWorldVisualQuality();
   syncRenderQuality();
   updateGraphicsUI();
@@ -711,15 +711,8 @@ function applyAdaptiveRenderScale() {
 function resetAdaptiveRenderScale({ preserveDetection = false } = {}) {
   adaptiveRender.scale = preserveDetection ? adaptiveRender.detectedScale : 1;
   if (!preserveDetection) adaptiveRender.detectedScale = 1;
-  adaptiveRender.slowT = 0;
-  adaptiveRender.clearT = 0;
-  adaptiveRender.cooldown = 0;
-  // Keep the learned display cadence across arena swaps. A heavy map that
-  // starts out missing every other 60 Hz frame would otherwise mistake 33 ms
-  // for the monitor's native cadence and never trigger its emergency scale.
-  if (!preserveDetection) adaptiveRender.fastestFrameMs = Infinity;
-  adaptiveRender.sampleT = 0;
-  adaptiveRender.adjustmentQueued = false;
+  frameBudget.reset();
+  renderQueue.reset();
   perfTelemetry.frameMs.length = 0;
   perfTelemetry.workMs.length = 0;
   perfTelemetry.sampleCounter = 0;
@@ -735,69 +728,19 @@ function recordPerformanceSample(frameMs, workMs) {
   if (perfTelemetry.frameMs.length > perfTelemetry.maxSamples) perfTelemetry.frameMs.shift();
   if (perfTelemetry.workMs.length > perfTelemetry.maxSamples) perfTelemetry.workMs.shift();
 }
-function updateAdaptiveRenderScale(frameMs, workMs) {
-  // A fresh install tests once in the Atrium, then once during the opening of
-  // the first arena. After that, quality never climbs mid-match, but sustained
-  // missed display frames may still lower it. That catches heavier later maps
-  // and 60 Hz machines, where a fixed 80 fps cadence test cannot work.
-  if (graphicsMode !== 'auto') return;
+function updateAdaptiveRenderScale(frameMs, workMs, pending) {
+  if (graphicsMode !== 'auto' || document.hidden) return;
   finishInGameAutoGraphicsTest();
-  const calibrationOpen = autoGraphicsCalibrationOpen();
-  if (calibrationOpen && G && !G.atrium) inGameAutoTestStarted = true;
-  const dt = Math.min(0.1, Math.max(0, frameMs / 1000));
-  adaptiveRender.cooldown = Math.max(0, adaptiveRender.cooldown - dt);
-  adaptiveRender.sampleT += dt;
-  if (frameMs > 1 && frameMs < adaptiveRender.fastestFrameMs) adaptiveRender.fastestFrameMs = frameMs;
-  // Once each sampling window is established, let the minimum drift upward so
-  // moving the tab between displays eventually re-detects the new refresh rate.
-  if (adaptiveRender.sampleT > 8) {
-    adaptiveRender.fastestFrameMs = Math.min(frameMs, adaptiveRender.fastestFrameMs * 1.08);
-    adaptiveRender.sampleT = 0;
-  }
-  const highRefreshCadence = adaptiveRender.fastestFrameMs < FLOOR_FRAME_MS * 1.08;
-  const missedDisplayFrame = Number.isFinite(adaptiveRender.fastestFrameMs) &&
-    frameMs > adaptiveRender.fastestFrameMs * 1.55 + 0.5;
-  const cadenceOverBudget = highRefreshCadence
-    ? frameMs > FLOOR_FRAME_MS * 1.08
-    : missedDisplayFrame;
-  const workOverBudget = workMs > FLOOR_FRAME_MS;
-  const cadenceClear = highRefreshCadence
-    ? frameMs < TARGET_FRAME_MS * 1.08
-    : frameMs < adaptiveRender.fastestFrameMs * 1.22 + 0.5;
-  const workClear = workMs < TARGET_FRAME_MS * 0.78;
-  if (cadenceOverBudget || workOverBudget) {
-    adaptiveRender.slowT += dt;
-    adaptiveRender.clearT = 0;
-  } else if (cadenceClear && workClear) {
-    adaptiveRender.clearT += dt;
-    adaptiveRender.slowT = Math.max(0, adaptiveRender.slowT - dt * 0.5);
-  } else {
-    adaptiveRender.slowT = Math.max(0, adaptiveRender.slowT - dt * 0.25);
-    adaptiveRender.clearT = 0;
-  }
-  const downscaleAfter = calibrationOpen ? 0.75 : AUTO_EMERGENCY_DOWNSCALE_SECONDS;
-  if (!adaptiveRender.adjustmentQueued && !adaptiveRender.cooldown &&
-      adaptiveRender.slowT >= downscaleAfter &&
-      adaptiveRender.detectedScale > ADAPTIVE_RENDER_MIN_SCALE) {
-    adaptiveRender.detectedScale = Math.max(
-      ADAPTIVE_RENDER_MIN_SCALE,
-      adaptiveRender.detectedScale - 0.08,
-    );
-    adaptiveRender.slowT = 0;
-    adaptiveRender.cooldown = 0.65;
-    adaptiveRender.adjustmentQueued = true;
-    // Resizing the renderer and both post-processing targets during live play
-    // can synchronously block the browser and graphics driver even on a fast
-    // GPU. Learn the safer scale now, then apply it once at the next covered
-    // arena transition.
-    if (!calibrationOpen && autoGraphicsTestStage === 'game') persistAutoGraphicsTest('game');
-  } else if (calibrationOpen && !adaptiveRender.adjustmentQueued && !adaptiveRender.cooldown &&
-      adaptiveRender.clearT >= 5 && adaptiveRender.detectedScale < 1) {
-    adaptiveRender.detectedScale = Math.min(1, adaptiveRender.detectedScale + 0.04);
-    adaptiveRender.clearT = 0;
-    adaptiveRender.cooldown = 0.8;
-    adaptiveRender.adjustmentQueued = true;
-  }
+  const calibrating = autoGraphicsCalibrationOpen();
+  if (calibrating && !G.atrium) inGameAutoTestStarted = true;
+  const step = frameBudget.sample(frameMs, workMs, calibrating, pending);
+  if (!step) return;
+  const scale = THREE.MathUtils.clamp(resolutionScale + step, ADAPTIVE_RENDER_MIN_SCALE, 1);
+  if (Math.abs(scale - resolutionScale) < .005) return;
+  resolutionScale = adaptiveRender.detectedScale = scale;
+  adaptiveRender.resizePending = true;
+  if (autoGraphicsTestStage === 'game') persistAutoGraphicsTest('game');
+  updateGraphicsUI();
 }
 
 function usesLightRenderPath() {
@@ -819,12 +762,10 @@ function syncRenderQuality() {
   // draw pass while leaving High completely intact. Low already disables it.
   renderer.shadowMap.enabled = presetShadows &&
     !(tier === 'standard' && G?.world?.mediumShadows === false);
-  bloomPass.enabled = (preset?.postprocessing ?? presentationTier() !== 'low') && !usesLightRenderPath();
-  const samples = usesLightRenderPath() ? 0 : performanceProfile.msaaSamples;
-  for (const target of [composer.renderTarget1, composer.renderTarget2]) {
-    if (!target || target.samples === samples) continue;
-    target.samples = samples;
-    target.dispose();
+  const samples = tier === 'high' ? performanceProfile.msaaSamples : 0;
+  if (glow.sceneTarget.samples !== samples) {
+    glow.sceneTarget.samples = samples;
+    glow.sceneTarget.dispose();
   }
   syncWorldVisualQuality();
 }
@@ -852,6 +793,7 @@ const vr = new VRControls({
   canEnter: () => !mapLoadInProgress && !openingMultiplayer &&
     !(multiplayer.overlay && !multiplayer.overlay.hidden) && !multiplayer.isChatOpen(),
   onEnter: () => {
+    launcher.close();
     perfTelemetry.frameMs.length = perfTelemetry.workMs.length = 0;
     document.exitPointerLock?.();
     mobileControls.reset();
@@ -895,6 +837,7 @@ let mobilePauseOpen = false;
 let mobilePauseOpenedAt = 0;
 const lastSpawnByKey = new Map();
 const lastSpawnFaceByKey = new Map();
+const visitedArenas = new Set();
 
 function fxPoolForScene(scene) {
   if (!sharedFxPool) sharedFxPool = new FXPool(scene);
@@ -907,11 +850,12 @@ function usesMobileControls() {
 }
 
 function startsPausedForPointerLock() {
-  return !vr.active && !usesMobileControls() && document.pointerLockElement !== canvas;
+  return titleVisible() || (!vr.active && !usesMobileControls() && document.pointerLockElement !== canvas);
 }
 
 function gameplayOverlayDisplay() {
-  return vr.active || usesMobileControls() || document.pointerLockElement === canvas ? 'none' : 'flex';
+  return titleVisible() || vr.active || usesMobileControls() || document.pointerLockElement === canvas ||
+    !multiplayer.overlay.hidden ? 'none' : 'flex';
 }
 
 function hierarchyPairs(source, copy) {
@@ -953,14 +897,11 @@ function syncRecursivePlayerAvatar(player) {
   let state = player._recursiveAvatarState;
   if (!state) {
     const color = colorHex(player);
-    const { group, body, head, visor, jetpack } = buildBotMesh(color, player.world.mounted);
+    const { group, jetpack } = buildBotMesh(color, player.world.mounted);
     group.name = 'infinite-bloom-local-player-source';
     state = {
       root: group,
-      body,
-      visor,
       jetpack,
-      ownedMeshes: [body, head, visor],
       color,
       weaponSource: null,
       gun: null,
@@ -973,8 +914,7 @@ function syncRecursivePlayerAvatar(player) {
   const color = colorHex(player);
   if (state.color !== color) {
     state.color = color;
-    state.body.material.color.setHex(color);
-    state.visor.material.emissive.setHex(color);
+    setKitColor(state.root, color);
   }
 
   const weaponSource = player.vmWeapons?.[player.weapon || 'blaster'];
@@ -1001,6 +941,7 @@ function syncRecursivePlayerAvatar(player) {
   state.root.position.copy(player.pos);
   state.root.rotation.set(0, (player.yaw || 0) + Math.PI, 0);
   state.root.scale.set(1, 1, 1);
+  poseRunner(player, G.poseDt || 0, state.root, state.gun);
   return state.root;
 }
 
@@ -1008,15 +949,7 @@ function disposeRecursivePlayerAvatar(player) {
   const state = player?._recursiveAvatarState;
   if (!state) return;
   if (state.gun) state.root.remove(state.gun); // shares viewmodel resources
-  for (const mesh of state.ownedMeshes) {
-    mesh.geometry?.dispose();
-    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    for (const material of materials) {
-      material?.map?.dispose();
-      material?.normalMap?.dispose();
-      material?.dispose();
-    }
-  }
+  releaseModels(state.root);
   state.root.clear();
   player.recursiveRenderSource = null;
   player._recursiveAvatarState = null;
@@ -1030,7 +963,7 @@ function bindWorldPresentation(world, syncToMultiplayer = false) {
   }
   if (!world?.runeEngine) return;
   if (syncToMultiplayer && Number.isFinite(multiplayer.phaseEndsAt)) {
-    const remaining = Math.max(0, (multiplayer.phaseEndsAt - Date.now()) / 1000);
+    const remaining = Math.max(0, (multiplayer.phaseEndsAt - multiplayer.serverNow()) / 1000);
     world.runeTimeOffset = Math.max(0, MATCH_TIME - remaining);
   }
 }
@@ -1044,7 +977,6 @@ async function queueMapLoad(mapDef, mode = selectedMode) {
   mapLoadInProgress = true;
   const token = showMapLoading(mapDef);
   setStyle(clickcatch, 'display', 'none');
-  prioritizeTextureLoading();
   const updateSharedProgress = ({ ready, total }) => {
     const ratio = total ? ready / total : 1;
     setMapLoadingProgress(
@@ -1059,10 +991,10 @@ async function queueMapLoad(mapDef, mode = selectedMode) {
     // the Atrium. Otherwise a warm load can replace 0% in the same browser task
     // and the bar appears to begin partway across.
     await paintLoadingStage();
-    unsubscribe = onTextureLoadProgress(updateSharedProgress);
-    await texturesReady;
+    unsubscribe = onTextureLoadProgress(() => updateSharedProgress(getTextureLoadProgress(mapDef.id)));
+    await loadArenaTextures(mapDef.id);
     if (token !== mapLoadingToken) return;
-    updateSharedProgress(getTextureLoadProgress());
+    updateSharedProgress(getTextureLoadProgress(mapDef.id));
     await paintLoadingStage();
     await startMatchProgressively(mapDef, mode, token);
   } finally {
@@ -1085,9 +1017,40 @@ setInterval(() => {
   step(dt);
 }, 100);
 
-document.getElementById('againbtn').addEventListener('click', () => {
-  setStyle(document.getElementById('endscreen'), 'display', 'none');
+function showStandings(open) {
+  G.showBoard = open;
+  endScreen.classList.toggle('view-results', open);
+  byId('standings').setAttribute('aria-pressed', String(open));
+  if (open) {
+    endScreen.append(hud.els.board);
+    hud.els.board.scrollTop = 0;
+  }
+  setStyle(hud.els.board, 'display', open ? 'block' : 'none');
+}
+
+function replay(next) {
+  if (!G?.over || G.multiplayer || G.multiplayerHost || mapLoadInProgress) return;
+  const map = next ? G.nextArena : G.mapDef;
+  if (!map) return;
+  G.highScoreCandidate = null;
+  clearVictoryPresentationUI();
   resetHighScoreForm();
+  hud.clearAwards();
+  engage();
+  queueMapLoad(map, G.mode);
+}
+
+byId('standings').addEventListener('click', () => showStandings(!G.showBoard));
+byId('rematch').addEventListener('click', () => replay(false));
+byId('nextarena').addEventListener('click', () => replay(true));
+byId('againbtn').addEventListener('click', () => {
+  if (mapLoadInProgress || !G?.over) return;
+  if (G.multiplayer || G.multiplayerHost) {
+    clearTimeout(multiplayerVotingTimer);
+    multiplayer.leave();
+  }
+  resetHighScoreForm();
+  engage();
   endMatch(true);
 });
 
@@ -1098,6 +1061,9 @@ function clearMatchDrowningState(game = G) {
 
 function teardown() {
   clearVictoryPresentationUI();
+  setArenaAudio(null);
+  hud.msgTimer = 0;
+  setStyle(hud.els.msg, 'opacity', '0');
   if (!G) return;
   vr.releasePlayer();
   clearMatchDrowningState(G);
@@ -1146,7 +1112,13 @@ function teardown() {
   setStyle(hud.els.board, 'background', '');
   G.world.dispose?.();
   disposeRecursivePlayerAvatar(G.player);
+  G.podiumPresentation?.stage.removeFromParent();
+  vr.rig?.removeFromParent();
+  camera.removeFromParent();
+  releaseModels(G.scene, G.player.grappleViewmodel, G.player.horseViewmodel,
+    G.player.muzzleFlash, G.player.leftMuzzleFlash);
   G.scene.clear();
+  renderer.renderLists.dispose();
   G = null;
 }
 
@@ -1169,7 +1141,7 @@ function spawnCoordKey(p) {
 function cameraUnderwater() {
   const zones = G?.world?.waterZones;
   if (!zones?.length) return false;
-  const p = camera.position;
+  const p = vr.active ? ear : camera.position;
   return zones.some(z => (
     pointInZoneXZ(z, p.x, p.z) &&
     p.y >= (z.bottomY ?? z.surfaceY - 4) - 0.4 &&
@@ -1180,6 +1152,7 @@ function cameraUnderwater() {
 function updateUnderwaterFx(dt, forceClear = false) {
   if (!G) return;
   const target = !forceClear && cameraUnderwater() ? 1 : 0;
+  setSubmerged(target === 1);
   G.underwaterMix = forceClear ? 0 : THREE.MathUtils.damp(G.underwaterMix || 0, target, 10, dt);
   const mix = G.underwaterMix;
   const active = mix > 0.01;
@@ -1455,6 +1428,7 @@ async function startAtrium(existingLoadingToken = null) {
   camera.updateProjectionMatrix();
   const scene = new THREE.Scene();
   scene.environment = envTexture;
+  scene.environmentIntensity = .62;
   const world = buildAtrium(scene);
   setMapLoadingProgress(60, 'Atrium geometry built', loadingToken);
   renderer.toneMappingExposure = world.toneMappingExposure ?? 1.02;
@@ -1463,7 +1437,7 @@ async function startAtrium(existingLoadingToken = null) {
   world.spawnsAll = [...world.spawns.ffa];
   buildWaypointGraph(world);
   scene.add(camera);
-  renderPass.scene = scene;
+  activeScene = scene;
 
   const fxPool = fxPoolForScene(scene);
   const player = new Player(camera, world);
@@ -1480,7 +1454,14 @@ async function startAtrium(existingLoadingToken = null) {
   });
   const pickups = new PickupManager(scene, [], { onPickup });
   setMapLoadingProgress(82, 'Atrium routes and player ready', loadingToken);
-  world.onPad = (ch) => { if (ch.isPlayer) sfx('boing'); };
+  world.onPad = (ch, pad) => {
+    if (pad?.updraft) sfx('zip', ch.isPlayer ? null : ch.pos);
+    else if (pad?.pinball) sfx('pin', ch.isPlayer ? null : ch.pos);
+    else if (pad?.canalJet) {
+      const at = ch.isPlayer ? null : ch.pos;
+      sfx('splashstep', at); sfx('boing', at);
+    } else if (ch.isPlayer) sfx('boing');
+  };
   world.onSecretFountainReveal = () => {
     sfx('powerup');
   };
@@ -1516,16 +1497,22 @@ async function startAtrium(existingLoadingToken = null) {
   player.spawn(perch);
   player.yaw = 0; // face the courtyard
   player.update(0, () => {});      // set the camera NOW — paused frames render this view
+  prepareArenaLights();
   setMapLoadingProgress(88, 'Warming Atrium shaders', loadingToken);
   await paintLoadingStage();
+  if (loadingToken !== mapLoadingToken) return;
   if (typeof renderer.compileAsync === 'function') await renderer.compileAsync(scene, camera);
   else renderer.compile(scene, camera);
+  if (loadingToken !== mapLoadingToken) return;
   setMapLoadingProgress(90, 'Uploading Atrium textures', loadingToken);
   await prewarmSceneTexturesAsync(scene, loadingToken);
+  if (loadingToken !== mapLoadingToken) return;
   setMapLoadingProgress(94, 'Preparing graphics buffers', loadingToken);
   await prewarmPostProcessingAsync(loadingToken);
+  if (loadingToken !== mapLoadingToken) return;
   setMapLoadingProgress(98, 'Rendering the first Atrium frame', loadingToken);
   await paintLoadingStage();
+  if (loadingToken !== mapLoadingToken) return;
   renderFrame();
   setMapLoadingProgress(99, 'Atrium ready', loadingToken);
 
@@ -1535,7 +1522,8 @@ async function startAtrium(existingLoadingToken = null) {
   setText(document.getElementById('catchtitle'), 'CLICK TO PLAY');
   setStyle(clickcatch, 'display', gameplayOverlayDisplay());
   requestPointerLock();
-  hud.message('WALK INTO A GATE TO ENTER AN ARENA', '#ffd23c');
+  hud.msgTimer = 0;
+  setStyle(hud.els.msg, 'opacity', '0');
   G.lastT = performance.now();
   startGameLoop();
   finishMapLoading(loadingToken);
@@ -1567,13 +1555,14 @@ function startHallOfFame() {
   camera.updateProjectionMatrix();
   const scene = new THREE.Scene();
   scene.environment = envTexture;
+  scene.environmentIntensity = .62;
   const world = buildHallOfFame(scene);
   renderer.toneMappingExposure = world.toneMappingExposure ?? 1.02;
   buildCollisionIndex(world);
   world.spawnsAll = [...world.spawns.ffa];
   buildWaypointGraph(world);
   scene.add(camera);
-  renderPass.scene = scene;
+  activeScene = scene;
 
   const fxPool = fxPoolForScene(scene);
   const player = new Player(camera, world);
@@ -1616,6 +1605,7 @@ function startHallOfFame() {
   player.spawn(spawn);
   player.yaw = 0;
   player.update(0, () => {});
+  prepareArenaLights();
   renderer.compile(scene, camera);
 
   hud.show(true);
@@ -1630,11 +1620,18 @@ function startHallOfFame() {
   startGameLoop();
 }
 
-function* createMatchStages(mapDef, mode = 'ffa', loadingToken = mapLoadingToken, freshMusic = true) {
+async function startMatchProgressively(mapDef, mode, loadingToken, network = null) {
+  const guest = network?.role === 'guest';
+  const stage = async (progress, title) => {
+    if (!setMapLoadingProgress(progress, title, loadingToken)) return false;
+    await paintLoadingStage();
+    return loadingToken === mapLoadingToken;
+  };
   finishAtriumAutoGraphicsTest();
   inGameAutoTestStarted = false;
   applyPendingGraphicsMode();
   teardown();
+  trimArenaTextures(mapDef.id);
   resetAdaptiveRenderScale({ preserveDetection: true });
   camera.fov = 75;
   camera.near = 0.1;
@@ -1642,46 +1639,58 @@ function* createMatchStages(mapDef, mode = 'ffa', loadingToken = mapLoadingToken
   camera.updateProjectionMatrix();
   const scene = new THREE.Scene();
   scene.environment = envTexture;
+  scene.environmentIntensity = .62;
   const world = mapDef.build(scene);
-  yield { progress: 48, status: 'Arena geometry built' };
+  if (network) world.shuffleMyceliumToads?.(multiplayer.phaseEndsAt);
+  if (!await stage(48, 'Arena geometry built')) {
+    world.dispose?.();
+    releaseModels(scene);
+    return false;
+  }
   renderer.toneMappingExposure = world.toneMappingExposure ?? 1.02;
   buildCollisionIndex(world);
-  bindWorldPresentation(world, false);
+  bindWorldPresentation(world, !!network);
   world.spawnsAll = uniqueSpawnPoints([...world.spawns.blue, ...world.spawns.red, ...(world.spawns.ffa || [])]);
-  buildWaypointGraph(world);
+  if (!guest) buildWaypointGraph(world);
+  if (!await stage(62, 'Routes and collision ready')) {
+    world.dispose?.();
+    releaseModels(scene);
+    return false;
+  }
   scene.add(camera);
-  renderPass.scene = scene;
-  yield { progress: 62, status: 'Routes and collision ready' };
+  activeScene = scene;
 
   const fxPool = fxPoolForScene(scene);
   const player = new Player(camera, world);
   player.color = '#ffd23c';
 
   const characters = [player];
-  // Map-specific caps override the normal population, while maps such as
-  // Olympus can still opt into a larger single-player crowd on their world.
-  const playerCount = Math.max(2, Math.floor(mapPlayerLimit(mapDef, world.playerCount || 8)));
-  if (mode === 'tdm') {
+  // Direct peers and relay spectators must see the same slots.
+  const playerCount = network ? mapPlayerLimit(mapDef) : mapPlayerLimit(mapDef, world.playerCount);
+  if (network) {
+    const slot = multiplayerSlotById();
+    player.id = multiplayer.slotId;
+    player.team = multiplayerTeamForSlot(slot, mode);
+    player.color = multiplayerColorForTeam(player.team, slot?.color || player.color);
+    player.name = multiplayer.name || 'YOU';
+  } else {
+    player.team = mode === 'tdm' ? 'blue' : 'ffa-you';
+  }
+  if (!guest && mode === 'tdm') {
     const teamSize = Math.floor(playerCount / 2);
-    const teams = { blue: Math.max(0, teamSize - 1), red: playerCount - teamSize };
+    const teams = { blue: teamSize, red: playerCount - teamSize };
+    teams[player.team]--;
     let ni = 0;
     for (const team of ['blue', 'red']) {
       for (let i = 0; i < teams[team]; i++) {
         const bot = new Bot(scene, world, team, BOT_NAMES[ni++ % BOT_NAMES.length],
           team === 'blue' ? 0x2e7fd8 : 0xd83a3a);
         bot.color = team === 'blue' ? '#5cb3ff' : '#ff5c5c';
-        if (team === 'blue') { // teammate marker — they won't shoot you, don't shoot them
-          const m = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.42, 6),
-            new THREE.MeshBasicMaterial({ color: 0x5cb3ff }));
-          m.position.y = 2.4;
-          m.rotation.x = Math.PI;
-          bot.mesh.add(m);
-        }
+        addTeamMarker(bot, player.team);
         characters.push(bot);
       }
     }
-  } else {
-    player.team = 'ffa-you';
+  } else if (!guest) {
     for (let i = 0; i < playerCount - 1; i++) {
       const color = FFA_COLORS[i % FFA_COLORS.length];
       const bot = new Bot(scene, world, 'ffa-' + i, BOT_NAMES[i % BOT_NAMES.length],
@@ -1699,14 +1708,23 @@ function* createMatchStages(mapDef, mode = 'ffa', loadingToken = mapLoadingToken
   const projectiles = new ProjectileSystem(scene, world, {
     spawnPuff: (p, c, s) => fxPool.spawnPuff(p, c, s),
     characters: () => characters,
-    onDamage: (target, dmg, attacker, ctx) => applyDamage(target, dmg, attacker, ctx),
+    onDamage: guest ? () => {} : applyDamage,
     targets: () => shootableWorldTargets(),
-    onTargetDamage: (target, dmg, attacker, ctx) => damageWorldTarget(target, dmg, attacker, ctx),
+    onTargetDamage: (target, dmg, attacker, ctx) => {
+      if (!guest || target?.kind === 'canal-gator') damageWorldTarget(target, dmg, attacker, ctx);
+    },
   });
 
   const pickups = new PickupManager(scene, world.pickups, { onPickup });
 
-  world.onPad = (ch) => { if (ch.isPlayer) sfx('boing'); };
+  world.onPad = (ch, pad) => {
+    if (pad?.updraft) sfx('zip', ch.isPlayer ? null : ch.pos);
+    else if (pad?.pinball) sfx('pin', ch.isPlayer ? null : ch.pos);
+    else if (pad?.canalJet) {
+      const at = ch.isPlayer ? null : ch.pos;
+      sfx('splashstep', at); sfx('boing', at);
+    } else if (ch.isPlayer) sfx('boing');
+  };
   world.onPortalTransit = (ch, source) => {
     if (ch) ch._portalEpoch = (ch._portalEpoch || 0) + 1;
     sfx('portal', ch.isPlayer ? null : source);
@@ -1714,7 +1732,7 @@ function* createMatchStages(mapDef, mode = 'ffa', loadingToken = mapLoadingToken
   bindMyceliumToadEffects(world);
   world.onLightningStrike = (pos) => sfx('thunder', pos);
   world.onLightningHit = (ch) => {
-    if (!ch?.alive) return;
+    if (guest || !ch?.alive) return;
     ch.paralyzeT = Math.max(ch.paralyzeT || 0, 2);
     if (ch.vel) {
       ch.vel.x *= 0.08;
@@ -1726,20 +1744,20 @@ function* createMatchStages(mapDef, mode = 'ffa', loadingToken = mapLoadingToken
   };
   world.onGatorChomp = () => sfx('chomp', world.gator?.group?.position);
   world.onGatorBite = (ch) => {
-    if (!ch?.alive) return;
+    if (guest || !ch?.alive) return;
     applyDamage(ch, 35, GATOR, { environmental: true, silentImpact: true });
     sfx('gatorhit', ch.isPlayer ? null : ch.pos);
     if (ch.isPlayer) hud.message('GATOR BITE -35', '#b8e35b');
   };
   world.onSharkBite = (ch, sharkPos) => {
-    if (!ch?.alive) return;
+    if (guest || !ch?.alive) return;
     applyDamage(ch, 55, SHARK, { environmental: true, silentImpact: true });
     sfx('chomp', sharkPos || (ch.isPlayer ? null : ch.pos));
     sfx('gatorhit', ch.isPlayer ? null : ch.pos);
     if (ch.isPlayer) hud.message('SHARK BITE -55', '#8ed8e8');
   };
   world.onCactusHit = (ch) => {
-    if (!ch?.alive) return;
+    if (guest || !ch?.alive) return;
     applyDamage(ch, 5, CACTUS, { environmental: true });
     if (ch.isPlayer) hud.message('CACTUS -5', '#8dcf72');
   };
@@ -1755,7 +1773,7 @@ function* createMatchStages(mapDef, mode = 'ffa', loadingToken = mapLoadingToken
   };
   world.onSolarFlareStrike = () => sfx('thunder');
   world.onSolarFlareHit = (ch) => {
-    if (!ch?.alive) return;
+    if (guest || !ch?.alive) return;
     applyDamage(ch, 33, SOLAR_FLARE, { environmental: true });
     if (ch.isPlayer) hud.message('SOLAR FLARE -33', '#ff5638');
   };
@@ -1767,21 +1785,30 @@ function* createMatchStages(mapDef, mode = 'ffa', loadingToken = mapLoadingToken
     timeLeft: world.matchTime || MATCH_TIME,
     respawnTimers: new Map(),
     over: false,
-    paused: startsPausedForPointerLock(), // touch starts immediately; desktop waits for pointer lock
+    paused: !network && startsPausedForPointerLock(),
     showBoard: false,
     lastT: performance.now(),
   };
+  if (guest) Object.assign(G, {
+    multiplayer: true, remoteSlots: new Map(), mpDropIds: new Set(),
+    mpTracerPool: createMultiplayerTracerPool(scene, projectiles.rounds.geometry(WEAPONS.blaster)),
+    mpSendT: 0, mpSyncedSelf: false, mpSawSelfSnapshot: false, mpWorldTimeSynced: false,
+    mpLastSnapshotAt: performance.now(), mpSnapshotStalled: false, mpConnectionPaused: false,
+  });
   // Resolve the end-stage location while the arena is still covered. Olympus
   // has a large collision set, so doing this search at 0:00 caused avoidable
   // main-thread work on the final gameplay frame.
   G.podiumAnchor = resolvePodiumAnchor(world);
   syncRenderQuality();
   updateGraphicsUI();
-  yield { progress: 82, status: 'Combatants and pickups ready' };
+  if (!await stage(82, 'Combatants and pickups ready')) return false;
 
   G.spawnBatchUsed = new Map();
   G.spawnBatchUsedFaces = new Map();
-  for (const ch of characters) respawnCharacter(ch, true);
+  const debut = !network && mode === 'ffa' && !visitedArenas.has(mapDef.id);
+  const opening = debut ? openingView(mapDef.id, world.spawnsAll) : null;
+  if (debut) visitedArenas.add(mapDef.id);
+  for (const ch of characters) respawnCharacter(ch, true, ch === player ? opening : null);
   G.spawnBatchUsed = null;
   G.spawnBatchUsedFaces = null;
 
@@ -1789,69 +1816,45 @@ function* createMatchStages(mapDef, mode = 'ffa', loadingToken = mapLoadingToken
   else if (world.mounted) hud.message('HORSEBACK — HOLD SHIFT TO GALLOP (15 SEC STAMINA)', '#f2c274');
 
   player.update(0, () => {});      // camera on the spawn point before the first tick
-  yield {
-    progress: 88,
-    status: 'Warming weapons, arena effects, and victory podium',
-    syncWork: () => {
-      prewarmMatchVisuals(scene, player, characters, projectiles, fxPool);
-      prewarmEventVisuals();
-      prewarmVictoryPodium();
-    },
-    asyncWork: async () => {
-      if (mapDef.id === 'olympus') await warmOlympusImpactAudio();
-      await prewarmMatchVisualsAsync(scene, player, characters, projectiles, fxPool);
-      await prewarmEventVisualsAsync();
-      await prewarmVictoryPodiumAsync();
-    },
-  };
-  yield {
-    progress: 90,
-    status: 'Uploading arena textures',
-    syncWork: () => initializeSceneTextures(collectSceneTextures(scene)),
-    asyncWork: () => prewarmSceneTexturesAsync(scene, loadingToken),
-  };
-  yield {
-    progress: 94,
-    status: 'Preparing graphics buffers',
-    syncWork: prewarmPostProcessing,
-    asyncWork: () => prewarmPostProcessingAsync(loadingToken),
-  };
-  yield {
-    progress: 98,
-    status: 'Rendering the first arena frame',
-    syncWork: renderFrame,
-  };
-  yield { progress: 99, status: 'Arena frame ready' };
-  hud.show(true);
+  prepareArenaLights();
+  if (!await stage(88, 'Warming arena effects')) return false;
+  if (mapDef.id === 'olympus') await warmOlympusImpactAudio();
+  await prewarmMatchVisualsAsync(scene, player, characters, projectiles, fxPool);
+  if (loadingToken !== mapLoadingToken) return false;
+  await prewarmEventVisualsAsync();
+  if (loadingToken !== mapLoadingToken) return false;
+  await prewarmVictoryPodiumAsync();
+  if (!await stage(90, 'Uploading arena textures')) return false;
+  await prewarmSceneTexturesAsync(scene, loadingToken);
+  if (!await stage(94, 'Preparing graphics buffers')) return false;
+  await prewarmPostProcessingAsync(loadingToken);
+  if (!await stage(98, 'Rendering the first arena frame')) return false;
+
   hud.clearAwards();
-  setStyle(document.getElementById('scores'), 'display', '');
+  if (network) {
+    G.timeLeft = Math.max(0, (multiplayer.phaseEndsAt - multiplayer.serverNow()) / 1000);
+    if (guest) {
+      const snapshot = network.resumeSnapshot || multiplayer.lastSnapshot;
+      if (snapshot?.mapId === mapDef.id && snapshot.authorityEpoch === multiplayer.authorityEpoch) {
+        applyMultiplayerSnapshot(snapshot);
+      }
+      G.mpLastSnapshotAt = performance.now();
+    } else activateMatchHost(network.resumeSnapshot);
+  }
+  hud.show(true);
+  hud.update(0, { ...G, ping: network && Math.round(multiplayer.lastPong) });
+  setStyle(byId('scores'), 'display', '');
+  setStyle(byId('endscreen'), 'display', 'none');
+  setText(byId('catchtitle'), 'Click to play');
   setStyle(clickcatch, 'display', gameplayOverlayDisplay());
+  renderFrame();
   requestPointerLock();
-  if (freshMusic) startMatchMusic();
+  if (network?.freshMusic !== false) startMatchMusic();
   else musicPlay();
-  // Loading/compilation time is not a gameplay frame and must not influence
-  // Auto's frame sampler when the first requestAnimationFrame arrives.
   G.lastT = performance.now();
   startGameLoop();
   finishMapLoading(loadingToken);
-}
-
-function startMatch(mapDef, mode = 'ffa', freshMusic = true) {
-  const token = mapLoadingScreen?.hidden ? showMapLoading(mapDef) : mapLoadingToken;
-  setMapLoadingProgress(20, 'Shared assets ready', token);
-  for (const stage of createMatchStages(mapDef, mode, token, freshMusic)) {
-    setMapLoadingProgress(stage.progress, stage.status, token);
-    stage.syncWork?.();
-  }
-}
-
-async function startMatchProgressively(mapDef, mode = 'ffa', token = mapLoadingToken, freshMusic = true) {
-  for (const stage of createMatchStages(mapDef, mode, token, freshMusic)) {
-    if (!setMapLoadingProgress(stage.progress, stage.status, token)) return;
-    await paintLoadingStage();
-    if (stage.asyncWork) await stage.asyncWork();
-    else stage.syncWork?.();
-  }
+  return true;
 }
 
 function multiplayerSlotById(id = multiplayer.slotId) {
@@ -1869,196 +1872,17 @@ function multiplayerColorForTeam(team, fallback = '#ffffff') {
   return fallback;
 }
 
-function addTeamMarker(ch) {
-  if (!ch?.mesh || ch._teamMarker || ch.team !== 'blue') return;
+function addTeamMarker(ch, team = G?.player?.team) {
+  if (!ch?.mesh || ch._teamMarker || ch.team !== team || (team !== 'blue' && team !== 'red')) return;
   const m = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.42, 6),
-    new THREE.MeshBasicMaterial({ color: 0x5cb3ff }));
+    new THREE.MeshBasicMaterial({ color: team === 'blue' ? 0x5cb3ff : 0xff5c5c }));
   m.position.y = 2.4;
   m.rotation.x = Math.PI;
   ch.mesh.add(m);
   ch._teamMarker = m;
 }
 
-function startMultiplayerMatch(mapDef, mode = multiplayer.mode || 'ffa', freshMusic = true) {
-  const loadingToken = mapLoadingScreen?.hidden ? showMapLoading(mapDef) : mapLoadingToken;
-  setMapLoadingProgress(20, 'Shared assets ready', loadingToken);
-  finishAtriumAutoGraphicsTest();
-  inGameAutoTestStarted = false;
-  applyPendingGraphicsMode();
-  teardown();
-  resetAdaptiveRenderScale({ preserveDetection: true });
-  camera.fov = 75;
-  camera.near = 0.1;
-  camera.far = 900;
-  camera.updateProjectionMatrix();
-  const scene = new THREE.Scene();
-  scene.environment = envTexture;
-  const world = mapDef.build(scene);
-  if (Number.isFinite(multiplayer.phaseEndsAt)) {
-    world.shuffleMyceliumToads?.(multiplayer.phaseEndsAt);
-  }
-  setMapLoadingProgress(48, 'Multiplayer arena geometry built', loadingToken);
-  renderer.toneMappingExposure = world.toneMappingExposure ?? 1.02;
-  buildCollisionIndex(world);
-  bindWorldPresentation(world, true);
-  world.spawnsAll = uniqueSpawnPoints([...world.spawns.blue, ...world.spawns.red, ...(world.spawns.ffa || [])]);
-  buildWaypointGraph(world);
-  scene.add(camera);
-  renderPass.scene = scene;
-  setMapLoadingProgress(62, 'Routes and collision ready', loadingToken);
-
-  const fxPool = fxPoolForScene(scene);
-  const player = new Player(camera, world);
-  const playerSlot = multiplayerSlotById();
-  const playerTeam = multiplayerTeamForSlot(playerSlot, mode);
-  player.id = multiplayer.slotId;
-  player.color = multiplayerColorForTeam(playerTeam, playerSlot?.color || '#ffd23c');
-  player.team = playerTeam;
-  player.name = multiplayer.name || 'YOU';
-  player.score = 0;
-  player.awards = {};
-  player.killChain = null;
-
-  const characters = [player];
-  const projectiles = new ProjectileSystem(scene, world, {
-    spawnPuff: (p, c, s) => fxPool.spawnPuff(p, c, s),
-    characters: () => characters,
-    // Guest projectiles are presentation/prediction only. Damage feedback is
-    // shown after the host confirms the hit in an authoritative snapshot.
-    onDamage: () => {},
-    targets: () => shootableWorldTargets(),
-    onTargetDamage: (target, dmg, attacker, ctx) => {
-      // The gator has no health authority to reconcile; react immediately on
-      // the shooter's client. Destructible world targets remain host-owned.
-      if (target?.kind === 'canal-gator' || G?.multiplayerHost) {
-        damageWorldTarget(target, dmg, attacker, ctx);
-      }
-    },
-  });
-  const pickups = new PickupManager(scene, world.pickups, { onPickup });
-  world.onPad = (ch) => { if (ch.isPlayer) sfx('boing'); };
-  world.onPortalTransit = (ch, source) => {
-    if (ch) ch._portalEpoch = (ch._portalEpoch || 0) + 1;
-    sfx('portal', ch.isPlayer ? null : source);
-  };
-  bindMyceliumToadEffects(world);
-  world.onGatorChomp = () => sfx('chomp', world.gator?.group?.position);
-  world.onGatorBite = (ch) => {
-    // The host owns environmental damage and distributes the resulting health
-    // snapshot/events, preventing every client from applying the same bite.
-    if (!ch?.alive) return;
-    if (!G?.multiplayerHost) return;
-    applyDamage(ch, 35, GATOR, { environmental: true, silentImpact: true });
-    sfx('gatorhit', ch.isPlayer ? null : ch.pos);
-    if (ch.isPlayer) hud.message('GATOR BITE -35', '#b8e35b');
-  };
-  world.onSharkBite = (ch, sharkPos) => {
-    // As with the canal gator, only the host applies authoritative wildlife
-    // damage. Every client still animates the same local predator pursuit.
-    if (!ch?.alive || !G?.multiplayerHost) return;
-    applyDamage(ch, 55, SHARK, { environmental: true, silentImpact: true });
-    sfx('chomp', sharkPos || (ch.isPlayer ? null : ch.pos));
-    sfx('gatorhit', ch.isPlayer ? null : ch.pos);
-    if (ch.isPlayer) hud.message('SHARK BITE -55', '#8ed8e8');
-  };
-  world.onSharkBeached = () => hud.message('SHARK ON DECK!', '#8ed8e8');
-  world.onTideWarning = () => sfx('siren');
-  world.onSurgeHit = (ch) => {
-    sfx('wave', ch?.isPlayer ? null : ch?.pos);
-    if (ch?.isPlayer) hud.message('WAVE IMPACT', '#9de9ff');
-  };
-  world.onLightningStrike = (pos) => sfx('thunder', pos);
-  world.onLightningHit = (ch) => {
-    // Host owns environmental lightning damage; every client still renders the bolt.
-    if (!ch?.alive || !G?.multiplayerHost) return;
-    ch.paralyzeT = Math.max(ch.paralyzeT || 0, 2);
-    if (ch.vel) {
-      ch.vel.x *= 0.08;
-      ch.vel.z *= 0.08;
-      if (ch.vel.y > 0) ch.vel.y *= 0.25;
-    }
-    applyDamage(ch, 50, LIGHTNING, { environmental: true });
-    if (ch.isPlayer) hud.message('LIGHTNING STRIKE', '#dff7ff');
-  };
-  world.onSolarFlareWarning = () => {
-    sfx('siren');
-    hud.message('SOLAR FLARE INBOUND — GET INSIDE', '#ff5638');
-  };
-  world.onSolarFlareStrike = () => sfx('thunder');
-  world.onSolarFlareHit = (ch) => {
-    if (!ch?.alive || !G?.multiplayerHost) return;
-    applyDamage(ch, 33, SOLAR_FLARE, { environmental: true });
-    if (ch.isPlayer) hud.message('SOLAR FLARE -33', '#ff5638');
-  };
-  world.getPickups = () => pickups.items;
-
-  G = {
-    multiplayer: true, atrium: false, mapDef, mode, scene, world, player, characters,
-    projectiles, pickups, fxPool,
-    remoteSlots: new Map(),
-    mpDropIds: new Set(),
-    mpTracerPool: createMultiplayerTracerPool(scene, projectiles.geoBall),
-    scores: { blue: 0, red: 0 },
-    timeLeft: Math.max(0, (multiplayer.phaseEndsAt - Date.now()) / 1000),
-    respawnTimers: new Map(),
-    over: false,
-    paused: false,
-    showBoard: false,
-    lastT: performance.now(),
-    mpSendT: 0,
-    mpSyncedSelf: false,
-    mpSawSelfSnapshot: false,
-    mpWorldTimeSynced: false,
-    mpLastSnapshotAt: performance.now(),
-    mpSnapshotStalled: false,
-    mpConnectionPaused: false,
-  };
-  G.podiumAnchor = resolvePodiumAnchor(world);
-  syncRenderQuality();
-  updateGraphicsUI();
-  setMapLoadingProgress(82, 'Network combatants and pickups ready', loadingToken);
-
-  respawnCharacter(player, true);
-  if (world.grappleEnabled) hud.message('FIND A TREETOP GRAPPLE — SHIFT / RIGHT CLICK ONCE EQUIPPED', '#a8ff70');
-  player.update(0, () => {});
-  setMapLoadingProgress(88, 'Spawn point and camera ready', loadingToken);
-  prewarmMatchVisuals(scene, player, characters, projectiles, fxPool);
-  prewarmEventVisuals();
-  prewarmVictoryPodium();
-  setMapLoadingProgress(90, 'Uploading arena textures', loadingToken);
-  initializeSceneTextures(collectSceneTextures(scene));
-  setMapLoadingProgress(94, 'Preparing graphics buffers', loadingToken);
-  prewarmPostProcessing();
-  setMapLoadingProgress(98, 'Rendering the first arena frame', loadingToken);
-  renderFrame();
-  setMapLoadingProgress(99, 'Arena frame ready', loadingToken);
-  hud.show(true);
-  setStyle(document.getElementById('scores'), 'display', '');
-  setStyle(document.getElementById('endscreen'), 'display', 'none');
-  setText(document.getElementById('catchtitle'), 'CLICK TO RESUME');
-  setStyle(clickcatch, 'display', gameplayOverlayDisplay());
-  requestPointerLock();
-  if (freshMusic) startMatchMusic();
-  else musicPlay();
-  G.lastT = performance.now();
-  startGameLoop();
-  finishMapLoading(loadingToken);
-}
-
-function startMultiplayerHostMatch(
-  mapDef,
-  mode = multiplayer.mode || 'ffa',
-  resumeSnapshot = null,
-  freshMusic = true,
-) {
-  startMatch(mapDef, mode, freshMusic);
-  if (!G) return;
-  if (Number.isFinite(multiplayer.phaseEndsAt)) {
-    G.world.shuffleMyceliumToads?.(multiplayer.phaseEndsAt);
-  }
-  bindWorldPresentation(G.world, true);
-  const playerSlot = multiplayerSlotById();
-  const playerTeam = multiplayerTeamForSlot(playerSlot, mode);
+function activateMatchHost(resumeSnapshot) {
   G.multiplayerHost = true;
   multiplayer.pendingShots = [];
   G.mpSnapshotT = 0;
@@ -2067,13 +1891,6 @@ function startMultiplayerHostMatch(
   G.remoteHumans = new Map();
   G.mpConnectionPaused = false;
   G.paused = false;
-  setText(document.getElementById('catchtitle'), 'CLICK TO RESUME');
-  setStyle(clickcatch, 'display', gameplayOverlayDisplay());
-  G.player.id = multiplayer.slotId;
-  G.player.name = multiplayer.name || 'YOU';
-  G.player.color = multiplayerColorForTeam(playerTeam, playerSlot?.color || '#ffd23c');
-  G.player.team = playerTeam;
-  addTeamMarker(G.player);
   let botIdx = 0;
   for (const ch of G.characters) {
     if (ch === G.player) continue;
@@ -2111,9 +1928,10 @@ function applyHostHandoffSnapshot(snap) {
   const phaseEndsAt = Number.isFinite(snap.phaseEndsAt)
     ? snap.phaseEndsAt
     : multiplayer.phaseEndsAt;
-  G.timeLeft = Math.max(0, ((phaseEndsAt || Date.now()) - Date.now()) / 1000);
+  G.timeLeft = Math.max(0, ((phaseEndsAt || multiplayer.serverNow()) - multiplayer.serverNow()) / 1000);
   syncMultiplayerWorldTime(snap, multiplayer.estimateSnapshotAge(snap), true);
   G.mpDropIds ||= new Set();
+  restoreJackpot(G.world.jackpot, snap.jackpot);
   applyScoreTargetCooldowns(snap.targetCooldowns);
   G.pickups?.applyAuthoritativeState?.(snap.pickups || []);
 
@@ -2123,6 +1941,7 @@ function applyHostHandoffSnapshot(snap) {
     if (!ch || !state.pos) continue;
     ch.name = state.name || ch.name;
     ch.color = state.color || ch.color;
+    if (ch.mesh?.runner) setKitColor(ch.mesh, colorHex(ch));
     ch.team = state.team || ch.team;
     ch.pos.set(state.pos.x, state.pos.y, state.pos.z);
     ch.vel?.set(state.vel?.x || 0, state.vel?.y || 0, state.vel?.z || 0);
@@ -2148,7 +1967,6 @@ function applyHostHandoffSnapshot(snap) {
     ch._dualBlasterNextLeft = false;
     applyMultiplayerCombatState(ch, state);
     ch.grapple = state.grapple === true;
-    if (ch.grappleViewmodel) ch.grappleViewmodel.visible = ch.grapple && ch.alive;
     if (!ch.grapple) ch.detachGrapple?.();
     if (ch.isPlayer) {
       ch.grappleAttached = !!state.grappleAnchor;
@@ -2225,13 +2043,13 @@ function removeCharacter(ch) {
   const idx = G.characters.indexOf(ch);
   if (idx >= 0) G.characters.splice(idx, 1);
   disposeNameTag(ch);
-  if (ch.mesh) G.scene.remove(ch.mesh);
+  if (ch.mesh) { G.scene.remove(ch.mesh); releaseModels(ch.mesh); }
   G.respawnTimers.delete(ch);
 }
 
 function addReplacementBot() {
   if (!G?.multiplayerHost) return;
-  const playerLimit = Math.max(2, Math.floor(mapPlayerLimit(G.mapDef, G.world.playerCount || 8)));
+  const playerLimit = mapPlayerLimit(G.mapDef);
   if (G.characters.length >= playerLimit) return;
   const usedIds = new Set(G.characters.map(ch => ch.id).filter(Boolean));
   let i = 0;
@@ -2379,9 +2197,6 @@ function updateRemoteHuman(ch, dt, fire) {
     // their current authoritative position (prevents spoofing shot origins).
     const baseCoords = resolveShotBasePos(ch.pos, shotRequest?.pos, 6);
     const shotBasePos = new THREE.Vector3(baseCoords.x, baseCoords.y, baseCoords.z);
-    const origin = shotBasePos.clone()
-      .addScaledVector(up, (G.world.mounted ? 2.5 + HORSE_HEIGHT_DELTA : 1.55) * visualScale)
-      .addScaledVector(dir, 0.8 * visualScale);
     const requestedSide = shotRequest?.handSide;
     const side = requestedSide === -1 || requestedSide === 1
       ? requestedSide
@@ -2389,14 +2204,8 @@ function updateRemoteHuman(ch, dt, fire) {
     if ((requestedSide === -1 || requestedSide === 1) && ch.dualBlaster) {
       ch._dualBlasterNextLeft = side > 0;
     }
-    const right = new THREE.Vector3().crossVectors(dir, up).normalize();
-    origin.addScaledVector(right, side * 0.22 * visualScale);
     const vrMuzzle = boundedVRMuzzle(shotRequest?.vrMuzzle);
-    if (vrMuzzle) {
-      origin.copy(shotBasePos).addScaledVector(up,
-        (G.world.mounted ? 2.48 + HORSE_HEIGHT_DELTA : 1.6) * visualScale);
-      origin.add(new THREE.Vector3(vrMuzzle.x, vrMuzzle.y, vrMuzzle.z));
-    }
+    const { origin, offset } = playerShot(G.world,shotBasePos,up,dir,side,visualScale,vrMuzzle,w.beam);
     if (shotRequest && Number.isFinite(shotRequest.sampledAt) && G.projectiles) {
       const hostNowSec = multiplayer.serverNow() / 1000;
       const shotTimeSec = shotRequest.sampledAt / 1000;
@@ -2406,11 +2215,11 @@ function updateRemoteHuman(ch, dt, fire) {
       const startProjCount = G.projectiles.projectiles.length;
       const startBeamCount = G.projectiles.beams.length;
       withRewoundPoses(G.characters, ch, viewTimeSec, () => {
-        fire(ch, origin, dir, ch.weapon || 'blaster');
+        fire(ch, origin, dir, ch.weapon || 'blaster', offset);
         G.projectiles.advanceLagCompensatedShot(startProjCount, startBeamCount, shotAgeSec, G.characters);
       }, MAX_LAG_COMP_SECONDS);
     } else {
-      fire(ch, origin, dir, ch.weapon || 'blaster');
+      fire(ch, origin, dir, ch.weapon || 'blaster', offset);
     }
     ch.finishWeaponShot(w, 0);
     if (commands && w.warmup) ch.cooldown = w.warmup;
@@ -2433,7 +2242,7 @@ function updateRemoteHuman(ch, dt, fire) {
       ch.horseVisual.rotation.y = (ch.horseHeading || 0) - (ch.yaw || 0);
       const gait = performance.now() * 0.012;
       const pace = Math.min(1, horizontalSpeed / Math.max(1, G.world.playerSpeed));
-      for (const leg of ch.horseLegs || []) leg.rotation.x = Math.sin(gait + leg.userData.gaitPhase) * 0.48 * pace;
+      ride(ch.horseVisual, ch.horseLegs, gait, pace);
       ch.horseVisual.position.y = Math.abs(Math.sin(gait * 2)) * 0.035 * pace;
     }
   }
@@ -2612,6 +2421,7 @@ function ensureRemoteSlot(state) {
   };
   syncRemoteSlotGun(remote);
   setNameTag(remote, remote.name, remote.color);
+  addTeamMarker(remote);
   G.remoteSlots.set(state.id, remote);
   G.characters.push(remote);
   return remote;
@@ -2621,8 +2431,9 @@ function applyMultiplayerSnapshot(snap) {
   if (!G?.multiplayer) return;
   G.mode = snap.mode || G.mode || 'ffa';
   if (snap.scores) G.scores = { blue: snap.scores.blue || 0, red: snap.scores.red || 0 };
+  restoreJackpot(G.world.jackpot, snap.jackpot);
   applyScoreTargetCooldowns(snap.targetCooldowns);
-  G.timeLeft = Math.max(0, (snap.phaseEndsAt - Date.now()) / 1000);
+  G.timeLeft = Math.max(0, (snap.phaseEndsAt - multiplayer.serverNow()) / 1000);
   const snapshotReceivedAt = performance.now();
   const snapshotAge = multiplayer.estimateSnapshotAge(snap);
   syncMultiplayerWorldTime(snap, snapshotAge);
@@ -2677,9 +2488,7 @@ function applyMultiplayerSnapshot(snap) {
       }
       const hadGrapple = G.player.grapple;
       G.player.grapple = state.grapple === true;
-      if (G.player.grappleViewmodel) {
-        G.player.grappleViewmodel.visible = G.player.grapple && state.alive !== false;
-      }
+      if (hadGrapple !== G.player.grapple) G.player.syncHandPose();
       if (!G.player.grapple) G.player.detachGrapple();
       if (!hadGrapple && G.player.grapple && G.mpSawSelfSnapshot) {
         sfx('powerup');
@@ -2691,7 +2500,10 @@ function applyMultiplayerSnapshot(snap) {
     }
     const remote = ensureRemoteSlot(state);
     remote.name = state.name;
-    remote.color = state.color;
+    if (state.color !== remote.color) {
+      remote.color = state.color;
+      setKitColor(remote.mesh, colorHex(remote));
+    }
     remote.team = state.team || remote.team;
     remote.human = state.human;
     remote.hp = state.hp;
@@ -2763,11 +2575,19 @@ function applyMultiplayerSnapshot(snap) {
     remote.warmupAudioStop?.();
     disposeNameTag(remote);
     G.scene.remove(remote.mesh);
+    releaseModels(remote.mesh);
     G.remoteSlots.delete(id);
     const idx = G.characters.indexOf(remote);
     if (idx >= 0) G.characters.splice(idx, 1);
   }
-  for (const ev of snap.events || []) {
+  applyMultiplayerEvents(snap.events || []);
+  G.pickups?.applyAuthoritativeState?.(snap.pickups || []);
+  reconcileMultiplayerDrops(snap.drops || []);
+}
+
+function applyMultiplayerEvents(events) {
+  if (!G?.multiplayer || G.over) return;
+  for (const ev of events) {
     if (ev.type === 'shot') spawnMultiplayerTracer(ev);
     if (ev.type === 'meteor') spawnMeteorVisual(ev, false);
     if (ev.type === 'comet-spawn') spawnCometVisual(ev, false);
@@ -2777,6 +2597,10 @@ function applyMultiplayerSnapshot(snap) {
       hud.hitmarker();
       sfx('hit');
       if (target) spawnDmgMarker(target, ev.amount || 0);
+    }
+    if (ev.type === 'damage' && ev.targetId === multiplayer.slotId) {
+      hud.damageFlash(G.player, G.characters.find(c => c.id === ev.attackerId));
+      sfx('hurt');
     }
     if (ev.type === 'damage' && ev.attackerId === 'gator' &&
       ev.targetId === multiplayer.slotId) {
@@ -2804,7 +2628,7 @@ function applyMultiplayerSnapshot(snap) {
         (ev.victimId === multiplayer.slotId ? G.player : { name: 'Player', color: '#ccc' });
       if (ev.killerId === 'gator' || ev.killerId === 'shark') hud.chompFeed(victim);
       else hud.killfeed(killer, victim);
-      if (ev.victimId === multiplayer.slotId) {
+      if (ev.victimId === multiplayer.slotId && !G.player.alive) {
         const weaponName = WEAPONS[ev.weapon]?.name || 'ENVIRONMENT';
         const environmentText = ev.weapon === 'environment'
           ? environmentalEliminationText(ev.killerId, killer.name)
@@ -2819,11 +2643,10 @@ function applyMultiplayerSnapshot(snap) {
       hud.awardFeed(player, ev.title, ev.color || '#ffd23c');
       if (ev.playerId === multiplayer.slotId) {
         hud.award(ev.title, ev.sub || '', ev.color || '#ffd23c');
+        announceAward(ev.key);
       }
     }
   }
-  G.pickups?.applyAuthoritativeState?.(snap.pickups || []);
-  reconcileMultiplayerDrops(snap.drops || []);
 }
 
 function applyMultiplayerLoadout(state) {
@@ -2991,7 +2814,7 @@ function updateRemoteSlots(dt) {
       remote.horseVisual.rotation.y = (remote.horseHeading || 0) - (remote.yaw || 0);
       const gait = performance.now() * 0.012;
       const pace = Math.min(1, Math.hypot(dx, dz) / Math.max(0.001, dt * G.world.playerSpeed));
-      for (const leg of remote.horseLegs || []) leg.rotation.x = Math.sin(gait + leg.userData.gaitPhase) * 0.48 * pace;
+      ride(remote.horseVisual, remote.horseLegs, gait, pace);
     }
     syncRemoteGrappleVisual(remote);
     syncJetpackVisual(remote, dt);
@@ -3076,6 +2899,9 @@ function spawnMultiplayerTracer(ev) {
   // host-confirmed shot on the return trip made every trigger pull appear to
   // echo a fraction of a second later; damage/hit events remain authoritative.
   if (ev.shooterId === multiplayer.slotId) return;
+  sfx(weapon.sound, from);
+  const shooter = G.remoteSlots.get(ev.shooterId);
+  if (shooter) shooter.lastVisualShot = performance.now();
   const color = parseInt(String(ev.color || '#ffd23c').replace('#', ''), 16) || 0xffd23c;
   if (weapon.beam) {
     mpTracerDir.subVectors(to, from).normalize();
@@ -3099,12 +2925,9 @@ function spawnMultiplayerTracer(ev) {
   for (let i = 0; i < pellets; i++) {
     const tracer = pool.acquire();
     const { mesh, mat } = tracer;
-    mesh.geometry = G.projectiles.geoBall;
-    if (weapon.disc) mesh.scale.set(weapon.size * 1.5, weapon.size * 0.35, weapon.size * 1.5);
-    else mesh.scale.setScalar(Math.max(weapon.size, 0.1));
-    // Pooled tracers may previously have represented a differently sized shot.
-    // Replace the baseline every time so later shots never inherit its scale.
-    mesh._recursiveBaseScale = mesh.scale.clone();
+    mesh.geometry = G.projectiles.rounds.geometry(weapon);
+    mesh.scale.setScalar(Math.max(weapon.size, .1));
+    (mesh._recursiveBaseScale ||= new THREE.Vector3()).copy(mesh.scale);
     tracer.to.copy(to);
     if (pellets > 1) {
       const spread = dist * 0.03;
@@ -3121,6 +2944,7 @@ function spawnMultiplayerTracer(ev) {
     tracer.weaponId = weaponId;
     tracer.shooterId = ev.shooterId || null;
     tracer.projectileSize = weapon.size || 0.1;
+    tracer.heard = false;
     tracer.bounced = 0;
     tracer.bounceLimit = weapon.bounce || 0;
     tracer.generation++;
@@ -3133,7 +2957,8 @@ function spawnMultiplayerTracer(ev) {
       pool.release(tracer);
       continue;
     }
-    mat.color.setHex(color);
+    mat.vertexColors = true;
+    aimRound(mesh, tracer.vel, weapon, 0);
     mat.opacity = 0.95;
     mesh.material = mat;
     mesh.position.copy(tracer.pos);
@@ -3179,6 +3004,7 @@ function updateMultiplayerTracers(dt) {
         tr.previous.multiplyScalar(traversalResult);
         mpTracerStep.multiplyScalar(traversalResult);
       }
+      flyBy(tr);
       if (tr.weapon?.remoteBounce) {
         const shooter = G.characters.find(ch => ch.id === tr.shooterId);
         for (const ch of G.characters) {
@@ -3191,12 +3017,14 @@ function updateMultiplayerTracers(dt) {
         const radius = tr.projectileSize * 0.6;
         if (pointHitsWorld(tr.pos, radius, G.world)) {
           applyProjectileBounce(tr, tr.previous, mpTracerStep, mpTracerProbe, G.world);
+          if (tr.vel.lengthSq() > 36) sfx('ricochet', tr.pos);
         }
       }
     }
     const done = traversalFailed || detonated || tr.t >= tr.life;
     const a = Math.min(1, tr.t / tr.life);
     tr.mesh.position.copy(tr.pos);
+    aimRound(tr.mesh, tr.vel, tr.weapon, tr.t);
     tr.mat.opacity = tr.weapon?.remoteBounce
       ? Math.min(0.95, Math.max(0, (1 - a) * 4))
       : Math.max(0, 1 - a);
@@ -3209,6 +3037,7 @@ function updateMultiplayerTracers(dt) {
           Math.max(3.2, (tr.weapon.splash || 0) * 0.75),
         );
       } else if (tr.impact) {
+        sfx(tr.weapon?.splash ? 'explode' : 'impact', tr.pos);
         G.fxPool.spawnPuff(
           tr.pos,
           tr.currentColor || tr.color,
@@ -3225,7 +3054,7 @@ function endMatch(toLobby) {
   teardown();
   hud.show(false);
   hud.clearAwards();
-  if (toLobby) startAtrium();
+  if (toLobby) atriumReady = startAtrium();
   else document.exitPointerLock?.();
 }
 
@@ -3297,6 +3126,12 @@ function spawnHasSupport(pos, ch) {
 }
 
 function spawnIsClear(pos, ch) {
+  for (const ramp of G.world.ramps) {
+    if (!inRampFootprint(ramp, pos.x, pos.z)) continue;
+    const surface = rampSurfaceY(ramp, pos.x, pos.z);
+    const bottom = ramp.solidToGround ? (ramp.solidBottom ?? -.5) : surface - .5;
+    if (surface > pos.y + .08 && bottom < pos.y + ch.height) return false;
+  }
   const probe = new THREE.Vector3();
   const up = G.world.escher ? (nearestEscherSpawnUp(pos) || ch.up || new THREE.Vector3(0, 1, 0)) : null;
   const sphereYs = [ch.radius, ch.height * 0.5, ch.height - ch.radius];
@@ -3362,19 +3197,17 @@ function pickSpawnPoint(spawns, ch, poolKey) {
     ordered = ordered.filter(i => spawnSurfaceKey(spawns[i]) !== lastFace)
       .concat(ordered.filter(i => spawnSurfaceKey(spawns[i]) === lastFace));
   }
-  const awayFromPlayers = [];
-  const nearPlayers = [];
+  let picked, best = Infinity;
   for (const idx of ordered) {
     const p = safeSpawnPoint(spawns[idx], ch);
     if (!p) continue;
-    const crowded = G.characters?.some(other => {
-      if (other === ch || !other.alive) return false;
-      const dy = Math.abs((other.pos.y || 0) - p.y);
-      return dy < 8 && other.pos.distanceToSquared(p) < 10 * 10;
-    });
-    (crowded ? nearPlayers : awayFromPlayers).push([idx, p]);
+    const risk = spawnRisk(p, ch, G.characters, G.world, G.spawnBatchUsed);
+    if (risk < best) {
+      picked = [idx, p];
+      best = risk;
+      if (!risk) break;
+    }
   }
-  const picked = awayFromPlayers[0] || nearPlayers[0];
   if (picked) {
     const [idx, p] = picked;
     const coordKey = spawnCoordKey(spawns[idx]);
@@ -3393,19 +3226,24 @@ function pickSpawnPoint(spawns, ch, poolKey) {
   return spawns[fallbackIdx].clone();
 }
 
-function respawnCharacter(ch, initial = false) {
+function respawnCharacter(ch, initial = false, opening = null) {
   const useTeamStart = initial && G.mode === 'tdm';
   const baseSpawns = useTeamStart ? G.world.spawns[ch.team] : G.world.spawnsAll;
   const spawns = (ch.isPlayer && G.world.playerSpawns && !useTeamStart) ? G.world.playerSpawns : baseSpawns;
   const poolKey = useTeamStart ? `start:${ch.team}` : 'all';
   if (G.spawnBatchUsed && !G.spawnBatchUsed.has(poolKey)) G.spawnBatchUsed.set(poolKey, new Set());
   if (G.spawnBatchUsedFaces && !G.spawnBatchUsedFaces.has(poolKey)) G.spawnBatchUsedFaces.set(poolKey, new Set());
-  const p = pickSpawnPoint(spawns, ch, poolKey);
+  const first = ch.isPlayer && initial && !useTeamStart &&
+    (G.world.startSpot || (opening && safeSpawnPoint(opening.pos, ch)));
+  const p = first || pickSpawnPoint(spawns, ch, poolKey);
+  if (first) G.spawnBatchUsed?.get(poolKey)?.add(spawnCoordKey(first));
   if (useTeamStart) {
     lastSpawnByKey.set(spawnPoolKey('all'), spawnCoordKey(p));
     if (G.world.escher) lastSpawnFaceByKey.set(spawnPoolKey('all'), spawnSurfaceKey(p));
   }
   ch.spawn(p);
+  if (first && opening) ch.pitch = opening.pitch;
+  if (ch.isPlayer && initial && G.world.jackpot) ch.pitch = -.09;
   clearDrowningState(ch);
   if (ch._toadEffects) ch._toadEffects.length = 0;
   ch._toadEffectCooldown = 0;
@@ -3435,25 +3273,6 @@ function colorHex(ch, fallback = 0xffd23c) {
   return parseInt(String(ch.color).replace('#', ''), 16) || fallback;
 }
 
-function podiumMaterial(color, opts = {}) {
-  return new THREE.MeshStandardMaterial({
-    color,
-    roughness: 0.58,
-    metalness: 0.08,
-    envMapIntensity: 0.45,
-    ...opts,
-  });
-}
-
-function podiumBox(scene, x, y, z, w, h, d, material) {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
-  mesh.position.set(x, y, z);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  scene.add(mesh);
-  return mesh;
-}
-
 function paintEndTextCanvas(canvas, g, text, {
   color = '#7dff7d',
   stroke = 'rgba(0,0,0,.78)',
@@ -3481,11 +3300,11 @@ function paintEndTextCanvas(canvas, g, text, {
   g.font = font;
   g.lineWidth = 9;
   g.strokeStyle = stroke;
-  g.strokeText(text, width / 2, sub ? height * 0.42 : height / 2);
+  g.strokeText(text, width / 2, sub ? height * .38 : height * .54, width * .92);
   g.fillStyle = color;
-  g.fillText(text, width / 2, sub ? height * 0.42 : height / 2);
+  g.fillText(text, width / 2, sub ? height * .38 : height * .54, width * .92);
   if (!sub) return;
-  g.font = 'bold 28px Arial';
+  g.font = '400 33px Russo, Arial';
   g.lineWidth = 5;
   g.strokeStyle = stroke;
   g.strokeText(sub, width / 2, height * 0.72);
@@ -3549,7 +3368,7 @@ function makePodiumRankSprite(rank, color) {
     bg: null,
     width: 320,
     height: 320,
-    font: 'bold 150px "Arial Black", Arial',
+    font: 'italic 900 252px Kanit, Impact, sans-serif',
     scale: [0.98, 0.98],
   });
 }
@@ -3571,6 +3390,7 @@ function podiumSurfaceYAt(world, x, z) {
 }
 
 function resolvePodiumAnchor(world) {
+  if (world.podiumAnchor) return world.podiumAnchor.clone();
   const preferred = world.podiumSpot;
   if (preferred) {
     const y = podiumSurfaceYAt(world, preferred.x, preferred.z);
@@ -3594,8 +3414,10 @@ function resolvePodiumAnchor(world) {
 function createVictoryWinnerSlot(stage, spec, place) {
   const avatar = buildBotMesh(0xffd23c, G.world.mounted);
   const group = avatar.group;
-  const baseRotY = place === 1 ? -0.34 : place === 2 ? 0.34 : 0;
-  const baseScale = place === 0 ? 1.18 : 1.05;
+  const mounted = !!avatar.horse;
+  const baseRotY = place === 1 ? -.34 : place === 2 ? .34 : 0;
+  if (mounted) avatar.horse.rotation.y = (place === 2 ? 1 : -1) * .96 - baseRotY;
+  const baseScale = mounted ? (place === 0 ? .744 : .69) : (place === 0 ? 1.18 : 1.05);
   group.position.set(spec.x, spec.h + 0.02, -0.08);
   group.rotation.y = baseRotY;
   group.scale.setScalar(baseScale);
@@ -3616,12 +3438,12 @@ function createVictoryWinnerSlot(stage, spec, place) {
     color: '#ffffff',
     sub: '0 PTS',
     subColor: '#dbe8ff',
-    bg: 'rgba(3,7,14,.92)',
+    bg: '#100c29',
     border: '#ffd23c',
-    scale: [3.05, 0.8],
-    font: 'bold 38px "Arial Black", Arial',
+    scale: [2.98, .83],
+    font: 'italic 900 69px Kanit, Impact, sans-serif',
   });
-  name.position.set(spec.x, spec.h + 2.72, 0.05);
+  name.position.set(spec.x, spec.h + (mounted ? 2.99 : 2.75), 0.05);
   name.material.depthTest = false;
   name.renderOrder = 20;
   stage.add(name);
@@ -3634,7 +3456,7 @@ function createVictoryWinnerSlot(stage, spec, place) {
     baseRotY,
     baseScale,
     phase: place * 0.23,
-    hopHeight: place === 0 ? 0.42 : 0.3,
+    hopHeight: mounted ? .148 : place === 0 ? .42 : .3,
     hopSpeed: place === 0 ? 1.55 : 1.35,
   };
 }
@@ -3649,11 +3471,11 @@ function populateVictoryWinners(presentation, ranked, resetPose = true) {
     slot.name.visible = !!ch;
     if (!ch) return;
     const color = colorHex(ch);
-    slot.body.material.color.setHex(color);
-    slot.visor.material.emissive.setHex(color);
+    setKitColor(slot.group, color);
     syncJetpackVisual(ch, 0, slot.jetpack);
     const weaponId = slot.weapons.has(ch.weapon) ? ch.weapon : 'blaster';
     for (const [id, gun] of slot.weapons) gun.visible = id === weaponId;
+    poseRunner({}, 0, slot.group, slot.weapons.get(weaponId));
     if (resetPose) {
       slot.group.position.y = slot.baseY;
       slot.group.rotation.set(0, slot.baseRotY, 0);
@@ -3668,13 +3490,18 @@ function populateVictoryWinners(presentation, ranked, resetPose = true) {
   return avatars;
 }
 
+function podiumFov() {
+  const fit = 2 * Math.atan(.45 / Math.max(.25, camera.aspect)) * 180 / Math.PI;
+  return Math.max(58, fit);
+}
+
 function configureVictoryPresentation(presentation, ranked) {
   const anchor = G.podiumAnchor?.clone() || resolvePodiumAnchor(G.world);
   presentation.stage.position.copy(anchor);
   const avatars = populateVictoryWinners(presentation, ranked);
   const lookAt = anchor.clone().add(new THREE.Vector3(0, 2.25, 0));
   const cameraTarget = anchor.clone().add(new THREE.Vector3(0, 4.15, 11.85));
-  const cameraTargetMatrix = new THREE.Matrix4().lookAt(cameraTarget, lookAt, camera.up);
+  const cameraTargetMatrix = new THREE.Matrix4().lookAt(cameraTarget, lookAt, new THREE.Vector3(0, 1, 0));
   const end = {
     t: 0,
     avatars,
@@ -3686,7 +3513,7 @@ function configureVictoryPresentation(presentation, ranked) {
     cameraStartFov: camera.fov,
     cameraTarget,
     cameraTargetQuaternion: new THREE.Quaternion().setFromRotationMatrix(cameraTargetMatrix),
-    cameraTargetFov: 58,
+    cameraTargetFov: podiumFov(),
     screenRevealed: false,
   };
   presentation.end = end;
@@ -3704,9 +3531,9 @@ function buildVictoryPresentation({ ranked }) {
   // five new lights and a map-wide shadow pass on the final gameplay frame.
   const lightRig = new THREE.Group();
   stage.add(lightRig);
-  const hemi = new THREE.HemisphereLight(0xffe2a8, 0x223040, 1.5);
+  const hemi = new THREE.HemisphereLight(0xffe2a8, 0x223040, .78);
   lightRig.add(hemi);
-  const key = new THREE.DirectionalLight(0xfff2d0, 3.2);
+  const key = new THREE.DirectionalLight(0xfff2d0, 1.88);
   key.position.set(-5, 9, 7);
   key.castShadow = true;
   key.shadow.mapSize.set(1024, 1024);
@@ -3717,25 +3544,10 @@ function buildVictoryPresentation({ ranked }) {
     lightRig.add(l);
   }
 
-  const darkWood = podiumMaterial(0x5a2f1e, { roughness: 0.84 });
-  const green = podiumMaterial(0x15b15b, { emissive: 0x063d23, emissiveIntensity: 0.24 });
-  const brass = podiumMaterial(0xffb02e, { metalness: 0.35, roughness: 0.36 });
-  const bronze = podiumMaterial(0xb96d35, { metalness: 0.22, roughness: 0.5 });
-  const silver = podiumMaterial(0xdfe5f2, { metalness: 0.48, roughness: 0.31 });
-
-  podiumBox(stage, 0, -0.08, 0, 12.5, 0.16, 8.2, darkWood);
-  podiumBox(stage, 0, -0.22, 0, 13.4, 0.22, 9.0, green);
-
-  const pedestalSpecs = [
-    { x: 0, h: 2.5, w: 2.5, d: 2.25, mat: brass, medal: '#ffd23c' },
-    { x: -3.0, h: 1.55, w: 2.3, d: 2.0, mat: silver, medal: '#e5edf8' },
-    { x: 3.0, h: 1.15, w: 2.3, d: 2.0, mat: bronze, medal: '#d98c45' },
-  ];
+  const pedestalSpecs = podium(stage);
   pedestalSpecs.forEach((spec, i) => {
-    podiumBox(stage, spec.x, spec.h / 2, 0, spec.w, spec.h, spec.d, spec.mat);
-    podiumBox(stage, spec.x, spec.h + 0.05, 0, spec.w + 0.36, 0.1, spec.d + 0.36, green);
-    const face = makePodiumRankSprite(i + 1, spec.medal);
-    face.position.set(spec.x, spec.h * 0.5, spec.d / 2 + 0.1);
+    const face = makePodiumRankSprite(i+1,spec.medal);
+    face.position.set(spec.x,spec.h*.5,spec.r+.26);
     face.renderOrder = 4;
     stage.add(face);
   });
@@ -3820,6 +3632,7 @@ function prepareVictoryArenaWarmupState() {
     for (const light of item.lights || []) hide(light);
   }
   hide(G.pickups?.dropPrewarmGroup);
+  hide(G.world.jackpotBeacon);
   for (const object of [
     G.player?.viewmodel,
     G.player?.dualBlasterViewmodel,
@@ -3872,7 +3685,7 @@ function prepareVictoryEventVariantWarmup() {
 function beginVictoryPodiumWarmup(entry, arenaScene) {
   const savedTarget = renderer.getRenderTarget();
   const savedAutoClear = renderer.autoClear;
-  const savedRenderScene = renderPass.scene;
+  const savedRenderScene = activeScene;
   const savedPosition = camera.position.clone();
   const savedQuaternion = camera.quaternion.clone();
   const savedFov = camera.fov;
@@ -3885,7 +3698,7 @@ function beginVictoryPodiumWarmup(entry, arenaScene) {
   const restoreEventVariants = prepareVictoryEventVariantWarmup();
   presentation.stage.removeFromParent();
   arenaScene.add(presentation.stage);
-  renderPass.scene = arenaScene;
+  activeScene = arenaScene;
   camera.position.copy(end.cameraTarget);
   camera.quaternion.copy(end.cameraTargetQuaternion);
   camera.fov = end.cameraTargetFov;
@@ -3893,7 +3706,7 @@ function beginVictoryPodiumWarmup(entry, arenaScene) {
   camera.far = 900;
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld(true);
-  renderer.setRenderTarget(usesLightRenderPath() ? null : composer.renderTarget1);
+  renderer.setRenderTarget(usesLightRenderPath() ? null : glow.sceneTarget);
   return () => {
     arenaScene.remove(presentation.stage);
     restoreEventVariants();
@@ -3901,7 +3714,7 @@ function beginVictoryPodiumWarmup(entry, arenaScene) {
     restoreArenaState();
     renderer.setRenderTarget(savedTarget);
     renderer.autoClear = savedAutoClear;
-    renderPass.scene = savedRenderScene;
+    activeScene = savedRenderScene;
     camera.position.copy(savedPosition);
     camera.quaternion.copy(savedQuaternion);
     camera.fov = savedFov;
@@ -3921,23 +3734,7 @@ function renderVictoryPodiumWarmup(arenaScene) {
     renderer.setRenderTarget(null);
     renderer.render(arenaScene, camera);
   } else {
-    composer.render();
-  }
-}
-
-function prewarmVictoryPodium() {
-  const arenaScene = G.scene;
-  const entry = createVictoryPodiumPrewarm();
-  G.victoryPodiumEntry = entry;
-  if (entry.warmedScenes.has(arenaScene)) return;
-  configureVictoryPresentation(entry.presentation, victoryPodiumPrewarmResult().ranked);
-  const restore = beginVictoryPodiumWarmup(entry, arenaScene);
-  try {
-    renderer.compile(arenaScene, camera);
-    renderVictoryPodiumWarmup(arenaScene);
-    entry.warmedScenes.add(arenaScene);
-  } finally {
-    restore();
+    glow.render(activeScene, camera);
   }
 }
 
@@ -4010,7 +3807,7 @@ async function prepareHighScoreSubmission() {
     let savedName = candidate.playType === 'multiplayer' ? multiplayer.name : '';
     try { savedName = localStorage.getItem('nerf-arena-champion-name') || savedName; } catch { /* ignore */ }
     if (input) input.value = savedName.slice(0, 18);
-    setText(document.getElementById('highscorestatus'), `YOUR ${candidate.score.toLocaleString()} POINTS QUALIFY FOR THE TOP 100`);
+    setText(document.getElementById('highscorestatus'), `TOP 100  ·  ${candidate.score.toLocaleString()} PTS`);
     setStyle(document.getElementById('highscoreform'), 'display', 'flex');
   } catch (err) {
     console.warn('Could not check Hall of Fame qualification:', err);
@@ -4025,6 +3822,7 @@ async function submitHighScore(event) {
   const button = document.getElementById('highscoresubmit');
   const status = document.getElementById('highscorestatus');
   const name = String(input?.value || '').trim();
+  if (candidate?.submitted || button?.disabled) return;
   if (!candidate || !name) {
     setText(status, 'ENTER YOUR NAME TO CLAIM YOUR PLACE');
     input?.focus();
@@ -4040,6 +3838,7 @@ async function submitHighScore(event) {
       body: JSON.stringify({ ...candidate, name }),
     });
     const data = await response.json().catch(() => ({}));
+    if (G?.highScoreCandidate !== candidate) return;
     if (!response.ok) throw new Error(data.error || 'Could not submit high score');
     try { localStorage.setItem('nerf-arena-champion-name', name.slice(0, 18)); } catch { /* ignore */ }
     candidate.submitted = true;
@@ -4047,6 +3846,7 @@ async function submitHighScore(event) {
     setText(button, 'ENTERED');
     sfx('powerup');
   } catch (err) {
+    if (G?.highScoreCandidate !== candidate) return;
     if (input) input.disabled = false;
     if (button) button.disabled = false;
     setText(status, String(err.message || 'COULD NOT SUBMIT').toUpperCase());
@@ -4057,12 +3857,23 @@ function applyVictoryResultUI(result) {
   setText(document.getElementById('endtitle'), result.title);
   setStyle(document.getElementById('endtitle'), 'color', result.color);
   setText(document.getElementById('endstats'), result.stats);
-  setText(document.getElementById('endawards'), awardsLine(G.player.awards));
+  const best = G.roundRecord?.newBest ? 'New best' : '';
+  const medal = ['', 'Gold', 'Silver', 'Bronze'][G.roundRecord?.medal];
+  setText(byId('endawards'), [medal, best, awardsLine(G.player.awards)].filter(Boolean).join('  ·  '));
 }
 
 function revealVictoryScreen(game) {
   if (G !== game || !game.podiumTransitioning) return;
   const transition = game.victoryTransition;
+  const online = !!(game.multiplayer || game.multiplayerHost);
+  if (!online) {
+    game.roundRecord ||= finishRound(game, transition.result.ranked);
+    game.nextArena = nextArena(MAPS, game.mapDef.id, game.mode);
+  }
+  byId('rematch').hidden = online;
+  byId('nextarena').hidden = !game.nextArena;
+  if (game.nextArena) setText(byId('nextarena'), 'Next  ›  ' + game.nextArena.name);
+  setText(byId('againbtn'), online ? 'Leave room' : 'Atrium');
   applyVictoryResultUI(transition.result);
   setStyle(endScreen, 'display', 'flex');
   requestPresentationFrame(() => {
@@ -4089,6 +3900,7 @@ function finishVictoryPodiumSetup(game) {
   dmgMarkerPool = [];
   game.projectiles.clear();
   game.pickups.clear();
+  if (game.world.jackpotBeacon) game.world.jackpotBeacon.visible = false;
   game.fxPool.clear();
   camera.remove(game.player.viewmodel);
   camera.remove(game.player.dualBlasterViewmodel);
@@ -4112,12 +3924,10 @@ function finishVictoryPodiumSetup(game) {
   presentation.stage.removeFromParent();
   game.scene.add(presentation.stage);
   game.podiumPresentation = presentation;
-  renderPass.scene = game.scene;
+  activeScene = game.scene;
   game.victoryTransition.built = true;
   matchTransition?.classList.add('switching');
-  // The original podium cuts straight to this composition. Keep that exact
-  // camera instead of flying through unvisited parts of a large arena and
-  // lazily compiling whatever the travel path happens to expose.
+  camera.up.set(0, 1, 0);
   camera.position.copy(presentation.end.cameraTarget);
   camera.quaternion.copy(presentation.end.cameraTargetQuaternion);
   camera.fov = presentation.end.cameraTargetFov;
@@ -4163,12 +3973,15 @@ function showVictoryPodium(result) {
   setStyle(hud.els.board, 'display', 'none');
   hud.showRespawn(false);
   setStyle(clickcatch, 'display', 'none');
-  setStyle(quitBtn, 'display', 'none');
-  setStyle(volumeControl, 'display', 'none');
+  updatePauseMenuExtras(false);
   setStyle(document.getElementById('scores'), 'display', 'none');
   clearVictoryPresentationUI();
   matchTransition?.classList.add('active');
-  sfx('powerup');
+  const won = game.mode === 'tdm'
+    ? game.scores[game.player.team] > game.scores[game.player.team === 'blue' ? 'red' : 'blue']
+    : result.ranked[0] === game.player;
+  callout(won ? 'victory' : 'time', 4);
+  sfx('cheer');
 
   // Return to the browser first so the final action frame and the lightweight
   // letterbox can paint. Build the podium on the following frame instead of
@@ -4197,19 +4010,24 @@ function updateVictoryPodium(dt) {
   setStyle(hud.els.board, 'zIndex', '');
   setStyle(hud.els.board, 'background', '');
   setStyle(hud.els.board, 'display', G.showBoard ? 'block' : 'none');
-  if (G.showBoard) hud.renderBoard({ characters: G.characters, scores: G.scores, mode: G.mode });
+  if (G.showBoard) hud.renderBoard({ characters: G.characters, scores: G.scores, mode: G.mode, ping: G.multiplayer || G.multiplayerHost ? Math.round(multiplayer.lastPong) : 0 });
   const anchor = end.anchor || new THREE.Vector3();
   camera.position.copy(anchor).add(new THREE.Vector3(
     Math.sin(t * 0.28) * 0.65,
     4.15 + Math.sin(t * 0.7) * 0.08,
     11.5 + Math.cos(t * 0.22) * 0.35,
   ));
+  if (camera.fov !== podiumFov()) {
+    camera.fov = podiumFov();
+    camera.updateProjectionMatrix();
+  }
   camera.lookAt(end.lookAt);
   if (!end.screenRevealed && t >= (reducedMotion ? 0.01 : 0.38)) {
     end.screenRevealed = true;
     revealVictoryScreen(G);
   }
   for (const avatar of end.avatars) {
+    if (avatar.horse) ride(avatar.horse, avatar.horseLegs, t * 8, .25);
     const cycle = (t * avatar.hopSpeed + avatar.phase) % 1;
     const lift = Math.sin(cycle * Math.PI) ** 0.62;
     const landing = Math.max(0, 1 - Math.min(cycle, 1 - cycle) / 0.08);
@@ -4378,11 +4196,27 @@ function awardKey(prefix, count) {
   return `${prefix}${Math.min(MAX_KILL_AWARD, Math.max(2, count))}`;
 }
 
+function announceAward(key = '') {
+  if (key === 'jackpot') {
+    sfx('cheer');
+    callout('jackpot', 3);
+  }
+  else if (key === 'bankShot') callout('bank', 2);
+  else if (key === 'headshot') callout('bullseye');
+  else if (/^(longShot|deadEye)/.test(key)) callout('long');
+  else if (key === 'multi2') callout('double', 2);
+  else if (key === 'multi3') callout('triple', 2);
+  else if (key === 'multi4') callout('unstoppable', 2);
+}
+
 function incrementAward(ch, key, title, sub, color = '#ffd23c') {
   const awards = ensureAwards(ch);
   awards[key] = (awards[key] || 0) + 1;
   hud.awardFeed(ch, title, color);
-  if (ch.isPlayer) hud.award(title, sub, color);
+  if (ch.isPlayer) {
+    hud.award(title, sub, color);
+    announceAward(key);
+  }
   if (G.multiplayerHost) {
     queueMultiplayerEvent({
       type: 'award',
@@ -4444,6 +4278,9 @@ function recordKillAwards(attacker, target, ctx = {}) {
     }
   }
 
+  if (ctx.bounces && shotGroup?.weaponId === 'sidewinder') {
+    incrementAward(attacker, 'bankShot', 'BANK SHOT', ctx.bounces + (ctx.bounces === 1 ? ' bounce' : ' bounces'), '#b6ff44');
+  }
   const longShot = longShotAwardForDistance(ctx.shotDistance);
   if (longShot) {
     incrementAward(
@@ -4458,7 +4295,7 @@ function recordKillAwards(attacker, target, ctx = {}) {
 
 function awardsLine(awards = {}) {
   const labels = [
-    ['headshot', 'Headshot'],
+    ['bankShot', 'Bank Shot'], ['jackpot', 'Jackpot'], ['headshot', 'Headshot'],
     ['headshot2', 'Double Headshot'], ['headshot3', 'Triple Headshot'],
     ['headshot4', 'Quad Headshot'], ['headshot5', 'Penta Headshot'],
     ['headshot6', 'Hexa Headshot'], ['headshot7', 'Septuple Headshot'],
@@ -4471,7 +4308,7 @@ function awardsLine(awards = {}) {
     ['oneShot6', 'One Shot, Six Kills'], ['oneShot7', 'One Shot, Seven Kills'],
   ];
   const parts = labels.filter(([key]) => awards[key]).map(([key, label]) => `${label} x${awards[key]}`);
-  return parts.length ? `Awards: ${parts.join(' · ')}` : 'Awards: none';
+  return parts.join(' · ');
 }
 
 function applyDamage(target, dmg, attacker, ctx = {}) {
@@ -4499,7 +4336,7 @@ function applyDamage(target, dmg, attacker, ctx = {}) {
   }
   if (attacker.isPlayer) { hud.hitmarker(); sfx('hit'); }
   if (target.isPlayer) {
-    hud.damageFlash();
+    hud.damageFlash(G.player, attacker);
     if (!ctx.silentImpact) sfx('hurt');
   }
 
@@ -4602,20 +4439,19 @@ function checkEnd() {
   if (G.over) return;
   if (G.timeLeft > 0) return; // matches run the full clock
   let title, color, stats;
-  const playerStats = `You: ${G.player.kills} kills / ${G.player.deaths} deaths`;
+  const playerStats = `${G.player.score.toLocaleString()} pts   ·   ${G.player.kills} kills   ·   ${G.player.deaths} deaths`;
   const ranked = rankedCharacters();
   if (G.mode === 'tdm') {
     const { blue, red } = G.scores;
     title = blue === red ? 'DRAW!' : (blue > red ? 'BLUE TEAM WINS!' : 'RED TEAM WINS!');
     color = blue === red ? '#ffd23c' : (blue > red ? '#5cb3ff' : '#ff5c5c');
-    const top = ranked[0];
-    stats = `BLUE ${blue} - ${red} RED · MVP: ${top.name} ${top.score} · ${playerStats}`;
+    stats = `Blue ${blue} – ${red} Red   ·   ${playerStats}`;
   } else {
     const leader = ranked[0];
     title = leader.isPlayer ? 'YOU WIN!' : `${leader.name.toUpperCase()} WINS!`;
     color = leader.color;
     const rank = ranked.indexOf(G.player) + 1;
-    stats = `Winner: ${leader.name} with ${leader.score} · You placed #${rank} with ${G.player.score} · ${playerStats}`;
+    stats = `#${rank}   ·   ${playerStats}`;
   }
   showVictoryPodium({ ranked, title, color, stats });
 }
@@ -4684,8 +4520,8 @@ function onPickup(ch, def) {
     case 'grapple':
       if (ch.grapple) return false;
       ch.grapple = true;
-      if (ch.grappleViewmodel) ch.grappleViewmodel.visible = true;
       if (ch.isPlayer) {
+        ch.syncHandPose();
         sfx('powerup');
         announce('GRAPPLE EQUIPPED — SHIFT / RIGHT CLICK', '#a8ff70');
       }
@@ -4781,13 +4617,7 @@ function updateGraphicsUI() {
   }
   const tierLabel = tier === 'standard' ? 'Medium' : tier[0].toUpperCase() + tier.slice(1);
   setText(graphicsDetail, graphicsMode === 'auto'
-    ? (autoGraphicsTestStage === 'game'
-      ? `Auto · tested ${tierLabel} · saved for future launches`
-      : (G && !G.atrium
-        ? `Auto · final game test ${tierLabel} · saves after ${AUTO_MATCH_CALIBRATION_SECONDS} seconds`
-        : (autoGraphicsTestStage === 'atrium'
-          ? `Auto · Atrium tested ${tierLabel} · game test next`
-          : `Auto · testing ${tierLabel} in Atrium · targeting ${TARGET_FPS} FPS`)))
+    ? `Auto · ${tierLabel} · ${Math.round(resolutionScale * 100)}% render scale`
     : `Locked ${GRAPHICS_PRESETS[graphicsMode].label} · automatic scaling disabled`);
 }
 
@@ -4829,6 +4659,45 @@ function setGraphicsMode(mode, announce = true, persist = true, deferInMatch = t
 setGameVolume(gameVolume, false);
 setMusicMix(musicMix, false);
 setEffectsMix(effectsMix, false);
+const lookSpeed = { mouse: 1, touch: 1 };
+for (const source of Object.keys(lookSpeed)) {
+  const slider = byId(source + 'look');
+  const key = 'nerf-arena-look-' + source;
+  const apply = () => {
+    lookSpeed[source] = slider.valueAsNumber / 100;
+    const percent = slider.value + '%';
+    setText(byId(source + 'percent'), percent);
+    slider.setAttribute('aria-valuetext', percent);
+  };
+  try {
+    const value = Number(localStorage.getItem(key));
+    if (value >= +slider.min && value <= +slider.max) slider.valueAsNumber = value;
+  } catch {}
+  apply();
+  slider.addEventListener('input', apply);
+  slider.addEventListener('change', () => {
+    try { localStorage.setItem(key, slider.value); } catch {}
+  });
+  byId('resetlook').addEventListener('click', () => {
+    slider.value = slider.defaultValue;
+    apply();
+    try { localStorage.removeItem(key); } catch {}
+  });
+}
+const voiceSlider = byId('voiceslider');
+function applyVoiceSlider() {
+  setVoiceVolume(voiceSlider.value / 100);
+  setText(byId('voicevalue'), voiceSlider.value + '%');
+}
+try { voiceSlider.value = localStorage.getItem('nerf-arena-voice') ?? '75'; } catch {}
+applyVoiceSlider();
+voiceSlider.addEventListener('input', applyVoiceSlider);
+voiceSlider.addEventListener('change', () => {
+  try { localStorage.setItem('nerf-arena-voice', voiceSlider.value); } catch {}
+  callout('game', 4);
+});
+window.addEventListener('pointerdown', warmAudioSamplesInBackground, { capture: true, passive: true });
+window.addEventListener('keydown', warmAudioSamplesInBackground, true);
 updateGraphicsUI();
 updateTrackTitle();
 
@@ -4841,8 +4710,8 @@ function setPauseScoreboardLayer(on) {
 }
 
 function requestPointerLock() {
-  if (vr.active || usesMobileControls()) return;
-  if (!canvas.requestPointerLock) return;
+  if (titleVisible() || vr.active || usesMobileControls() || document.pointerLockElement === canvas ||
+    !multiplayer.overlay.hidden || !canvas.requestPointerLock) return;
   try {
     const request = canvas.requestPointerLock({ unadjustedMovement: true });
     request?.catch?.(() => canvas.requestPointerLock()?.catch?.(() => {}));
@@ -4852,18 +4721,34 @@ function requestPointerLock() {
 }
 
 const quitBtn = document.getElementById('quitbtn');
+const pausePrefs = byId('pauseprefs');
+const inviteBtn = byId('invitebtn');
+inviteBtn.addEventListener('click', event => {
+  event.stopPropagation();
+  multiplayer.copyInvite(inviteBtn);
+});
+function showPauseSettings(open) {
+  pausePrefs.setAttribute('aria-expanded', String(open));
+  setStyle(volumeControl, 'display', open ? 'block' : '');
+}
+pausePrefs.addEventListener('click', event => {
+  event.stopPropagation();
+  showPauseSettings(pausePrefs.getAttribute('aria-expanded') !== 'true');
+  sfx('tap');
+});
 
 function updatePauseMenuExtras(showPause, multiplayerMatch = !!(G?.multiplayer || G?.multiplayerHost)) {
   setStyle(quitBtn, 'display', showPause ? '' : 'none');
-  setStyle(volumeControl, 'display', showPause ? 'block' : 'none');
+  showPauseSettings(false);
+  inviteBtn.hidden = !showPause || !multiplayer.room;
   setText(quitBtn, multiplayerMatch ? 'EXIT MULTIPLAYER' : 'BACK TO ATRIUM');
   const board = hud.els.board;
   setPauseScoreboardLayer(showPause);
   setStyle(board, 'display', showPause ? 'block' : 'none');
   setStyle(board, 'top', '');
   setStyle(board, 'zIndex', showPause ? 4 : '');
-  setStyle(board, 'background', showPause ? 'rgba(10,12,30,.96)' : '');
-  if (showPause && G) hud.renderBoard({ characters: G.characters, scores: G.scores, mode: G.mode });
+  setStyle(board, 'background', '');
+  if (showPause && G) hud.renderBoard({ characters: G.characters, scores: G.scores, mode: G.mode, ping: G.multiplayer || G.multiplayerHost ? Math.round(multiplayer.lastPong) : 0 });
 }
 
 async function enterMobileImmersiveMode() {
@@ -4878,6 +4763,18 @@ async function enterMobileImmersiveMode() {
   } catch { /* orientation lock support varies by browser */ }
 }
 
+function clearInput() {
+  if (!G?.player) return;
+  G.player.keys = {};
+  G.player.dash.pending = false;
+  G.player.firing = false;
+  G.player.wantJump = false;
+  G.player.setMoveInput?.(0, 0);
+  G.player.cancelWeaponWarmup?.();
+  G.showBoard = false;
+}
+window.addEventListener('blur', clearInput);
+
 function openMobilePause() {
   if (!G || G.over || G.mpConnectionPaused || mobilePauseOpen) return;
   mobilePauseOpen = true;
@@ -4890,7 +4787,7 @@ function openMobilePause() {
   const multiplayerMatch = !!(G.multiplayer || G.multiplayerHost);
   if (!multiplayerMatch) G.paused = true;
   const showPause = !G.atrium && !(multiplayer.overlay && !multiplayer.overlay.hidden) && !multiplayer.isChatOpen();
-  setText(document.getElementById('catchtitle'), multiplayerMatch ? 'MENU — TAP TO RESUME' : '⏸ PAUSED — TAP TO RESUME');
+  setText(document.getElementById('catchtitle'), 'Resume');
   setStyle(clickcatch, 'display', 'flex');
   updatePauseMenuExtras(showPause, multiplayerMatch);
   mobileControls.sync();
@@ -4909,7 +4806,7 @@ const mobileControls = new MobileControls({
   root: document.getElementById('mobilecontrols'),
   onMove: (strafe, forward) => G?.player?.setMoveInput?.(strafe, forward),
   onLook: (dx, dy) => {
-    if (G && !G.paused && !mobilePauseOpen) G.player.onMouseMove(dx, dy);
+    if (G && !G.paused && !G.over && !mapLoadInProgress && !mobilePauseOpen) G.player.onMouseMove(dx * lookSpeed.touch, dy * lookSpeed.touch);
   },
   onFire: (pressed) => {
     if (!G) return;
@@ -4921,6 +4818,12 @@ const mobileControls = new MobileControls({
     G.player.keys.Space = !!pressed;
     if (pressed && !G.paused && !mobilePauseOpen) G.player.wantJump = true;
   },
+  onDash: pressed => {
+    if (!G) return;
+    if (G.world.mounted) G.player.keys.ShiftLeft = pressed;
+    else if (pressed && !G.paused && !mobilePauseOpen && G.player.alive) G.player.dash.pending = true;
+  },
+  mounted: () => !!G?.world.mounted,
   onGrapple: () => {
     if (G && !G.paused && !mobilePauseOpen && G.player.alive) G.player.toggleGrapple();
   },
@@ -4929,7 +4832,7 @@ const mobileControls = new MobileControls({
   },
   onPause: openMobilePause,
   onEngage: enterMobileImmersiveMode,
-  shouldShow: () => !vr.active && !!G && !G.over && !G.paused && !mobilePauseOpen && !mapLoadInProgress &&
+  shouldShow: () => !titleVisible() && !vr.active && !!G && !G.over && !G.paused && !mobilePauseOpen && !mapLoadInProgress &&
     !G.mpConnectionPaused && !(multiplayer.overlay && !multiplayer.overlay.hidden) && !multiplayer.isChatOpen(),
   shouldShowGrapple: () => !!(G?.world?.grappleEnabled && G?.player?.grapple),
 });
@@ -4938,9 +4841,17 @@ setupPwaInstall({
     (!G || (G.atrium && (!multiplayer.overlay || multiplayer.overlay.hidden))),
 });
 
+let rawMouseActive = false;
 document.addEventListener('pointerlockchange', () => {
+  rawMouseActive = false;
   if (vr.active || usesMobileControls()) return;
   const locked = document.pointerLockElement === canvas;
+  if (titleVisible()) {
+    if (locked) document.exitPointerLock?.();
+    return;
+  }
+  if (!locked) clearInput();
+  else document.activeElement?.blur();
   if (G && !G.over) {
     if (!locked) {
       G.player.firing = false;
@@ -4956,7 +4867,7 @@ document.addEventListener('pointerlockchange', () => {
       (!connectionPaused && (locked || multiplayerPanelOpen || multiplayerChatOpen)) ? 'none' : 'flex');
     if (!connectionPaused) {
       setText(document.getElementById('catchtitle'),
-        locked ? '' : (multiplayerMatch ? 'CLICK TO RESUME' : '⏸ PAUSED — CLICK TO RESUME'));
+        locked ? '' : 'Resume');
     }
     // pause menu extras (matches only): live scoreboard + quit
     const showPause = !connectionPaused && !locked && !G.atrium &&
@@ -5000,8 +4911,7 @@ quitBtn.addEventListener('click', (e) => {
   e.stopImmediatePropagation();
   mobilePauseOpen = false;
   mobileControls.reset();
-  setStyle(quitBtn, 'display', 'none');
-  setStyle(volumeControl, 'display', 'none');
+  updatePauseMenuExtras(false);
   setStyle(clickcatch, 'display', 'none');
   multiplayer.closeOverlay?.();
   setStyle(hud.els.board, 'display', 'none');
@@ -5017,8 +4927,7 @@ function popOutOfMultiplayerPortal() {
   openingMultiplayer = false;
   multiplayer.closeOverlay?.();
   setStyle(clickcatch, 'display', gameplayOverlayDisplay());
-  setStyle(quitBtn, 'display', 'none');
-  setStyle(volumeControl, 'display', 'none');
+  updatePauseMenuExtras(false);
   setText(document.getElementById('catchtitle'), 'CLICK TO PLAY');
   if (G?.multiplayer || G?.multiplayerHost) {
     endMatch(true);
@@ -5033,13 +4942,19 @@ function popOutOfMultiplayerPortal() {
   }
 }
 
-document.addEventListener('mousemove', (e) => {
-  if (G && document.pointerLockElement === canvas) {
-    G.player.onMouseMove(e.movementX, e.movementY);
-  }
-});
+// Adopt raw input only after the browser actually delivers it for this lock.
+function turnMouse(e) {
+  if (!G || G.paused || G.over || mapLoadInProgress || vr.active || document.pointerLockElement !== canvas) return;
+  if (e.type === 'pointerrawupdate') {
+    if (e.pointerType !== 'mouse') return;
+    rawMouseActive = true;
+  } else if (rawMouseActive) return;
+  G.player.onMouseMove(e.movementX * lookSpeed.mouse, e.movementY * lookSpeed.mouse);
+}
+if ('onpointerrawupdate' in window) document.addEventListener('pointerrawupdate', turnMouse, { passive: true });
+document.addEventListener('mousemove', turnMouse, { passive: true });
 document.addEventListener('mousedown', (e) => {
-  if (!G || document.pointerLockElement !== canvas) return;
+  if (!G || G.paused || G.over || mapLoadInProgress || document.pointerLockElement !== canvas) return;
   if (e.button === 0) {
     G.player.firing = true;
     // Open atrium URL signs during the click gesture so popups aren't blocked.
@@ -5069,9 +4984,15 @@ function enterFullscreen() {
 }
 
 document.addEventListener('keydown', (e) => {
-  if (!G) return;
+  if (!G || titleVisible() || !multiplayer.overlay.hidden || mapLoadInProgress || !mapLoadingScreen.hidden ||
+    e.target.closest?.('input,textarea,button,[contenteditable=true]')) return;
   if (vr.active && e.code === 'Escape') { e.preventDefault(); vr.setPaused(!vr.paused); return; }
-  if (multiplayer.isChatOpen()) return;
+  if (G.over && endScreen.classList.contains('visible') && e.code === 'Tab') {
+    if (!e.repeat && !G.showBoard) { G.holdStandings = true; showStandings(true); }
+    e.preventDefault();
+    return;
+  }
+  if (multiplayer.isChatOpen() || G.paused || G.over || mobilePauseOpen) return;
   if (e.code === 'KeyT' && multiplayer.openChat()) {
     e.preventDefault();
     G.player.firing = false;
@@ -5079,7 +5000,12 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   G.player.keys[e.code] = true;
-  if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat &&
+  const shift = e.code === 'ShiftLeft' || e.code === 'ShiftRight';
+  if ((e.code === 'KeyQ' || (shift && !G.player.grapple)) && !e.repeat && !G.world.mounted && G.player.alive) {
+    G.player.dash.pending = true;
+    e.preventDefault();
+  }
+  if (shift && !e.repeat &&
       G.world?.grappleEnabled && G.player.grapple && !G.paused && !mobilePauseOpen && !G.over) {
     G.player.toggleGrapple();
     e.preventDefault();
@@ -5095,7 +5021,10 @@ document.addEventListener('keyup', (e) => {
   if (!G) return;
   if (multiplayer.isChatOpen()) return;
   G.player.keys[e.code] = false;
-  if (e.code === 'Tab') G.showBoard = false;
+  if (e.code === 'Tab') {
+    if (G.holdStandings) { G.holdStandings = false; showStandings(false); }
+    else if (!G.over) G.showBoard = false;
+  }
 });
 
 function cancelMultiplayerMapLoad() {
@@ -5112,11 +5041,11 @@ async function startCurrentMultiplayerMatch(
   resumeSnapshot = null,
   freshMusic = true,
 ) {
+  launcher.close();
   clearTimeout(multiplayerVotingTimer);
   setStyle(document.getElementById('endscreen'), 'display', 'none');
   setStyle(clickcatch, 'display', 'none');
-  setStyle(quitBtn, 'display', 'none');
-  setStyle(volumeControl, 'display', 'none');
+  updatePauseMenuExtras(false);
   setStyle(hud.els.board, 'display', 'none');
   const map = MAPS.find(m => m.id === mapId) || MAPS[0];
   const endedMultiplayerMatch = !!(G?.over && (G.multiplayer || G.multiplayerHost));
@@ -5139,15 +5068,22 @@ async function startCurrentMultiplayerMatch(
   const role = shouldHost ? 'host' : 'guest';
   const loadKey = [authorityEpoch, multiplayer.slotId, role, map.id, mode].join(':');
   if (multiplayerMapLoadRequest?.key === loadKey) {
-    if (resumeSnapshot) multiplayerMapLoadRequest.resumeSnapshot = resumeSnapshot;
+    if (resumeSnapshot) {
+      const previous = multiplayerMapLoadRequest.resumeSnapshot;
+      multiplayerMapLoadRequest.resumeSnapshot = {
+        ...resumeSnapshot, events: coalesceSnapshotEvents(previous?.events, resumeSnapshot.events),
+      };
+    }
     multiplayerMapLoadRequest.freshMusic = multiplayerMapLoadRequest.freshMusic && freshMusic;
     return multiplayerMapLoadRequest.promise;
   }
 
+  const previousLoad = multiplayerMapLoadRequest?.promise;
   const version = ++multiplayerMapLoadVersion;
   const loadingToken = showMapLoading(map);
   const request = {
     key: loadKey,
+    role,
     version,
     authorityEpoch,
     resumeSnapshot,
@@ -5159,7 +5095,7 @@ async function startCurrentMultiplayerMatch(
     let unsubscribe = () => {};
     let built = false;
     try {
-      prioritizeTextureLoading();
+      if (previousLoad) await previousLoad;
       await paintLoadingStage();
       const updateTextureProgress = ({ ready, total }) => {
         const ratio = total ? ready / total : 1;
@@ -5169,31 +5105,20 @@ async function startCurrentMultiplayerMatch(
           loadingToken,
         );
       };
-      unsubscribe = onTextureLoadProgress(updateTextureProgress);
+      unsubscribe = onTextureLoadProgress(() => updateTextureProgress(getTextureLoadProgress(map.id)));
       // Map/player materials capture whatever is in AI_TEX at construction.
       // Waiting here prevents permanent white fallbacks and keeps normal-map
       // generation from spilling into live multiplayer frames.
-      await texturesReady;
+      await loadArenaTextures(map.id);
       if (version !== multiplayerMapLoadVersion || multiplayerMapLoadRequest !== request) return;
       if (!multiplayer.connected || multiplayer.phase !== 'playing' || multiplayer.mapId !== map.id ||
           (multiplayer.mode || 'ffa') !== mode || multiplayer.shouldHost() !== shouldHost ||
           multiplayer.authorityEpoch !== authorityEpoch) return;
 
-      updateTextureProgress(getTextureLoadProgress());
+      updateTextureProgress(getTextureLoadProgress(map.id));
       await paintLoadingStage();
       if (version !== multiplayerMapLoadVersion || multiplayerMapLoadRequest !== request) return;
-      if (shouldHost) {
-        startMultiplayerHostMatch(map, mode, request.resumeSnapshot, request.freshMusic);
-      } else {
-        startMultiplayerMatch(map, mode, request.freshMusic);
-        const initialSnap = request.resumeSnapshot ||
-          (multiplayer.lastSnapshot?.mapId === map.id &&
-            multiplayer.lastSnapshot?.authorityEpoch === multiplayer.authorityEpoch
-            ? multiplayer.lastSnapshot
-            : null);
-        if (initialSnap) applyMultiplayerSnapshot(initialSnap);
-      }
-      built = true;
+      built = await startMatchProgressively(map, mode, loadingToken, request);
     } catch (err) {
       console.error('Multiplayer arena setup failed:', err);
       hud.message('MULTIPLAYER ARENA FAILED TO LOAD', '#ff5c5c');
@@ -5231,7 +5156,10 @@ multiplayer.addEventListener('joined', (e) => {
 
 multiplayer.addEventListener('exit', () => {
   cancelMultiplayerMapLoad();
-  popOutOfMultiplayerPortal();
+  if (titleVisible()) {
+    launcher.open();
+    byId('online').focus();
+  } else popOutOfMultiplayerPortal();
 });
 
 multiplayer.addEventListener('phase', (e) => {
@@ -5249,6 +5177,7 @@ multiplayer.addEventListener('phase', (e) => {
     const winner = currentRanked[0];
     const mode = e.detail.mode || G.mode || multiplayer.mode || 'ffa';
     const teamScores = scores || G.scores || { blue: 0, red: 0 };
+    G.scores = { ...teamScores };
     const teamTitle = teamScores.blue === teamScores.red ? 'DRAW!'
       : teamScores.blue > teamScores.red ? 'BLUE TEAM WINS!' : 'RED TEAM WINS!';
     showVictoryPodium({
@@ -5280,6 +5209,13 @@ multiplayer.addEventListener('phase', (e) => {
 
 multiplayer.addEventListener('snapshot', (e) => {
   if (multiplayer.shouldHost()) return;
+  if (multiplayerMapLoadRequest?.authorityEpoch === e.detail.authorityEpoch) {
+    const request = multiplayerMapLoadRequest;
+    request.resumeSnapshot = {
+      ...e.detail, events: coalesceSnapshotEvents(request.resumeSnapshot?.events, e.detail.events),
+    };
+    return;
+  }
   if (e.detail.phase === 'playing' && (!G || !G.multiplayer || G.over || G.mapDef?.id !== e.detail.mapId)) {
     startCurrentMultiplayerMatch(
       e.detail.mapId,
@@ -5298,6 +5234,12 @@ multiplayer.addEventListener('snapshot', (e) => {
   }
   applyMultiplayerSnapshot(e.detail);
   finishMultiplayerConnectionPause();
+});
+
+multiplayer.addEventListener('feedback', e => {
+  const pending = multiplayerMapLoadRequest?.resumeSnapshot;
+  if (pending) pending.events = coalesceSnapshotEvents(pending.events, e.detail);
+  else applyMultiplayerEvents(e.detail);
 });
 
 multiplayer.addEventListener('remoteInput', (e) => {
@@ -5327,8 +5269,7 @@ function pauseMultiplayerForConnection(message = 'CONNECTION LOST — RECONNECTI
   G.player.cancelWeaponWarmup?.();
   setPauseScoreboardLayer(false);
   setStyle(hud.els.board, 'display', 'none');
-  setStyle(quitBtn, 'display', 'none');
-  setStyle(volumeControl, 'display', 'none');
+  updatePauseMenuExtras(false);
   setText(document.getElementById('catchtitle'), message);
   setStyle(clickcatch, 'display', 'flex');
   document.exitPointerLock?.();
@@ -5363,19 +5304,61 @@ multiplayer.addEventListener('disconnect', () => {
   }
 });
 
+const ear = new THREE.Vector3(), facing = new THREE.Vector3(), earUp = new THREE.Vector3();
+function updateMatchAudio(dt) {
+  const view = vr.active ? vr.camera : camera;
+  view.getWorldPosition(ear);
+  view.getWorldDirection(facing);
+  earUp.setFromMatrixColumn(view.matrixWorld, 1).normalize();
+  setListener(ear, facing, earUp);
+  setArenaAudio(G.mapDef?.id || 'atrium', G.world?.cascades);
+  if (!G.mapDef || G.over || document.hidden) return;
+  const { player, characters, timeLeft } = G;
+  if (G.audioClock == null) G.introRemaining = 2;
+  if (G.introRemaining > 0) {
+    G.introRemaining = callout(G.multiplayer || G.multiplayerHost ? 'game' : 'blast', 3)
+      ? 0 : G.introRemaining - dt;
+  }
+  if (G.audioClock > 10 && timeLeft <= 10) callout('ten', 4);
+  else if (G.audioClock > 60 && timeLeft <= 60) callout('minute', 3);
+  G.audioClock = timeLeft;
+  let lead = G.mode !== 'tdm' && player.score > 0;
+  for (const ch of characters) {
+    if (ch === player) continue;
+    if (ch.score >= player.score) lead = false;
+    if (!ch.alive || ch.grounded === false || ch.pos.distanceToSquared(player.pos) > 18 * 18) continue;
+    const motion = ch.snapshotVel || ch.vel;
+    if (!motion || (ch.snapshotVel && Math.abs(motion.y) > 2)) continue;
+    const speed = Math.hypot(motion.x, motion.z);
+    ch.soundStep = (ch.soundStep || 0) + dt * Math.min(speed, 20);
+    if (ch.soundStep > 3.5) {
+      ch.soundStep %= 3.5;
+      const water = G.world.waterZones?.find(z => pointInZoneXZ(z, ch.pos.x, ch.pos.z) &&
+        ch.pos.y <= z.surfaceY && ch.pos.y >= (z.bottomY ?? z.surfaceY - 4) - .4);
+      if (!water || ch.pos.y + ch.height >= water.surfaceY) stepSound(!!water, ch.pos);
+    }
+  }
+  if (lead && G.audioLead === false) callout('lead');
+  G.audioLead = lead;
+}
+
 /* ---------------- main loop ---------------- */
 function tick(_presentationTime, xrFrame) {
   vr.syncButton();
   if (!G || (renderer.xr.isPresenting && !xrFrame)) return;
+  if (titleVisible() && !vr.active) {
+    G.lastT = performance.now();
+    return;
+  }
   // XR timestamps predict display time. Simulation and the host fallback must
   // share the same monotonic wall clock, including after loading/session changes.
   const now = performance.now();
   mobileControls.sync();
-  vr.beforeFrame(xrFrame, renderPass.scene, mapLoadInProgress || !mapLoadingScreen?.hidden || openingMultiplayer ||
+  vr.beforeFrame(xrFrame, activeScene, mapLoadInProgress || !mapLoadingScreen?.hidden || openingMultiplayer ||
     !!(multiplayer.overlay && !multiplayer.overlay.hidden) || multiplayer.isChatOpen());
   if (!G) return; // A headset menu action may have returned to the Atrium.
   if (mapLoadInProgress || !mapLoadingScreen?.hidden) {
-    if (vr.active) vr.render(renderPass.scene);
+    if (vr.active) vr.render(activeScene);
     G.lastT = now;
     return;
   }
@@ -5395,7 +5378,11 @@ function tick(_presentationTime, xrFrame) {
   const dt = Math.min(0.05, frameMs / 1000);
   G.lastT = now;
   const workStartedAt = performance.now();
+  setAudioPaused(G.paused || document.hidden);
+  if (G.paused && !vr.active && G.pauseFrameAt && now - G.pauseFrameAt < 250) return;
+  G.pauseFrameAt = G.paused ? now : 0;
   if (!G.paused) {
+    updateMatchAudio(dt);
     G.lastStepWall = now;
     step(dt);
   } else setJetpackThrust(false);
@@ -5403,11 +5390,23 @@ function tick(_presentationTime, xrFrame) {
   updateUnderwaterFx(dt);
   updateFoliageFx(dt);
   updateHallucinationFx(dt);
-  renderFrame();
+  const paced = !vr.active && !G.paused && !G.over && !document.hidden;
+  const pending = paced ? renderQueue.poll() : 0;
+  if (pending < 2) {
+    renderFrame(G.paused ? 0 : dt + (G.skippedDt || 0));
+    G.skippedDt = 0;
+    if (paced) renderQueue.submit();
+  } else {
+    G.skippedDt = Math.min(.065, (G.skippedDt || 0) + dt);
+  }
   const workMs = performance.now() - workStartedAt;
   if (!G.paused && !G.over) {
-    recordPerformanceSample(frameMs, workMs);
-    if (!vr.active) updateAdaptiveRenderScale(frameMs, workMs);
+    if (pending < 2) {
+      recordPerformanceSample(frameMs + (G.skippedMs || 0), workMs);
+      G.skippedMs = 0;
+    } else G.skippedMs = (G.skippedMs || 0) + frameMs;
+    if (!vr.active) updateAdaptiveRenderScale(_presentationTime - G.lastPresentationTime, workMs, pending);
+    G.lastPresentationTime = _presentationTime;
   }
   if (G.pendingHall) {
     startHallOfFame();
@@ -5425,21 +5424,38 @@ function tick(_presentationTime, xrFrame) {
   }
 }
 
-function renderFrame() {
+function prepareArenaLights() {
+  if (G.mapDef) G.updateSkaters = createSkaterPass(G.scene, G.world);
+  G.updateLights = localLighting(G.scene, presentationTier() === 'low' ? 2 : 4);
+  G.updateLights?.(camera);
+}
+
+function renderFrame(dt = 0) {
+  // Resizing clears the back buffer. Do it only when we can redraw immediately.
+  if (adaptiveRender.resizePending && !vr.active) {
+    adaptiveRender.resizePending = false;
+    if (resolutionScale < .95) glow.sceneTarget.samples = 0;
+    resize();
+  }
+  G.poseDt = dt;
+  G.updateSkaters?.(G.characters, dt);
+  const view = vr.active ? vr.camera : camera;
+  G.updateLights?.(view);
+  if (G.world.updateMeadow) G.world.updateMeadow(view.getWorldPosition(ear), presentationTier());
   G.world.beforeRender?.({
     renderer,
-    scene: renderPass.scene,
+    scene: activeScene,
     camera,
     player: G.player,
     characters: G.characters,
     projectiles: G.projectiles?.projectiles,
     remoteTracers: G.mpTracerPool?.active,
-    effects: G.fxPool?.puffs,
+    effects: G.fxPool?.puffs.length ? G.fxPool.mirrors : undefined,
     damageMarkers: dmgMarkers,
     pickups: G.pickups?.items,
     lowQuality: usesLightRenderPath(),
   });
-  if (vr.active) { vr.render(renderPass.scene); return; }
+  if (vr.active) { vr.render(activeScene); return; }
   const shake = G.world.cameraShake || 0;
   const savedPosition = shake > 0 ? camera.position.clone() : null;
   const savedQuaternion = shake > 0 ? camera.quaternion.clone() : null;
@@ -5452,8 +5468,8 @@ function renderFrame() {
     ));
     camera.rotateZ((Math.random() - 0.5) * strength * 0.028);
   }
-  if (!usesLightRenderPath()) composer.render();
-  else renderer.render(renderPass.scene, camera);
+  if (!usesLightRenderPath()) glow.render(activeScene, camera);
+  else renderer.render(activeScene, camera);
   if (savedPosition) {
     camera.position.copy(savedPosition);
     camera.quaternion.copy(savedQuaternion);
@@ -5473,9 +5489,6 @@ function stepAtrium(dt) {
   if (mp && !openingMultiplayer &&
       Math.hypot(G.player.pos.x - mp.x, G.player.pos.z - mp.z) < 2.8) {
     openingMultiplayer = true;
-    // Use the lobby/voting interval to finish map-specific texture and normal
-    // work before an authoritative multiplayer round begins.
-    prioritizeTextureLoading();
     document.exitPointerLock?.();
     multiplayer.open();
     setStyle(clickcatch, 'display', 'none');
@@ -5897,19 +5910,8 @@ function prepareMatchVisualPrewarm(scene, player, characters, projectiles, fxPoo
     skinProbe.position.x = index * 1.5;
     probes.add(skinProbe);
   }
-  const projectileGeo = new THREE.SphereGeometry(1, 8, 6);
-  probeGeometries.push(projectileGeo);
   for (const weapon of Object.values(WEAPONS)) {
-    const projectile = new THREE.Mesh(
-      projectileGeo,
-      projectiles.matFor(weapon.color, weapon.glowingProjectile),
-    );
-    if (weapon.glowingProjectile) {
-      const aura = new THREE.Mesh(projectileGeo, projectiles.projectileAuraMatFor(weapon.color));
-      aura.scale.setScalar(1.5);
-      projectile.add(aura);
-    }
-    probes.add(projectile);
+    if (!weapon.beam) probes.add(new THREE.Mesh(projectiles.rounds.geometry(weapon), projectiles.rounds.material));
   }
   for (const weapon of Object.values(WEAPONS).filter(def => def.beam)) {
     const beamGeo = new THREE.CylinderGeometry(0.08, 0.08, 1, 10);
@@ -5925,7 +5927,7 @@ function prepareMatchVisualPrewarm(scene, player, characters, projectiles, fxPoo
   const warmPos = camera.getWorldPosition(new THREE.Vector3())
     .addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 4);
   fxPool.spawnPuff(warmPos, 0xffffff, 0.1);
-  for (const puff of fxPool.puffs) unCull(puff.m);
+  fxPool.update(0);
   return () => {
     fxPool.clear();
     cleanupDropPrewarm();
@@ -5944,11 +5946,11 @@ function prepareMatchVisualPrewarm(scene, player, characters, projectiles, fxPoo
 
 function beginGameplayShaderCompile() {
   const previousTarget = renderer.getRenderTarget();
-  // EffectComposer renders the arena into a linear render target before bloom
+  // The glow pass renders the arena into a linear render target before bloom
   // and output conversion. Compiling probes against the default sRGB screen
   // warms a different shader key, leaving the real gameplay variant to block
   // on its first hit, death drop, or meteor reward.
-  const gameplayTarget = usesLightRenderPath() ? null : composer.renderTarget1;
+  const gameplayTarget = usesLightRenderPath() ? null : glow.sceneTarget;
   if (previousTarget !== gameplayTarget) renderer.setRenderTarget(gameplayTarget);
   return () => {
     if (renderer.getRenderTarget() !== previousTarget) renderer.setRenderTarget(previousTarget);
@@ -5966,7 +5968,7 @@ function drawGameplayWarmup(scene) {
   const scissorTest = renderer.getScissorTest();
   try {
     renderer.xr.enabled = false;
-    renderer.setRenderTarget(usesLightRenderPath() ? null : composer.renderTarget1);
+    renderer.setRenderTarget(usesLightRenderPath() ? null : glow.sceneTarget);
     renderer.setScissor(0, 0, 1, 1);
     renderer.setScissorTest(true);
     renderer.render(scene, camera);
@@ -6050,53 +6052,28 @@ function collectSceneTextures(scene) {
   return [...textures];
 }
 
-function initializeSceneTextures(textures) {
-  for (const texture of textures) renderer.initTexture(texture);
-}
-
 async function prewarmSceneTexturesAsync(scene, loadingToken = mapLoadingToken) {
   const textures = collectSceneTextures(scene);
-  const perSlice = 3;
-  for (let i = 0; i < textures.length; i += perSlice) {
-    initializeSceneTextures(textures.slice(i, i + perSlice));
-    const completed = Math.min(textures.length, i + perSlice);
+  let completed = 0;
+  while (completed < textures.length && loadingToken === mapLoadingToken) {
+    const deadline = performance.now() + 7;
+    do {
+      renderer.initTexture(textures[completed++]);
+    } while (completed < textures.length && performance.now() < deadline);
     setMapLoadingProgress(
       90 + (completed / Math.max(1, textures.length)) * 3,
       `Uploading arena textures (${completed}/${textures.length})`,
       loadingToken,
     );
-    await paintLoadingStage();
+    if (completed < textures.length) await paintLoadingStage();
   }
-}
-
-function prepareOutputPassMaterial() {
-  if (outputPass._outputColorSpace === renderer.outputColorSpace &&
-      outputPass._toneMapping === renderer.toneMapping) return;
-  outputPass._outputColorSpace = renderer.outputColorSpace;
-  outputPass._toneMapping = renderer.toneMapping;
-  outputPass.material.defines = {};
-  if (renderer.outputColorSpace === THREE.SRGBColorSpace) {
-    outputPass.material.defines.SRGB_TRANSFER = '';
-  }
-  if (renderer.toneMapping === THREE.ACESFilmicToneMapping) {
-    outputPass.material.defines.ACES_FILMIC_TONE_MAPPING = '';
-  }
-  outputPass.material.needsUpdate = true;
 }
 
 function preparePostProcessingShaderPrewarm() {
-  prepareOutputPassMaterial();
   const scene = new THREE.Scene();
   const warmCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const geometry = new THREE.PlaneGeometry(2, 2);
-  const materials = [
-    bloomPass.materialHighPassFilter,
-    ...bloomPass.separableBlurMaterials,
-    bloomPass.compositeMaterial,
-    bloomPass.blendMaterial,
-    outputPass.material,
-  ];
-  for (const material of materials) {
+  for (const material of glow.materials) {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.frustumCulled = false;
     scene.add(mesh);
@@ -6111,30 +6088,13 @@ function preparePostProcessingShaderPrewarm() {
   };
 }
 
-function postProcessingTargets() {
-  return [
-    composer.renderTarget1,
-    composer.renderTarget2,
-    bloomPass.renderTargetBright,
-    ...bloomPass.renderTargetsHorizontal,
-    ...bloomPass.renderTargetsVertical,
-  ].filter(Boolean);
-}
-
-function initializePostProcessingTargets(targets = postProcessingTargets()) {
+function initializePostProcessingTargets(targets) {
   if (usesLightRenderPath()) return;
   for (const target of targets) {
     renderer.setRenderTarget(target);
     renderer.clear(true, true, true);
   }
   renderer.setRenderTarget(null);
-}
-
-function prewarmPostProcessing() {
-  if (usesLightRenderPath()) return;
-  const probe = preparePostProcessingShaderPrewarm();
-  try { renderer.compile(probe.scene, probe.camera); } finally { probe.cleanup(); }
-  initializePostProcessingTargets();
 }
 
 async function prewarmPostProcessingAsync(loadingToken = mapLoadingToken) {
@@ -6149,11 +6109,11 @@ async function prewarmPostProcessingAsync(loadingToken = mapLoadingToken) {
   } finally {
     probe.cleanup();
   }
-  const targets = postProcessingTargets();
+  const targets = glow.targets;
   // Allocate a couple of framebuffers per browser turn. Large half-float/MSAA
   // targets can involve a driver synchronization; chunking keeps the loading
   // bar responsive and ensures the live match never pays this cost.
-  for (let i = 0; i < targets.length; i += 2) {
+  for (let i = 0; i < targets.length && loadingToken === mapLoadingToken; i += 2) {
     initializePostProcessingTargets(targets.slice(i, i + 2));
     const completed = Math.min(targets.length, i + 2);
     setMapLoadingProgress(
@@ -6580,11 +6540,11 @@ function step(dt) {
   if (G.hallOfFame) stepHallOfFame(dt);
   else if (G.atrium) stepAtrium(dt);
   else if (G.multiplayerHost) {
-    G.timeLeft = Math.max(0, (multiplayer.phaseEndsAt - Date.now()) / 1000);
+    G.timeLeft = Math.max(0, (multiplayer.phaseEndsAt - multiplayer.serverNow()) / 1000);
   } else {
     G.timeLeft -= dt;
   }
-  setListener(G.player.pos); // distance-based sfx volume
+
 
   G.world.update?.(dt, G.characters);
   updateMeteorShower(dt);
@@ -6596,8 +6556,8 @@ function step(dt) {
     syncMultiplayerNameTags();
   }
 
-  const fire = (owner, origin, dir, weaponId) => {
-    G.projectiles.fire(owner, origin, dir, weaponId);
+  const fire = (owner, origin, dir, weaponId, offset) => {
+    G.projectiles.fire(owner, origin, dir, weaponId, offset);
     recordMultiplayerShot(owner, origin, dir, weaponId);
   };
   const moveHook = G.world.postCharacterMove;
@@ -6731,12 +6691,22 @@ function step(dt) {
 
   G.projectiles.update(dt, G.characters);
   G.pickups.update(dt, G.characters);
+  if (G.world.jackpot && !G.over && G.timeLeft > 0) {
+    const ch = advanceJackpot(G.world.jackpot, G.world._t, dt, G.characters);
+    if (ch) {
+      ch.score += JACKPOT_BONUS;
+      if (G.mode === 'tdm') G.scores[ch.team] += JACKPOT_BONUS;
+      incrementAward(ch, 'jackpot', 'JACKPOT', '+' + JACKPOT_BONUS + ' PTS', '#ffcf2a');
+      if (!ch.isPlayer) sfx('pin', ch.pos);
+    }
+  }
   checkEnd();
   G.fxPool.update(dt);
   updateDmgMarkers(dt);
   hud.update(dt, {
     player: G.player, mode: G.atrium ? 'atrium' : G.mode, scores: G.scores,
     characters: G.characters, timeLeft: G.timeLeft, showBoard: G.showBoard, world: G.world,
+    ping: (G.multiplayer || G.multiplayerHost) ? Math.round(multiplayer.lastPong) : 0,
   });
   sendHostSnapshot(dt);
 }
@@ -6762,7 +6732,7 @@ function serializeCharacter(ch, i) {
     motionEpoch: (ch._bloomRecursionLevel || 0) + (ch._portalEpoch || 0),
     aim: {x:aim.x,y:aim.y,z:aim.z},
     pos: { x: ch.pos.x, y: ch.pos.y, z: ch.pos.z },
-    vel: ch.vel ? { x: ch.vel.x, y: ch.vel.y, z: ch.vel.z } : { x: 0, y: 0, z: 0 },
+    vel: motionVelocity(ch),
     yaw: ch.yaw ?? ch.aimYaw ?? 0,
     pitch: ch.pitch ?? 0,
     up: ch.up ? { x: ch.up.x, y: ch.up.y, z: ch.up.z } : { x: 0, y: 1, z: 0 },
@@ -6816,25 +6786,25 @@ function sendHostSnapshot(dt) {
     players,
     worldTime: G.world?._t || 0,
     scores: G.scores,
-    ranked: players.slice().sort((a, b) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths),
     events,
     drops: serializeDrops(),
     pickups: G.pickups?.snapshotState?.() || [],
     targetCooldowns: serializeScoreTargetCooldowns(),
+    jackpot: G.world.jackpot && packJackpot(G.world.jackpot),
   });
   if (sent && events.length) G.mpEvents.splice(0, events.length);
 }
 
 function stepMultiplayer(dt) {
-  G.timeLeft = Math.max(0, (multiplayer.phaseEndsAt - Date.now()) / 1000);
-  setListener(G.player.pos);
+  multiplayer.checkDirectPath(performance.now());
+  G.timeLeft = Math.max(0, (multiplayer.phaseEndsAt - multiplayer.serverNow()) / 1000);
   G.world.update?.(dt, G.characters);
   updateMeteorShower(dt);
   updateCometField(dt);
   updateImpactPickupPops(dt);
   G.world.updateDoors?.(G.characters, dt);
   updateStormAudio();
-  const fire = (owner, origin, dir, weaponId) => {
+  const fire = (owner, origin, dir, weaponId, offset, handSide) => {
     if (multiplayer.lastSnapshot?.shotProtocol === 1) {
       const interpDelay = computeAverageInterpDelay(G.remoteSlots, REMOTE_INTERP_BASE_DELAY_SECONDS);
       multiplayer.recordShot(
@@ -6843,9 +6813,7 @@ function stepMultiplayer(dt) {
         owner.up,
         owner.deaths || 0,
         owner.xrAim?.muzzle,
-        owner.vrActive && owner.dualBlaster && weaponId === 'blaster'
-          ? (owner.xrAim === owner.xrHandAims?.left ? -1 : 1)
-          : null,
+        owner.grapple || owner.dualBlaster ? handSide : null,
         owner.pos,
         interpDelay,
       );
@@ -6856,7 +6824,7 @@ function stepMultiplayer(dt) {
         G.mpSendT = 1 / MP_INPUT_HZ;
       }
     }
-    G.projectiles.fire(owner, origin, dir, weaponId);
+    G.projectiles.fire(owner, origin, dir, weaponId, offset);
   };
   const moveHook = G.world.postCharacterMove;
   if (moveHook) previousCharacterPos.copy(G.player.pos);
@@ -6889,6 +6857,7 @@ function stepMultiplayer(dt) {
   hud.update(dt, {
     player: G.player, mode: G.mode, scores: G.scores,
     characters: G.characters, timeLeft: G.timeLeft, showBoard: G.showBoard, world: G.world,
+    ping: (G.multiplayer || G.multiplayerHost) ? Math.round(multiplayer.lastPong) : 0,
   });
 }
 
@@ -6906,6 +6875,12 @@ window.__mp = () => ({
   slotId: multiplayer.slotId,
   phase: multiplayer.phase,
   snapshotCount: multiplayer.snapshotCount,
+  lobbyId: multiplayer.lobbyId,
+  room: multiplayer.room,
+  authorityEpoch: multiplayer.authorityEpoch,
+  recoveredFeedback: multiplayer.recoveredFeedback,
+  compact: multiplayer.compact,
+  seq: multiplayer.order.latest,
   lastSnapshotAgeMs: multiplayer.lastSnapshotAt ? Math.round(performance.now() - multiplayer.lastSnapshotAt) : null,
   rttMs: Math.round(multiplayer.lastPong || 0),
   lastPongAgeMs: multiplayer.lastPongAt ? Math.round(performance.now() - multiplayer.lastPongAt) : null,
@@ -6916,7 +6891,7 @@ window.__mp = () => ({
   ...multiplayer.getP2PStats(),
   slots: multiplayer.slots,
   path: G?.multiplayerHost ? 'host-real-match' : G?.multiplayer ? 'client-renderer' : G?.atrium ? 'atrium' : 'singleplayer',
-  characters: G?.characters?.map(c => ({ name: c.name, id: c.id, bot: !c.isPlayer && !c.remoteHuman, human: !!(c.isPlayer || c.remoteHuman) })) || [],
+  characters: G?.characters?.map(c => ({ name: c.name, id: c.id, bot: !c.isPlayer && !c.human, human: !!(c.isPlayer || c.human) })) || [],
 });
 window.__bench = (frames = 60) => {
   renderer.info.autoReset = false;
@@ -6927,12 +6902,13 @@ window.__bench = (frames = 60) => {
   const t0 = performance.now();
   for (let i = 0; i < frames; i++) renderFrame();
   return { msPerFrame: +((performance.now() - t0) / frames).toFixed(2),
-    drawCalls: calls, triangles: tris, bloom: bloomPass.enabled, safari: performanceProfile.safari,
+    drawCalls: calls, triangles: tris, bloom: !usesLightRenderPath(), safari: performanceProfile.safari,
     shadows: renderer.shadowMap.enabled, pixelRatio: renderer.getPixelRatio(),
-    adaptiveRenderScale: adaptiveRender.scale,
+    adaptiveRenderScale: resolutionScale,
     postprocessing: !usesLightRenderPath(),
     lightRenderPath: usesLightRenderPath() };
 };
+window.__audio = audioStats;
 window.__perf = () => {
   const percentile = (values, p) => {
     if (!values.length) return null;
@@ -6944,6 +6920,8 @@ window.__perf = () => {
     : null;
   return {
     vr: renderer.xr.isPresenting,
+    memory: { ...renderer.info.memory, programs: renderer.info.programs?.length || 0 },
+    queue: { submitted: renderQueue.submitted, skipped: renderQueue.skipped, rawMouseActive },
     shadows: renderer.shadowMap.enabled,
     targetFps: TARGET_FPS,
     hardFloorFps: FPS_FLOOR,
@@ -6951,14 +6929,14 @@ window.__perf = () => {
     p95FrameMs: percentile(perfTelemetry.frameMs, 0.95),
     p95WorkMs: percentile(perfTelemetry.workMs, 0.95),
     samples: perfTelemetry.frameMs.length,
-    highRefreshCadence: adaptiveRender.fastestFrameMs < FLOOR_FRAME_MS * 1.08,
+    highRefreshCadence: frameBudget.cadence < FLOOR_FRAME_MS * 1.08,
     pixelRatio: renderer.getPixelRatio(),
-    adaptiveRenderScale: adaptiveRender.scale,
+    adaptiveRenderScale: resolutionScale,
     detectedAutoScale: adaptiveRender.detectedScale,
     visualTier: adaptiveRender.visualTier,
     graphicsMode,
     autoGraphicsTestStage,
-    autoQualityLocked: graphicsMode === 'auto' && !autoGraphicsCalibrationOpen(),
+    autoQualityLocked: graphicsMode !== 'auto',
   };
 };
 window.__renderPrograms = () => (renderer.info.programs || []).map(program => ({
@@ -6970,7 +6948,10 @@ window.__renderPrograms = () => (renderer.info.programs || []).map(program => ({
 window.__mapVisualIssues = () => G?.world?.visualSurfaceIssues ?? [];
 window.__mapVisualAudit = () => {
   const boxes = G?.world?._visualBoxes ?? [];
+  const starts = G?.world?.spawnsAll ?? [];
   return {
+    invalidStarts: starts.filter(p => !spawnHasSupport(p, G.player) || !spawnIsClear(p, G.player))
+      .map(p => p.toArray()),
     unresolved: G?.world?.visualSurfaceIssues?.length ?? 0,
     wallFeatureOverlaps: G?.world?.wallFeatureIssues?.length ?? 0,
     resolvedConflicts: G?.world?.visualSurfaceConflicts?.length ?? 0,
@@ -7011,15 +6992,79 @@ window.__step = (seconds) => {
   for (let i = 0; i < n && G; i++) step(0.016);
   return G ? { time: G.timeLeft.toFixed(0), scores: { ...G.scores } } : 'match ended';
 };
-window.__start = (id, mode) => queueMapLoad(MAPS.find(m => m.id === id), mode || selectedMode);
-window.__lobby = () => startAtrium();
-window.__hall = () => startHallOfFame();
+window.__start = async (id, mode) => {
+  launcher.close();
+  await atriumReady;
+  return queueMapLoad(MAPS.find(m => m.id === id), mode || selectedMode);
+};
+window.__lobby = () => { launcher.close(); return startAtrium(); };
+window.__hall = () => { launcher.close(); return startHallOfFame(); };
 }
 
-// Boot straight into the lobby — pick your arena by walking into its gate.
-// Shared weapon/Atrium textures must settle before Player caches its materials;
-// the remaining arena art continues in bounded idle slices once the lobby runs.
-document.getElementById('menu').style.display = 'none';
+function engage() {
+  mobilePauseOpen = false;
+  prepareMusic(true);
+  if (usesMobileControls()) enterMobileImmersiveMode();
+  else requestPointerLock();
+}
+
+function goHome() {
+  if (mapLoadInProgress) return;
+  launcher.open();
+  clearInput();
+  mobilePauseOpen = false;
+  mobileControls.reset();
+  if (G?.multiplayer || G?.multiplayerHost) multiplayer.leave();
+  document.exitPointerLock?.();
+  updatePauseMenuExtras(false);
+  setStyle(clickcatch, 'display', 'none');
+  setAudioPaused(true);
+  musicStop();
+  if (!G?.atrium || G.hallOfFame) endMatch(true);
+  else G.paused = true;
+}
+
+byId('titlebtn').addEventListener('click', event => {
+  event.stopPropagation();
+  goHome();
+});
+
+const launcher = createLauncher({
+  arenas: MAPS, mode: () => selectedMode,
+  setMode(mode) { selectedMode = mode; syncAtriumModeSign(); },
+  async play(id) {
+    engage();
+    const map = MAPS.find(m => m.id === id);
+    if (!G) {
+      // A quick start before the Atrium is built can skip its GPU work.
+      hideMapLoading();
+    } else {
+      await atriumReady;
+    }
+    await queueMapLoad(map);
+  },
+  async explore() {
+    engage();
+    await atriumReady;
+    if (!G) return;
+    G.paused = startsPausedForPointerLock();
+    G.lastT = performance.now();
+    syncAtriumModeSign();
+    setStyle(clickcatch, 'display', gameplayOverlayDisplay());
+  },
+  online() {
+    prepareMusic(true);
+    multiplayer.open();
+  },
+});
+const inviteURL = new URL(location.href);
+const roomCode = inviteURL.searchParams.get('room')?.toUpperCase();
+if (roomCode && /^[0-9A-F]{8}$/.test(roomCode)) {
+  byId('menu').inert = true;
+  multiplayer.open(roomCode);
+  inviteURL.searchParams.delete('room');
+  history.replaceState(history.state, '', inviteURL);
+}
 const atriumLoadingToken = showMapLoading({ name: 'NERF ARENA BLAST' });
 const updateAtriumLoading = () => {
   const { ready, total } = getSharedTextureLoadProgress();
@@ -7030,7 +7075,7 @@ const updateAtriumLoading = () => {
   );
 };
 const stopAtriumLoadingProgress = onTextureLoadProgress(updateAtriumLoading);
-sharedTexturesReady.then(async () => {
+atriumReady = sharedTexturesReady.then(async () => {
   stopAtriumLoadingProgress();
   if (atriumLoadingToken !== mapLoadingToken) return;
   updateAtriumLoading();

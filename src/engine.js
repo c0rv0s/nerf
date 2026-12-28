@@ -169,7 +169,12 @@ function closestTriangleMeshPoint(pos, collider, target = _meshClosest, radius =
 function pointInsideTriangleMesh(pos, collider) {
   _meshInsideRay.set(pos, _meshInsideDirection);
   _meshInsideHits.length = 0;
-  for (const entry of collider.triangles) {
+  // Keep the same parity ray, including for open heightfields.
+  const faces = collider.triangles.length > 64
+    ? rayTriangleCandidates(collider, pos, _meshInsideDirection)
+    : collider.triangles;
+  for (const entry of faces) {
+    if (entry.box.max.y < pos.y || entry.box.max.x < pos.x || entry.box.max.z < pos.z) continue;
     const hit = _meshInsideRay.intersectTriangle(
       entry.triangle.a, entry.triangle.b, entry.triangle.c, false, _meshInsidePoint,
     );
@@ -787,11 +792,31 @@ const _moveHit = { hit: false, ny: 0, nx: 0, nz: 0 };
 // char: {pos, vel, radius, height}; world: {colliders, ramps, gravity}
 export function moveCharacter(char, world, dt) {
   const gravity = world.gravityAt?.(char.pos, char) ?? world.gravity;
-  const estimatedTravel = char.vel.length() * dt + gravity * dt * dt * 0.5;
-  const steps = Math.min(4, Math.max(1, Math.ceil(estimatedTravel / 0.5)));
+  const dash = char.dash?.active ? char.dash.velocity.length() : 0;
+  const estimatedTravel = (char.vel.length() + dash) * dt + gravity * dt * dt * 0.5;
+  const steps = Math.min(dash ? 12 : 4, Math.max(1, Math.ceil(estimatedTravel / (dash ? .37 : .5))));
   const stepDt = dt / steps;
   let grounded = false;
   for (let i = 0; i < steps; i++) grounded = moveCharacterStep(char, world, stepDt);
+  const wind = world.updraft;
+  if (wind && (Math.abs(char.pos.x) > wind.x || Math.abs(char.pos.z) > wind.z)) {
+    // The current above a forest cliff carries a jumper back over the treetops.
+    for (const axis of ['x','z']) {
+      const edge = wind[axis];
+      const pos = char.pos[axis];
+      if (Math.abs(pos) <= edge) continue;
+      char.pos[axis] = Math.sign(pos) * (edge - Math.min(1, Math.abs(pos) - edge));
+      char.vel[axis] = -Math.sign(pos) * Math.min(21, Math.max(14, Math.abs(char.vel[axis])));
+    }
+    if (char.dash?.active) {
+      char.dash.remaining = 0;
+      char.dash.active = false;
+      char.dash.velocity.setScalar(0);
+    }
+    char.vel.y = Math.max(8, char.vel.y);
+    world.onPad?.(char, {updraft:true});
+    return false;
+  }
   return grounded;
 }
 
@@ -809,6 +834,7 @@ function moveCharacterStep(char, world, dt) {
   char._contactPadCooldown = Math.max(0, (char._contactPadCooldown || 0) - dt);
   char.vel.y -= gravity * dt;
   char.pos.addScaledVector(char.vel, dt);
+  if (char.dash?.active) char.pos.addScaledVector(char.dash.velocity, dt);
 
   const r = char.radius;
   // Snap to an approaching ramp before resolving adjacent box faces. Without
@@ -1024,7 +1050,8 @@ function moveCharacterStep(char, world, dt) {
    Same capsule-vs-box resolution, but "down" is -char.up (any cardinal), so
    the character can stand on floors, walls and ceilings alike. Returns the
    world-space contact-normal sum in `nOut` (for grounded / climb decisions). */
-function resolveSphereVec(pos, radius, colliders, nsum) {
+function resolveSphereVec(pos, radius, colliders, nsum, char) {
+  let grounded = false;
   for (const c of colliders) {
     if (c.type !== 'box') continue;
     const cx = clamp(pos.x, c.min.x, c.max.x);
@@ -1037,7 +1064,7 @@ function resolveSphereVec(pos, radius, colliders, nsum) {
       const d = Math.sqrt(d2), push = radius - d;
       dx /= d; dy /= d; dz /= d;
       pos.x += dx * push; pos.y += dy * push; pos.z += dz * push;
-      nsum.x += dx; nsum.y += dy; nsum.z += dz;
+
     } else {
       const exits = [
         [c.max.x - pos.x + radius, 1, 0, 0], [pos.x - c.min.x + radius, -1, 0, 0],
@@ -1047,40 +1074,46 @@ function resolveSphereVec(pos, radius, colliders, nsum) {
       exits.sort((a, b) => a[0] - b[0]);
       const [dist, ex, ey, ez] = exits[0];
       pos.x += ex * dist; pos.y += ey * dist; pos.z += ez * dist;
-      nsum.x += ex; nsum.y += ey; nsum.z += ez;
+      dx = ex; dy = ey; dz = ez;
     }
+    // A floor and a wall can touch at once. Their average would redirect gravity sideways.
+    const normal = _v.set(dx,dy,dz);
+    nsum.add(normal);
+    const along = normal.dot(char.up);
+    if (along > .55) grounded = true;
+    const into = char.vel.dot(normal);
+    if (into < 0) char.vel.addScaledVector(normal, -into);
   }
+  return grounded;
 }
 
 export function moveCharacterUp(char, world, dt, nOut) {
+  if (!char.dash?.active) return moveCharacterUpStep(char, world, dt, nOut);
+  const distance = (char.vel.length() + char.dash.velocity.length()) * dt;
+  const steps = Math.min(12, Math.max(1, Math.ceil(distance / .37)));
+  let grounded = false;
+  for (let i = 0; i < steps; i++) grounded = moveCharacterUpStep(char, world, dt / steps, nOut);
+  return grounded;
+}
+
+function moveCharacterUpStep(char, world, dt, nOut) {
   const up = char.up;
   char.vel.addScaledVector(up, -world.gravity * dt);
   char.pos.addScaledVector(char.vel, dt);
+  if (char.dash?.active) char.pos.addScaledVector(char.dash.velocity, dt);
 
   const r = char.radius;
   const offs = [r, char.height * 0.5, char.height - r];
   const sp = new THREE.Vector3();
   const before = new THREE.Vector3();
+  let grounded = false;
   nOut.set(0, 0, 0);
   for (let iter = 0; iter < 2; iter++) {
     for (const o of offs) {
       sp.copy(char.pos).addScaledVector(up, o);
       before.copy(sp);
-      resolveSphereVec(sp, r, nearbyColliders(world, sp, r), nOut);
+      if (resolveSphereVec(sp, r, nearbyColliders(world, sp, r), nOut, char)) grounded = true;
       char.pos.add(sp.sub(before));
-    }
-  }
-
-  let grounded = false;
-  if (nOut.lengthSq() > 1e-6) {
-    const n = _v.copy(nOut).normalize();
-    const along = n.dot(up);              // +1 = surface under your feet
-    const vUp = char.vel.dot(up);
-    if (along > 0.55) { grounded = true; if (vUp < 0) char.vel.addScaledVector(up, -vUp); }
-    else if (along < -0.55) { if (vUp > 0) char.vel.addScaledVector(up, -vUp); } // head bonk
-    else {                                // wall: kill velocity into it
-      const into = char.vel.dot(n);
-      if (into < 0) char.vel.addScaledVector(n, -into);
     }
   }
 
@@ -1181,8 +1214,144 @@ export function pointHitsWorld(p, radius, world, skipRamps = false) {
   return false;
 }
 
+const spawnProbe = new THREE.Vector3(), enemyProbe = new THREE.Vector3();
+// A clear start is preferable to appearing in a live firing lane. Keep the
+// previous spacing constraint even when all nearby enemies are behind cover.
+export function spawnRisk(pos, runner, others, world, initialBatch) {
+  let risk = 0;
+  for (const other of others) {
+    if (!other.alive || other === runner) continue;
+    const d2 = pos.distanceToSquared(other.pos);
+    if (d2 > 26 * 26) continue;
+    if (d2 < 100 && Math.abs(other.pos.y - pos.y) < 8) risk += 200 - d2;
+    if (initialBatch || other.team === runner.team || world.escher) continue;
+    spawnProbe.copy(pos).y += runner.height * .72;
+    enemyProbe.copy(other.pos).y += other.height * .8;
+    if (hasLOS(enemyProbe, spawnProbe, world, .7)) risk += 27 - Math.sqrt(d2);
+  }
+  return risk;
+}
+
+// Keep the center-facing start unless cover fills the view.
+export function spawnHeading(pos, eyeHeight, world) {
+  const center = Math.atan2(pos.x, pos.z);
+  if (world.escher || !world.colliders?.length) return center;
+  const preferred = world.startHeading?.(pos) ?? center;
+  const probe = new THREE.Vector3();
+  function clearance(yaw) {
+    const x = -Math.sin(yaw), z = -Math.cos(yaw);
+    for (let d = .4; d <= 12; d += .48) {
+      probe.set(pos.x + d*x, pos.y + eyeHeight - d*.045, pos.z + d*z);
+      if (pointHitsWorld(probe,.21,world)) return d;
+    }
+    return 12;
+  }
+  if (clearance(preferred) >= 9) return preferred;
+  const step = Math.PI/8;
+  const views = Array.from({ length: 16 }, (_,i) => clearance(preferred+i*step));
+  let best = preferred, score = -Infinity;
+  for (let i=0; i<16; i++) {
+    const sides = Math.min(views[(i+15)%16], views[(i+1)%16]);
+    const candidate = views[i] + sides * .35 + Math.cos(i*step) * 4;
+    if (candidate > score) { score = candidate; best = preferred+i*step; }
+  }
+  return best;
+}
+
+// Intersect each pair of planes in turn. Only a hit needs a normal vector.
+const span = {
+  reset(maxDist) {
+    this.near = -Infinity;
+    this.far = Infinity;
+    this.limit = maxDist;
+    this.enter = this.exit = 0;
+  },
+  clip(p, d, low, high, axis) {
+    if (Math.abs(d) < 1e-8) return p >= low && p <= high;
+    const front = d > 0 ? low : high;
+    const back = d > 0 ? high : low;
+    const a = (front - p) / d, b = (back - p) / d;
+    if (a > this.near) {
+      this.near = a;
+      this.enter = d > 0 ? -axis : axis;
+    }
+    if (b < this.far) {
+      this.far = b;
+      this.exit = d > 0 ? axis : -axis;
+    }
+    return this.far >= 0 && this.near <= this.far && this.near <= this.limit;
+  },
+};
+
+export function rayHitsBox(origin, dir, box, maxDist = Infinity) {
+  span.reset(maxDist);
+  const { min, max } = box;
+  if (!span.clip(origin.x, dir.x, min.x, max.x, 1) ||
+      !span.clip(origin.y, dir.y, min.y, max.y, 2) ||
+      !span.clip(origin.z, dir.z, min.z, max.z, 3)) return null;
+  const inside = span.near <= .03;
+  const t = inside ? span.far : span.near;
+  if (t <= .03 || t > maxDist || !Number.isFinite(t)) return null;
+  const axis = inside ? span.exit : span.enter;
+  const normal = new THREE.Vector3().setComponent(Math.abs(axis) - 1, Math.sign(axis));
+  return { t, normal };
+}
+
+export function rayHitsSphere(origin, dir, sphere, maxDist = Infinity) {
+  // Beam directions are normalized. Use the exit face for shots starting inside.
+  const x = origin.x - sphere.center.x, y = origin.y - sphere.center.y, z = origin.z - sphere.center.z;
+  const projected = x * dir.x + y * dir.y + z * dir.z;
+  const discriminant = projected * projected - (x*x + y*y + z*z - sphere.radius * sphere.radius);
+  if (discriminant < 0) return null;
+  const root = Math.sqrt(discriminant);
+  const near = -projected - root;
+  const t = near > .03 ? near : -projected + root;
+  if (t <= .03 || t > maxDist) return null;
+  return { t, normal: new THREE.Vector3(x,y,z).addScaledVector(dir,t).normalize() };
+}
+
+// Subtract the rise along the ramp so its top and underside become level.
+export function rayHitsRamp(origin, dir, r, maxDist = Infinity, testOnly = false) {
+  const alongX = r.axis === 'x';
+  const u = r.oriented ? Math.cos(r.yaw || 0) : Number(alongX);
+  const v = r.oriented ? Math.sin(r.yaw || 0) : Number(!alongX);
+  const dx = origin.x - (r.oriented ? r.centerX : (r.minX + r.maxX) * .5);
+  const dz = origin.z - (r.oriented ? r.centerZ : (r.minZ + r.maxZ) * .5);
+  const length = r.oriented ? r.length : alongX ? r.maxX - r.minX : r.maxZ - r.minZ;
+  const width = r.oriented ? r.width : alongX ? r.maxZ - r.minZ : r.maxX - r.minX;
+  const along = dx*u + dz*v, speed = dir.x*u + dir.z*v;
+  span.reset(maxDist);
+  if (!span.clip(along, speed, -length*.5, length*.5, 1) ||
+      !span.clip(dz*u - dx*v, dir.z*u - dir.x*v, -width*.5, width*.5, 2)) return null;
+  const slope = (r.h1 - r.h0) / length;
+  const y = origin.y - ((r.h0 + r.h1) * .5 + along * slope);
+  if (!span.clip(y, dir.y - speed*slope, r.solidToGround ? -Infinity : -.5, .02, 3)) return null;
+  if (r.solidToGround && !span.clip(origin.y, dir.y, r.solidBottom ?? -.5, Infinity, 4)) return null;
+  if (span.near < .001) return null;
+  if (testOnly) return true;
+  const normal = new THREE.Vector3();
+  switch (Math.abs(span.enter)) {
+    case 1: normal.set(u, 0, v); break;
+    case 2: normal.set(-v, 0, u); break;
+    case 3: normal.set(-slope*u, 1, -slope*v).normalize(); break;
+    case 4: normal.set(0, 1, 0); break;
+  }
+  return { t: span.near, normal: normal.multiplyScalar(Math.sign(span.enter)) };
+}
+
 const _los = new THREE.Vector3();
 export function hasLOS(a, b, world, sampleDistance = 1.2) {
+  _los.subVectors(b,a);
+  const low = Math.min(a.y, b.y), high = Math.max(a.y, b.y);
+  for (const ramp of world.ramps) {
+    if (low > Math.max(ramp.h0, ramp.h1) + .02) continue;
+    if (high < (ramp.solidToGround ? (ramp.solidBottom ?? -.5) : Math.min(ramp.h0, ramp.h1) - .5)) continue;
+    if (rayHitsRamp(a, _los, ramp, 1, true)) return false;
+  }
+  return clearBetween(a,b,world,sampleDistance);
+}
+
+function clearBetween(a,b,world,sampleDistance) {
   const dist = a.distanceTo(b);
   const steps = Math.ceil(dist / Math.max(0.1, sampleDistance));
   for (let i = 1; i < steps; i++) {
@@ -1229,7 +1398,7 @@ export function buildWaypointGraph(world) {
       if (a.distanceTo(b) > maxDist) continue;
       if (Math.abs(a.y - b.y) > maxDy) continue;
       eye.copy(a).y += 1.2; eye2.copy(b).y += 1.2;
-      if (!hasLOS(eye, eye2, world)) continue;
+      if (!clearBetween(eye, eye2, world, 1.2)) continue;
       if (world.waypointLinkClearance &&
           !hasRouteClearance(a, b, world, world.waypointLinkClearance)) continue;
       wps[i].links.push(j); wps[j].links.push(i);
