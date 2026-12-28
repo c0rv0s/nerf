@@ -11,10 +11,12 @@ const MIX = {
   equip: .36, dry: .35, tap: .25, impact: .19, ricochet: .31, whizz: .32,
   hit: .43, hurt: .42, kill: .56, coin: .41, pin: .51, boing: .51, land: .28,
   shoe: .145, grit: .19, hoof: .22, cheer: .19, jump: .23, death: .41,
+  hookFire: .44, hookLatch: .47, hookRelease: .36, hookMiss: .26, ignition: .34,
   shieldup: .36, pickup: .31, powerup: .42, explode: .52, zip: .35, charge: .25,
 };
 const INTERVAL = { hit: .048, hurt: .07, impact: .06, ricochet: .072, whizz: .24,
-  coin: .05, tap: .05, kill: .16, pin: .13, cheer: 2.8, shoe: .045, grit: .045, hoof: .075 };
+  coin: .05, tap: .05, kill: .16, pin: .13, cheer: 2.8, shoe: .045, grit: .045, hoof: .075,
+  hookFire: .07, hookLatch: .07, hookRelease: .07, hookMiss: .12, ignition: .14 };
 const BANKS = { shoe: 2, grit: 4, hoof: 3, blaster: 5, pulsar: 4, impact: 4 };
 const DIRECT = new Set(['hit', 'kill', 'coin', 'tap', 'cheer']);
 const REFLECTIONS = {
@@ -36,7 +38,7 @@ const SAMPLE_GROUPS = {
   splashstep: ['water-step-1.ogg', 'water-step-2.ogg'],
 };
 const clamp = value => Math.max(0, Math.min(1, Number(value) || 0));
-let ctx, mixer, rainAmbience, jetpackAmbience, arena, bed, call, sampleWarmPromise;
+let ctx, mixer, rainAmbience, arena, bed, call, sampleWarmPromise;
 let masterVolume = 1, effectsVolume = 1, voiceVolume = .75;
 let output = null;
 const noiseBuffers = new Map(), sampleBuffers = new Map(), sampleLoads = new Map();
@@ -235,7 +237,7 @@ function playClip(name, at, gain, rate) {
     name += n;
   }
   const region = EFFECTS[name];
-  if (!region) return false;
+  if (!region || buffer.duration < region[0] + region[1]) return false;
   const source = a.createBufferSource();
   source.buffer = buffer;
   source.playbackRate.value = rate * (.965 + Math.random() * .07);
@@ -250,7 +252,8 @@ function playClip(name, at, gain, rate) {
     if (at) activeSpatial--;
     if (at && destination !== bus()) destination.disconnect();
   };
-  source.start(now, region[0], region[1]);
+  const delay = name === 'hookLatch' ? .062 : name === 'hookMiss' ? .11 : 0;
+  source.start(now + delay, region[0], region[1]);
   return true;
 }
 
@@ -355,7 +358,7 @@ export function setAudioPaused(paused) {
   if (!mixer || quiet === paused) return;
   quiet = paused;
   smooth(mixer.bedGain, paused ? 0 : 1, .075);
-  if (paused) stopCall();
+  if (paused) { stopCall(); setEquipmentAudio(); }
 }
 
 export function stepSound(wading, at = null) {
@@ -379,6 +382,7 @@ export function flyBy(p) {
 
 export function audioStats() {
   return { state: ctx?.state, arena, activeSamples, activeSpatial,
+    jetpack: motors.has('motor'), winch: motors.has('winch'),
     effects: sampleBuffers.has(SPRITE), calls: sampleBuffers.has(ANNOUNCER),
     ambience: !!bed, waterfalls:falls.length, underwater, cutoff: mixer?.surface.frequency.value,
     compression: mixer?.limiter.reduction || 0, musicRouted: !!mixer?.track,
@@ -487,6 +491,11 @@ function snap(freq, vol, delay = 0) {
 }
 
 const SFX = {
+  hookFire: () => { snap(1640, .18); blip({ freq: 1120, end: 350, dur: .15, vol: .13, type: 'triangle' }); },
+  hookLatch: () => { snap(2780, .17, .062); snap(810, .15, .074); },
+  hookRelease: () => { snap(1960, .14); snap(930, .13, .044); },
+  hookMiss: () => blip({ freq: 690, end: 140, dur: .2, vol: .09, type: 'triangle', delay: .11 }),
+  ignition: () => { snap(1290, .14); snap(520, .18, .03); },
   blaster:  () => { snap(2470, .13);
                     blip({ freq: 980, end: 240, dur: 0.07, vol: 0.1, type: 'triangle' });
                     blip({ freq: 190, end: 95, dur: 0.08, vol: 0.07, type: 'sine' }); },
@@ -621,56 +630,63 @@ export function setRainAmbience(level = 0) {
   } catch { /* audio blocked — fine */ }
 }
 
-// Continuous local jetpack thrust. A filtered noise wash supplies the exhaust
-// while a low oscillator gives it turbine weight; both share a quick attack
-// and a softer release so short Space taps do not click or sound like gunfire.
-export function setJetpackThrust(active = false) {
-  const next = !!active;
-  if (!jetpackAmbience && !next) return;
-  if (jetpackAmbience?.active === next) return;
-  try {
-    const a = ac();
-    if (!jetpackAmbience) {
-      const exhaust = a.createBufferSource();
-      exhaust.buffer = noiseBuffer(a, 2.4);
-      exhaust.loop = true;
-      const hp = a.createBiquadFilter();
-      hp.type = 'highpass'; hp.frequency.value = 75;
-      const lp = a.createBiquadFilter();
-      lp.type = 'lowpass'; lp.frequency.value = 900; lp.Q.value = 0.65;
-      const exhaustGain = a.createGain();
-      exhaustGain.gain.value = 0.4;
+// Only run loops while the equipment is doing work.
+const motors = new Map();
+function drive(name, active) {
+  const running = motors.get(name);
+  if (!!running === active) return;
+  const jet = name === 'motor', now = ctx.currentTime;
+  if (!active) {
+    const { source, rate, level } = running;
+    rate.cancelScheduledValues(now);
+    level.cancelScheduledValues(now);
+    const decay = jet ? .069 : .024;
+    rate.setTargetAtTime(rate.value * .43, now, decay * 1.65);
+    level.setTargetAtTime(0, now, decay);
+    source.stop(now + decay * 6);
+    motors.delete(name);
+    return;
+  }
 
-      const turbine = a.createOscillator();
-      turbine.type = 'sawtooth';
-      turbine.frequency.value = 58;
-      const turbineGain = a.createGain();
-      turbineGain.gain.value = 0.18;
+  const buffer = sampleBuffers.get(SPRITE);
+  const [start, duration] = EFFECTS[name];
+  const gain = ctx.createGain();
+  let source, rate, volume, speed;
+  if (buffer && buffer.duration >= start + duration) {
+    source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    source.loopStart = start;
+    source.loopEnd = start + duration;
+    rate = source.playbackRate;
+    speed = 1;
+    volume = jet ? .31 : .36;
+  } else {
+    source = ctx.createOscillator();
+    source.type = 'triangle';
+    rate = source.frequency;
+    speed = jet ? 170 : 357;
+    volume = jet ? .16 : .06;
+  }
+  const when = now + (jet ? 0 : .075);
+  rate.setValueAtTime(speed * (jet ? .52 : .76), when);
+  rate.setTargetAtTime(speed, when, jet ? .083 : .059);
+  const level = gain.gain;
+  level.value = 0;
+  level.setTargetAtTime(volume, when, .022);
+  source.connect(gain).connect(bus());
+  source.onended = () => gain.disconnect();
+  if (source.buffer) source.start(when, start);
+  else source.start(when);
+  motors.set(name, { source, rate, level });
+  if (jet) sfx('ignition');
+}
 
-      const flutter = a.createOscillator();
-      flutter.type = 'sine'; flutter.frequency.value = 16.5;
-      const flutterDepth = a.createGain();
-      flutterDepth.gain.value = 105;
-      flutter.connect(flutterDepth).connect(lp.frequency);
-
-      const gain = a.createGain();
-      gain.gain.value = 0.001;
-      exhaust.connect(hp).connect(lp).connect(exhaustGain).connect(gain);
-      turbine.connect(turbineGain).connect(gain);
-      gain.connect(bus());
-      exhaust.start(); turbine.start(); flutter.start();
-      jetpackAmbience = { gain, active: false };
-    }
-    const now = a.currentTime;
-    const gain = jetpackAmbience.gain.gain;
-    if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(now);
-    else {
-      gain.cancelScheduledValues(now);
-      gain.setValueAtTime(Math.max(0.001, gain.value), now);
-    }
-    gain.setTargetAtTime(next ? 0.105 : 0.001, now, next ? 0.035 : 0.11);
-    jetpackAmbience.active = next;
-  } catch { /* audio blocked — fine */ }
+export function setEquipmentAudio(thrust = false, reeling = false) {
+  if (!mixer) return;
+  const audible = !quiet && ctx.state === 'running' && masterVolume > 0 && effectsVolume > 0;
+  drive('motor', audible && thrust);
+  drive('winch', audible && reeling);
 }
 
 // The Whomper's ratchet speeds up as the spring loads.

@@ -123,24 +123,36 @@ function blasterMats(color, textureName = null) {
   return { body: _blasterMats[bodyKey], energy: _blasterMats[key] };
 }
 
-// Powerup skins: generated, seamless energized-metal finishes replace the
-// previous flat gold/silver tint while preserving each weapon's glow geometry.
+// Convert the molded paint to a relief mask under the metallic finish.
+function metalShading(shader) {
+  shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `
+    #include <color_vertex>
+    float paint = max(color.r, max(color.g, color.b));
+    vColor.rgb = vec3(mix(0.085, 1.0, smoothstep(0.02, 0.56, paint)));
+  `);
+  shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
+    #include <emissivemap_fragment>
+    totalEmissiveRadiance *= vColor.rgb;
+  `);
+}
+
 export function blasterSkin(kind) {
-  if (!kind) return blasterMats(0).body; // the shared plastic shell material
+  if (!kind) return blasterMats(0).body;
   const key = 'skin-' + kind;
   if (!_blasterMats[key]) {
     const gold = kind === 'gold';
-    const c = gold ? 0xffc62e : 0xcfe7ff;
+    const c = gold ? 0xffd128 : 0xcfe7ff;
     _blasterMats[key] = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      metalness: gold ? 0.78 : 0.88,
+      color: gold ? 0xffdf87 : 0xebf6ff, vertexColors: true,
+      metalness: gold ? 0.52 : 0.71,
       roughness: gold ? 0.27 : 0.2,
       envMapIntensity: 1.35,
       emissive: c,
-      emissiveIntensity: gold ? 0.1 : 0.075,
+      emissiveIntensity: gold ? 0.16 : 0.075,
     });
+    _blasterMats[key].onBeforeCompile = metalShading;
     applyWeaponTexture(_blasterMats[key], gold ? 'power-gold' : 'power-silver', .2, gold ? [.18, .08] : [.08, .18]);
-    _blasterMats[key].userData.baseEmissive = gold ? 0.1 : 0.075;
+    _blasterMats[key].userData.baseEmissive = _blasterMats[key].emissiveIntensity;
   }
   return _blasterMats[key];
 }
@@ -307,10 +319,6 @@ function createBlasterModel(id) {
   const { body, energy } = blasterMats(w.color, w.texture);
   const g = new THREE.Group();
   const shellMesh = new THREE.Mesh(mergeGeometries(geos.map(x => x.index ? x.toNonIndexed() : x), false), body);
-  // Keep live Three.js objects out of userData. Object3D.clone() serializes
-  // userData, so storing a Material here prevented recursive arena copies from
-  // cloning the real held-weapon hierarchy safely.
-  shellMesh._baseMaterial = body;
   shellMesh.castShadow = true;
   g.add(shellMesh);
   if (glow.length) g.add(new THREE.Mesh(mergeGeometries(glow.map(x => x.index ? x.toNonIndexed() : x), false), energy));
@@ -342,15 +350,60 @@ function createBlasterModel(id) {
   return g;
 }
 
+let grappleTemplate;
+export function buildGrappleLauncher() {
+  if (grappleTemplate) return grappleTemplate.clone();
+  const launcher = new THREE.Group();
+  launcher.name = 'canopy-grapple-launcher';
+  const shell = new THREE.MeshStandardMaterial({
+    color: 0xffffff, roughness: 0.5, metalness: 0.34,
+    emissive: 0x18381d, emissiveIntensity: 0.13,
+  });
+  applyWeaponTexture(shell, 'canopy-grapple', .72);
+  const brass = new THREE.MeshStandardMaterial({ color: 0xc59135, roughness: .34, metalness: .76 });
+  const glow = new THREE.MeshBasicMaterial({ color: 0xbaff70, toneMapped: false });
+  const { BoxGeometry: Box, CylinderGeometry: Cylinder } = THREE;
+  launcher.add(new THREE.Mesh(mergeGeometries([
+    new Box(.5, .3, .72).rotateZ(.05),
+    new Box(.32, .18, .42).translate(0, .2, -.02),
+    new Box(.24, .52, .25).rotateX(-.24).translate(0, -.35, .16),
+  ]), shell));
+  launcher.add(new THREE.Mesh(mergeGeometries([
+    new Cylinder(.105, .15, .55, 10).rotateX(Math.PI / 2).translate(0, 0, -.56),
+    new Cylinder(.13, .13, .13, 10).rotateZ(Math.PI / 2).translate(.31, .02, .08),
+    new Box(.31, .1, .3).rotateX(-.08).translate(0, -.12, .07),
+  ]), brass));
+  launcher.add(new THREE.Mesh(mergeGeometries([
+    new THREE.TorusGeometry(.16, .038, 7, 14).translate(0, 0, -.85),
+    new Box(.18, .065, .22).translate(0, .31, -.02),
+  ]), glow));
+  const muzzle = new THREE.Object3D();
+  muzzle.name = 'canopy-grapple-muzzle';
+  muzzle.position.z = -.87;
+  launcher.add(muzzle);
+  grappleTemplate = keepModel(launcher);
+  return launcher.clone();
+}
+
 export function buildBlaster(id, detailed = false) {
   const source = _blasterModels[id] ||= keepModel(createBlasterModel(id));
   const clone = source.clone(true);
   if (detailed) fitBlaster(clone, id, WEAPONS[id].color);
-  if (source.children[0]?._baseMaterial) {
-    clone.children[0]._baseMaterial = source.children[0]._baseMaterial;
+  // Painted shells, sleeves and drums take the finish. Lights and charge orbs stay lit.
+  for (const part of clone.children) {
+    if (part.material?.vertexColors) part._baseMaterial = part.material;
   }
   if (source._chargeOrb) clone._chargeOrb = clone.getObjectByName('weapon-charge-orb');
   return clone;
+}
+
+export function applyBlasterSkin(model, kind) {
+  if (model._skinKind === kind) return;
+  model._skinKind = kind;
+  const finish = kind && blasterSkin(kind);
+  for (const part of model.children) {
+    if (part._baseMaterial) part.material = finish || part._baseMaterial;
+  }
 }
 
 export function updateWeaponWarmupVisual(model, progress = -1, time = 0) {

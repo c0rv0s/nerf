@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { rayHitsCylinderShell, rayHitsEllipsoid, rayHitsTriangleMesh } from './engine.js';
 
 export const GRAPPLE_MAX_DISTANCE = 112;
+export const GRAPPLE_MIN_LENGTH = 4.2;
 export const GRAPPLE_FOLIAGE_EMBED = 1;
 
 const rayBox = (origin, direction, box, maxDistance) => {
@@ -99,7 +100,7 @@ export function applyGrapplePull(character, dt) {
   if (distance < 0.2) return true;
   toward.multiplyScalar(1 / distance);
 
-  character.grappleRopeLength = Math.max(4.2,
+  character.grappleRopeLength = Math.max(GRAPPLE_MIN_LENGTH,
     Math.min(character.grappleRopeLength || distance, distance) - 8.5 * dt);
   const stretch = Math.max(0, distance - character.grappleRopeLength);
   const upwardHelp = anchor.y > chest.y + 1 ? 7 : 0;

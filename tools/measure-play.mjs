@@ -1,4 +1,5 @@
 // Mouse delivery and rendering in Chrome. Display scanout is outside this test.
+import { enterPortal } from './atrium.mjs';
 import assert from 'node:assert/strict';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = new URL(process.env.NERF_TEST_URL || 'http://127.0.0.1:3000');
@@ -16,7 +17,7 @@ try {
   const session = await page.context().newCDPSession(page);
   await page.goto(base.href, { waitUntil:'domcontentloaded' });
   await page.waitForFunction(() => !!window.__start);
-  await page.click('#quick');
+  await enterPortal(page, 'pinball');
   await page.waitForFunction(() => __game()?.mapDef?.id === 'pinball' && maploading.hidden);
   for (const id of maps.length ? maps : ['pinball', 'fortress']) {
     if (!await page.evaluate(key => key === __game().mapDef.id, id)) {

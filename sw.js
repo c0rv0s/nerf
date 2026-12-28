@@ -19,7 +19,6 @@ const CORE_ASSETS = [
   './src/arcade.css',
   './src/arcade-records.js',
   './src/arena-glow.js',
-  './src/launcher.js',
   './src/atlas-finishes.js',
   './src/atrium-conservatory.js',
   './src/audio.js',

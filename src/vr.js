@@ -1,7 +1,7 @@
 import { buildHorseVisual, ride } from './horse-visual.js';
 import * as THREE from 'three';
 import { VRUI } from './vr-ui.js';
-import { buildBlaster, WEAPONS, updateWeaponWarmupVisual } from './weapons.js';
+import { buildBlaster, applyBlasterSkin, WEAPONS, updateWeaponWarmupVisual } from './weapons.js';
 import {
   vrStick, readVRButtons, snapTurn, boundedVRMuzzle, vrBlasterTriggers, vrControlsNeutral,
 } from './vr-input.js';
@@ -369,15 +369,9 @@ export class VRControls {
     }
     for (const [id, model] of Object.entries(this.models)) {
       model.visible = id === player.weapon;
-      // The controller gun is separate geometry, but must follow the same
-      // material as the desktop weapon through pickups, expiry and respawn.
-      const shell = model.children[0];
-      const source = player.vmWeapons[id]?.children[0];
-      if (shell && source) shell.material = source.material;
+      applyBlasterSkin(model, player.skinKind);
     }
-    const leftShell = this.leftBlaster.children[0];
-    const leftSource = player.dualBlasterViewmodel?.children[0];
-    if (leftShell && leftSource) leftShell.material = leftSource.material;
+    applyBlasterSkin(this.leftBlaster, player.skinKind);
     updateWeaponWarmupVisual(this.models.whomper,
       player.warmupWeapon === 'whomper' ? 1 - player.warmupT / WEAPONS.whomper.warmup : -1,
       performance.now() / 1000);

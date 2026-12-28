@@ -76,9 +76,12 @@ const skins = await page.evaluate(async () => {
    for(const weapon of ['blaster','whomper']) {
      p.weapon=weapon;
      await frame();
-     const shell=vr.models[weapon]?.children[0];
-     results.push({kind,weapon,same:shell?.material===p.vmWeapons[weapon].children[0].material,
-       textured:!!shell?.material.map?.image});
+     const check=(model,base)=>model.children.every((part,i)=>
+       part.material===base.children[i].material &&
+       (!part.material?.vertexColors || !kind || part.material.map?.image?.src.endsWith('/power-'+kind+'.webp')));
+     results.push({kind, weapon, same:check(vr.models[weapon],p.vmWeapons[weapon]) &&
+       check(vr.leftGun.children[0],p.dualBlasterViewmodel),
+       textured:!!vr.leftGun.children[0].getObjectByName('drum').material.map?.image});
    }
  }
  p.powerup={kind:'gold',timeLeft:30};

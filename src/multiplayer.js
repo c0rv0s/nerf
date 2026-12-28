@@ -1,6 +1,5 @@
 import { motionVelocity } from './dash.js';
 import { boundedVRMuzzle } from './vr-input.js';
-import { arenaChoice } from './launcher.js';
 import { sfx } from './audio.js';
 import { MAPS } from './maps.js';
 import * as THREE from 'three';
@@ -14,6 +13,20 @@ import {
   SnapshotDeltaDecoder,
 } from './net-codec.js';
 import { sanitizeP2PInput } from './multiplayer-session.js';
+
+function arenaChoice(arena) {
+  const button = document.createElement('button');
+  button.className = 'arena-choice';
+  button.dataset.arena = arena.id;
+  const image = document.createElement('img');
+  image.src = './assets/arenas/' + arena.id + '.webp';
+  image.alt = '';
+  image.draggable = false;
+  const caption = document.createElement('span');
+  caption.textContent = arena.name;
+  button.append(image, caption);
+  return button;
+}
 
 const WS_PATH = '/ws';
 const MAX_BUFFERED_STATE_BYTES = 64 * 1024;

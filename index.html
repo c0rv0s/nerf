@@ -9,7 +9,6 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Nerf Arena">
-<link rel="preload" href="./assets/arena-rush.webp" as="image" fetchpriority="high">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./assets/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="./assets/favicon-32.png" sizes="32x32">
@@ -481,7 +480,7 @@
 </script>
 </head>
 <body>
-<canvas id="game"></canvas>
+<canvas id="game" aria-label="Nerf Arena Blast"></canvas>
 <div id="maploading" role="status" aria-live="polite" aria-label="Loading arena" hidden>
   <div class="maploading-card">
     <div id="maploadingtitle">PREPARING ARENA</div>
@@ -564,7 +563,6 @@
     <button id="pauseprefs" class="square-key" aria-expanded="false" aria-controls="pausevolume">Settings</button>
     <button id="invitebtn" class="square-key" hidden>Copy invite</button>
     <button id="quitbtn" class="square-key" style="display:none">Back to Atrium</button>
-    <button id="titlebtn" class="square-key">Main menu</button>
   </div>
   <div id="pausevolume" class="panel">
     <div class="pause-settings-grid">
@@ -598,108 +596,32 @@
         <input id="touchlook" type="range" min="10" max="300" step="5" value="100">
       </section>
     </div>
+    <details id="controls">
+      <summary>Controls</summary>
+      <p>Walk through a gate to play. Collect point orbs from tagged players. Highest score at the buzzer wins.</p>
+      <dl>
+        <dt>Move</dt><dd>W A S D</dd>
+        <dt>Aim &amp; fire</dt><dd>Mouse · Left click</dd>
+        <dt>Jump or fly</dt><dd>Space</dd>
+        <dt>Dash</dt><dd>Q</dd>
+        <dt>Blaster</dt><dd>1 – 9 · Scroll</dd>
+        <dt>Grapple</dt><dd>Right click</dd>
+        <dt>Gallop</dt><dd>Shift</dd>
+        <dt>Scores</dt><dd>Tab</dd>
+        <dt>Chat</dt><dd>T</dd>
+        <dt>Fullscreen</dt><dd>F</dd>
+        <dt>Pause</dt><dd>Esc</dd>
+      </dl>
+      <p class="touch-guide">Use the left stick to move. Drag on the right to aim. Tap Dash to dodge. Tap Swap to switch blasters.</p>
+    </details>
+    <aside id="installPrompt" hidden aria-label="Install Nerf Arena">
+      <span id="installMessage">Install for fullscreen play and quicker launches.</span>
+      <button id="installButton" type="button">INSTALL</button>
+      <button id="installDismiss" type="button" aria-label="Dismiss install suggestion">×</button>
+    </aside>
   </div>
 </div>
 
-<main id="menu">
-  <section class="start-grid" id="front">
-    <h1 aria-label="Nerf Arena Blast Revival">
-      <svg viewBox="0 0 550 287" aria-hidden="true" class="wordmark">
-        <defs>
-          <linearGradient id="silver" x2="0" y2="1">
-            <stop stop-color="white"/><stop offset=".43" stop-color="#fcfdff"/><stop offset=".52" stop-color="#8dc2ff"/><stop offset="1" stop-color="#fff"/>
-          </linearGradient>
-          <linearGradient id="sunburst" x2="0.12" y2="1">
-            <stop stop-color="#fff7aa"/><stop offset=".17" stop-color="#fff23c"/><stop offset=".52" stop-color="#ffcb07"/><stop offset=".53" stop-color="#ffb30c"/><stop offset="1" stop-color="#ff6906"/>
-          </linearGradient>
-          <text id="league" x="62" y="89" textLength="420" lengthAdjust="spacingAndGlyphs" font-size="90" letter-spacing="-2">NERF ARENA</text>
-          <text id="blastmark" x="24" y="207" textLength="493" lengthAdjust="spacingAndGlyphs" font-size="187" letter-spacing="-6">BLAST</text>
-        </defs>
-        <g transform="translate(3 13) rotate(-5 260 146) skewX(-5)" stroke-linejoin="round">
-          <path d="M20 99h69L8 81h110l22-43 310-1 46 43 66-6-55 42-31 93-117 34-341-12 54-20-62 1 52-25Z" fill="#0e0b31" stroke="#0e0b31" stroke-width="6"/>
-          <g fill="#22d8ff">
-            <path d="M7 115h194l-13 38H58L1 145l76-5zM30 164l112 2-7 23z"/>
-            <path d="M420 95l105-59-35 43 56-10-77 53z"/>
-          </g>
-          <path d="M469 112l70-15-49 26zM29 124l113 4-25-14zM24 211l189 3-75 13z" fill="#ff348c"/>
-          <g stroke="#0c092f" stroke-width="21" fill="#db4405">
-            <use href="#league" y="5"/><use href="#blastmark" y="9"/>
-          </g>
-          <use href="#league" fill="#4d62bb" y="5"/>
-          <use href="#league" fill="url(#silver)" stroke="#fff" stroke-width="1"/>
-          <use href="#blastmark" y="9" fill="#bf341c" stroke="#18082e" stroke-width="9"/>
-          <use href="#blastmark" y="5" fill="#ff4904" stroke="#fa4614" stroke-width="3"/>
-          <use href="#blastmark" fill="url(#sunburst)" stroke="#fff399" stroke-width="2.2"/>
-          <path d="M97 214l370-4-32 25 15 15-375-2 38-15z" fill="#ff1476" stroke="#12082e" stroke-width="7"/>
-          <text x="154" y="244" fill="#fff" font-size="43" letter-spacing="7" textLength="240" lengthAdjust="spacingAndGlyphs">REVIVAL</text>
-          <path d="M133 217l2 8 9 1-9 5-4 9-2-8-9-3 10-3zM419 217l2 8 9 1-9 5-4 9-2-8-9-3 10-3z" fill="#ffeb38"/>
-        </g>
-      </svg>
-    </h1>
-    <nav class="launch" aria-label="Play">
-      <button id="quick" class="launch-choice">
-        <svg viewBox="0 0 32 32"><path d="m9 4 19 12L9 28Z"/></svg>
-        Quick play
-        <svg viewBox="0 0 40 32" class="jets"><path d="M1 4h9l9 12-9 12H1l9-12zm15 0h9l9 12-9 12h-9l9-12z"/></svg>
-      </button>
-      <button id="choose" class="launch-choice">
-        <svg viewBox="0 0 32 32"><path d="M3 4h11v10H3zm15 0h11v10H18zM3 18h11v10H3zm15 0h11v10H18z"/></svg>
-        Choose arena
-      </button>
-      <button id="online" class="launch-choice">
-        <svg viewBox="0 0 32 32"><circle cx="12" cy="10" r="6"/><path d="M1 28v-3a11 8 0 0 1 22 0v3zm19-13a9 9 0 0 0 .5-10.5A5.5 5.5 0 1 1 20 15m2 2.4c6.5 0 9 4.1 9 7v2h-5c0-3.7-.8-6.5-4-9"/></svg>
-        Multiplayer
-      </button>
-      <button id="explore" class="launch-choice">
-        <svg viewBox="0 0 32 32"><path fill-rule="evenodd" d="M3 28V16C3-1 29-1 29 16v12h-6V16C23 5 9 5 9 16v12zm10 0 3-14 3 14z"/></svg>
-        Explore atrium
-      </button>
-    </nav>
-    <nav class="utilities" aria-label="Options">
-      <button id="settings">
-        <svg viewBox="0 0 24 24"><path d="M3 6h8m5 0h5M3 12h3m5 0h10M3 18h8m5 0h5"/><circle cx="13" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="13" cy="18" r="2"/></svg>Settings
-      </button>
-      <button id="guide">
-        <svg viewBox="0 0 24 24"><path d="M4 6h16l2 9.5Q22 22 16 16H8q-6 6-6-.5zM6 11h4m-2-2v4m7-1h.1m2.5-2h.1"/></svg>Controls
-      </button>
-    </nav>
-  </section>
-  <section class="cabinet" id="cabinet" hidden>
-    <div class="shelf">
-      <header><button id="back" class="square-key" aria-label="Back to title">←</button>
-        <h2 id="cabtitle"></h2>
-        <div id="modes" role="group" aria-label="Game mode" hidden>
-          <button class="modebtn" data-mode="ffa" aria-pressed="true">Free for all</button>
-          <button class="modebtn" data-mode="tdm" aria-pressed="false">Team deathmatch</button>
-        </div>
-      </header>
-      <div id="maps" hidden></div>
-      <div id="preferences" hidden>
-<aside id="installPrompt" hidden aria-label="Install Nerf Arena">
-  <span id="installMessage">Install for fullscreen play and quicker launches.</span>
-  <button id="installButton" type="button">INSTALL</button>
-  <button id="installDismiss" type="button" aria-label="Dismiss install suggestion">×</button>
-</aside>
-      </div>
-      <div id="controls" hidden>
-        <p>Grab the point orbs dropped by tagged players. Anyone can steal them. Highest score after five minutes wins.</p>
-        <dl>
-          <dt>Move</dt><dd>W A S D</dd>
-          <dt>Aim &amp; fire</dt><dd>Mouse · Left click</dd>
-          <dt>Jump</dt><dd>Space</dd>
-          <dt>Dash</dt><dd>Q</dd>
-          <dt>Blaster</dt><dd>1 – 9 · Scroll</dd>
-          <dt>Grapple or gallop</dt><dd>Shift</dd>
-          <dt>Scores</dt><dd>Tab</dd>
-          <dt>Chat</dt><dd>T</dd>
-          <dt>Fullscreen</dt><dd>F</dd>
-          <dt>Pause</dt><dd>Esc</dd>
-        </dl>
-        <p class="touch-guide">Use the left stick to move. Drag on the right to aim. Tap Dash to dodge. Tap Swap to switch blasters.</p>
-      </div>
-    </div>
-  </section>
-</main>
 <div id="endscreen">
   <div id="results">
     <div id="endtitle"></div>

@@ -211,3 +211,91 @@ export function fluteFountain(root,brass){
   const mesh=new THREE.Mesh(mergeGeometries(flutes),brass);flutes.forEach(g=>g.dispose());
   mesh.name='atrium-fountain-fluting';root.add(mesh);
 }
+
+// The printed sign stays on the glass while the view slides behind it.
+export function arenaGate(id, name, color) {
+  const multiplayer = id === 'multiplayer';
+  const url = multiplayer ? '../assets/arena-rush.webp' : '../assets/arenas/' + id + '.webp';
+  const ready = { value: 0 };
+  const view = new THREE.TextureLoader().load(new URL(url, import.meta.url).href, () => { ready.value = 1; });
+  view.colorSpace = THREE.SRGBColorSpace;
+  view.anisotropy = 4;
+
+  const panel = document.createElement('canvas');
+  panel.width = 512;
+  panel.height = 128;
+  const sign = new THREE.CanvasTexture(panel);
+  sign.colorSpace = THREE.SRGBColorSpace;
+  sign.anisotropy = 4;
+  const accent = new THREE.Color(color).lerp(new THREE.Color(0xffffff), .17);
+  function setRecord(mode, { best, medal }) {
+    const g = panel.getContext('2d');
+    const stamp = ['', '#ffda23', '#c8deff', '#f08a43'][medal];
+    g.clearRect(0, 0, 512, 128);
+    g.save();
+    g.translate(256, 64);
+    g.transform(1, 0, -.15, 1, 0, 0);
+    g.fillStyle = '#0a0828';
+    g.strokeStyle = '#' + accent.getHexString();
+    g.lineWidth = 4;
+    g.beginPath();
+    g.roundRect(-225, -55, 450, 110, 10);
+    g.fill();
+    g.stroke();
+    g.textAlign = 'center';
+    g.fillStyle = 'white';
+    g.font = 'italic 900 45px Kanit, sans-serif';
+    g.fillText(name, 0, multiplayer ? 16 : -4, 404);
+    if (!multiplayer) {
+      const label = mode === 'ffa' ? 'FREE FOR ALL' : 'TEAM DEATHMATCH';
+      const record = best ? 'BEST ' + best.toLocaleString() : medal ? 'WIN' : '';
+      g.font = '22px Russo, sans-serif';
+      g.fillStyle = stamp || g.strokeStyle;
+      g.fillText(record ? label + '   ' + (stamp ? '★ ' : '') + record : label, 0, 34, 405);
+    }
+    g.restore();
+    sign.needsUpdate = true;
+  }
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 }, uColor: { value: accent }, uReady: ready,
+      uView: { value: view }, uSign: { value: sign }, uCenter: { value: new THREE.Vector2(multiplayer ? .69 : .5, multiplayer ? .26 : .68) },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vEye;
+      void main() {
+        vUv = uv;
+        vEye = (cameraPosition - modelMatrix[3].xyz) * mat3(modelMatrix);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec3 vEye;
+      uniform sampler2D uView, uSign;
+      uniform float uTime, uReady;
+      uniform vec2 uCenter;
+      uniform vec3 uColor;
+      void main() {
+        vec2 p = vUv - .5;
+        float d = length(vEye);
+        vec2 uv = vec2(uCenter.x, .5) + (p - .30 * vEye.xy / max(d, .1)) * vec2(.49, .81);
+        float rim = smoothstep(.35, .5, max(abs(p.x), abs(p.y)));
+        float ripple = sin(length(p) * 26. - uTime * 3.);
+        uv += .018 * p * ripple * rim;
+        vec3 scene = texture2D(uView, uv).rgb;
+        vec3 color = mix(uColor * .5, scene * 1.22, uReady);
+        color += uColor * (.055 + rim * (.4 + .25 * ripple));
+        vec2 label = vec2(vUv.x, (vUv.y - uCenter.y) * 4. + .5);
+        vec4 text = texture2D(uSign, label);
+        color = mix(color, text.rgb, text.a * (1. - smoothstep(12., 23., d)));
+        gl_FragColor = vec4(color, 1.);
+        #include <colorspace_fragment>
+      }
+    `,
+    toneMapped: false,
+  });
+  if (multiplayer) setRecord(null, {});
+  return { material, setRecord };
+}

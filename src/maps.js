@@ -8,7 +8,7 @@ import { rescueSky, rescueFittings, rescueLandingMat, rescueDeck, rescuePaint, b
 import { dressBlastCourt, blastFinish, roofLiner } from './blast-league.js';
 import { orbitalArt, beltStarfield, beltBasalt, surveyHull, keplerFittings, beltSpecimens } from './kepler-outpost.js';
 import { citySky, waterfront, citySurface, arcadeFront, palmFeather } from './neon-boulevard.js';
-import { atriumEvening, atriumFinish, conservatoryTrim, plantAtriumBeds, fluteFountain } from './atrium-conservatory.js';
+import { arenaGate, atriumEvening, atriumFinish, conservatoryTrim, plantAtriumBeds, fluteFountain } from './atrium-conservatory.js';
 import { rangeSky, rangeSurface, rangeStorefront, rangeScrub, rangeMesa, rangePillar, rangeArch } from './red-rock-art.js';
 import { reefGarden, reefMaterial, reefHeadGeometry, reefCeiling } from './reef-garden.js';
 import { addGroveFlora, addGroveStars, lightMushroomGills, paintGroveStone, drawGroveVine, addPondRipples } from './mycelium-night.js';
@@ -1775,15 +1775,16 @@ function addAtriumUnderwaterChamber(scene, world) {
   const gateY = chamberFloorY + ATRIUM_GATE_OPENING_HEIGHT / 2;
   addAtriumGateBrickFrame(scene, world, 'tidebreaker', 0x49e6d0,
     0, -16.35, true, chamberFloorY, chamber);
+  const gate = arenaGate('reef', 'SUNKEN REEF', 0x49e6d0);
   addMagicPortal(scene, world, 0, gateY, -16.18,
     ATRIUM_GATE_OPENING_WIDTH, ATRIUM_GATE_OPENING_HEIGHT,
-    0x49e6d0, 0, chamber);
+    gate.material, 0, chamber);
   const marquee = addAtriumMarquee(scene, 'tidebreaker', 'SUNKEN REEF', 0x49e6d0,
     0, chamberFloorY + 10.45, -16.3, 0, 16.5);
   chamber.add(marquee);
   world.portals.push({
     x: 0, y: chamberFloorY + 1, z: -14.8,
-    radius: 2.8, heightRadius: 5.5, map: 'reef', name: 'SUNKEN REEF',
+    radius: 2.8, heightRadius: 5.5, map: 'reef', name: 'SUNKEN REEF', setRecord: gate.setRecord,
   });
 
   const chamberGlow = new THREE.PointLight(0x43e4d2, 28, 44);
@@ -2095,15 +2096,13 @@ function addAtriumSecretObservatory(scene, world, fountain) {
   for (const door of doorSpecs) {
     addAtriumGateBrickFrame(scene, world, door.frame, door.color,
       door.x, door.z, door.horiz, floorY, observatory);
+    const gate = arenaGate(door.id, door.name, door.color);
+    const y = floorY + ATRIUM_GATE_OPENING_HEIGHT / 2;
+    addMagicPortal(scene, world, door.portalX, y, door.portalZ,
+      ATRIUM_GATE_OPENING_WIDTH, ATRIUM_GATE_OPENING_HEIGHT,
+      gate.material, door.yaw, observatory);
     if (door.id === 'bloom') {
-      addBloomFacePortal(scene, world, door.portalX,
-        floorY + ATRIUM_GATE_OPENING_HEIGHT / 2, door.portalZ,
-        ATRIUM_GATE_OPENING_WIDTH, ATRIUM_GATE_OPENING_HEIGHT, door.yaw, observatory);
-    } else {
-      addMagicPortal(scene, world, door.portalX,
-        floorY + ATRIUM_GATE_OPENING_HEIGHT / 2, door.portalZ,
-        ATRIUM_GATE_OPENING_WIDTH, ATRIUM_GATE_OPENING_HEIGHT,
-        door.color, door.yaw, observatory);
+      addBloomFaces(world, observatory, door.portalX, y, door.portalZ, door.yaw);
     }
     const marquee = addAtriumMarquee(scene, door.marquee, door.name, door.color,
       door.x, floorY + 10.35, door.z, door.yaw, 15.5);
@@ -2117,7 +2116,7 @@ function addAtriumSecretObservatory(scene, world, fountain) {
     observatory.add(light);
     world.portals.push({
       x: door.triggerX, y: floorY, z: door.triggerZ,
-      radius: 2.45, map: door.id, name: door.name,
+      radius: 2.45, map: door.id, name: door.name, setRecord: gate.setRecord,
     });
   }
 
@@ -8037,7 +8036,7 @@ function buildSanctum(scene) {
   const cornerPortals = SANCTUM_PORTALS;
   for (const portal of cornerPortals) {
     const wallSide = Math.sign(portal.z);
-    addMagicPortal(scene, world, portal.x, 3.1, portal.z, 7.2, 5.8, portalColor, portal.yaw);
+    addMagicPortal(scene, world, portal.x, 3.1, portal.z, 7.2, 5.8, portalMaterial(portalColor), portal.yaw);
     for (const sx of [-1, 1]) {
       addBox(scene, world, portal.x + sx * 4.05, 3.1, portal.z - wallSide * 0.08,
         0.7, 6.2, 0.7, STONE, { tex: 'rock' });
@@ -8438,8 +8437,8 @@ function bloomTexture(name, rx = 1, ry = 1) {
   return map;
 }
 
-function addBloomFacePortal(scene, world, x, y, z, w, h, yaw = 0, parent = scene) {
-  addMagicPortal(scene, world, x, y, z, w, h, 0x365f08, yaw, parent);
+function addBloomFaces(world, parent, x, y, z, yaw) {
+  const w = ATRIUM_GATE_OPENING_WIDTH, h = ATRIUM_GATE_OPENING_HEIGHT;
   const map = bloomTexture('infinite-bloom-faces', 1.15, 1.15);
   if (!map) return;
   const normalX = Math.sin(yaw), normalZ = Math.cos(yaw);
@@ -8447,17 +8446,18 @@ function addBloomFacePortal(scene, world, x, y, z, w, h, yaw = 0, parent = scene
     map,
     color: 0xffe56a,
     transparent: true,
-    opacity: 0.79,
+    opacity: .25,
     depthWrite: false,
     side: THREE.DoubleSide,
     toneMapped: false,
   });
   const faces = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.94, h * 0.94), material);
-  faces.position.set(x + normalX * 0.09, y, z + normalZ * 0.09);
+  const offset = PORTAL_SURFACE_EPS + .03;
+  faces.position.set(x + normalX * offset, y, z + normalZ * offset);
   faces.rotation.y = yaw;
   parent.add(faces);
   world.anim.push((dt, t) => {
-    material.opacity = 0.73 + Math.sin(t * 2.7) * 0.07;
+    material.opacity = .25 + Math.sin(t * 2.7) * .1;
     map.offset.set(Math.sin(t * 0.17) * 0.035, Math.cos(t * 0.13) * 0.035);
   });
 }
@@ -9685,7 +9685,7 @@ function buildInfiniteBloom(scene) {
 
 // Flat text sign mounted on a wall (canvas-textured plane, fixed yaw —
 // sprites clipped through the walls). Returns a redraw(text) function.
-function makeSign(scene, x, y, z, w, color, text, yaw = 0, doubleFaced = false) {
+function makeStationSign(scene, x, z, color, text, yaw) {
   const c = document.createElement('canvas');
   c.width = 512; c.height = 128;
   const tex = new THREE.CanvasTexture(c);
@@ -9694,38 +9694,34 @@ function makeSign(scene, x, y, z, w, color, text, yaw = 0, doubleFaced = false) 
   const draw = (t) => {
     const g = c.getContext('2d');
     g.clearRect(0, 0, 512, 128);
-    g.fillStyle = 'rgba(8,10,28,.92)';
-    g.beginPath(); g.roundRect(6, 10, 500, 108, 18); g.fill();
-    g.lineWidth = 6; g.strokeStyle = color; g.stroke();
-    let size = 52;
-    g.font = `bold ${size}px "Arial Black", Arial`;
-    const tw = g.measureText(t).width;
-    if (tw > 460) {
-      size = Math.floor(size * 460 / tw);
-      g.font = `bold ${size}px "Arial Black", Arial`;
-    }
-    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.save();
+    g.translate(256, 64);
+    g.transform(1, 0, -.15, 1, 0, 0);
+    g.fillStyle = '#0e1032';
+    g.beginPath();
+    g.roundRect(-239, -48, 478, 96, 12);
+    g.fill();
+    g.lineWidth = 5;
+    g.strokeStyle = color;
+    g.stroke();
     g.fillStyle = color;
-    g.fillText(t, 256, 68);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 2; i++) g.fillRect(side * (225 - i * 11) - 3, -26, 6, 52);
+    }
+    g.font = 'italic 900 52px Kanit, sans-serif';
+    g.textAlign = 'center';
+    g.fillText(t, 0, 18, 398);
+    g.restore();
     tex.needsUpdate = true;
   };
   draw(text);
-  const makeFace = () => new THREE.Mesh(new THREE.PlaneGeometry(w, w / 4),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
-  const m = makeFace();
-  const nX = Math.sin(yaw);
-  const nZ = Math.cos(yaw);
-  const faceOffset = doubleFaced ? 0.015 : 0;
-  m.position.set(x, y, z);
-  m.position.x += nX * faceOffset;
-  m.position.z += nZ * faceOffset;
-  m.rotation.y = yaw;
-  scene.add(m);
-  if (doubleFaced) {
-    const back = makeFace();
-    back.position.set(x - nX * faceOffset, y, z - nZ * faceOffset);
-    back.rotation.y = yaw + Math.PI;
-    scene.add(back);
+  const face = new THREE.PlaneGeometry(6.25, 6.25 / 4);
+  const material = new THREE.MeshBasicMaterial({ map:tex, transparent:true });
+  for (const side of [1, -1]) {
+    const sign = new THREE.Mesh(face, material);
+    sign.position.set(x + Math.sin(yaw) * side * .2, 2.5, z + Math.cos(yaw) * side * .2);
+    sign.rotation.y = yaw + (side === 1 ? 0 : Math.PI);
+    scene.add(sign);
   }
   return draw;
 }
@@ -9781,13 +9777,13 @@ function addAtriumControlsSign(scene, world, x, y, z, yaw) {
 
   const front = paintFace('CONTROLS', [
     'WASD — move',
-    'Mouse — aim + shoot',
-    'Space — jump / swim up',
+    'Mouse — aim / left click — fire',
+    'Space — jump / fly / swim up',
     '1–9 / wheel — weapons',
     'Tab — scoreboard',
-    'F — fullscreen',
-    'Esc — pause',
-    'Shift — dive / map ability',
+    'Q — dash / Shift — dive or gallop',
+    'Right click — grapple',
+    'F — fullscreen / Esc — pause',
     'Walk into a gate to play!',
     "I'm open source — shoot me to view",
   ], true);
@@ -9850,7 +9846,7 @@ function addAtriumControlsSign(scene, world, x, y, z, yaw) {
 
 // The original Arena Blast atrium treated every entrance like an attraction:
 // huge, irregular wordmarks floated over the storefronts instead of sharing a
-// single UI-panel template. Keep utility signs on makeSign(), but give arena
+// single UI-panel template. Keep utility signs on makeStationSign(), but give arena
 // gates their own arcade marquee with a chunky drop-shadow and map motif.
 function addAtriumMarquee(scene, id, text, color, x, y, z, yaw, width = 15.5) {
   const c = document.createElement('canvas');
@@ -10164,18 +10160,14 @@ function portalMaterial(color) {
       }
     `,
     depthWrite: true,
-    // ShaderMaterial does not inherit the wall-decoration depth policy. Give
-    // portal faces the same deterministic foreground lane so a backing wall
-    // can never intermittently win the depth test while the player moves.
-    ...DECOR_DEPTH_BIAS,
     side: THREE.DoubleSide,
     fog: false,
     toneMapped: false,
   });
 }
 
-function addMagicPortal(scene, world, x, y, z, w, h, color, yaw = 0, parent = scene) {
-  const material = portalMaterial(color);
+function addMagicPortal(scene, world, x, y, z, w, h, material, yaw = 0, parent = scene) {
+  Object.assign(material, DECOR_DEPTH_BIAS);
   const m = new THREE.Mesh(new THREE.PlaneGeometry(
     w + PORTAL_FRAME_OVERLAP * 2,
     h + PORTAL_FRAME_OVERLAP,
@@ -11061,8 +11053,7 @@ export function buildAtrium(scene) {
   addAtriumHeroSign(scene, 0, 25.2, -45.2);
 
 
-  // Gate bays. The long side walls hold the eight arenas. Keep the Hall of
-  // Fame frontage clear, with the Orrery beside multiplayer on the rear wall.
+  // The south gates flank Multiplayer behind the arrival point.
   world.portals = [];
   const bays = [
     ['hall', 'HALL OF FAME', 0xffd45a, 'n', 0, 'hall'],
@@ -11099,15 +11090,10 @@ export function buildAtrium(scene) {
         horiz ? width : 0.12, 0.17, horiz ? 0.12 : width, color,
         { collide: false, shadow: false, emissive: color, emissiveIntensity: 0.85 });
     }
-    if (horiz) {
-      addMagicPortal(scene, world, px, openingHeight / 2, pz + sgn * 0.82,
-        openingWidth, openingHeight,
-        color, sgn === -1 ? 0 : Math.PI);
-    } else {
-      addMagicPortal(scene, world, px + sgn * 0.82, openingHeight / 2, pz,
-        openingWidth, openingHeight,
-        color, -sgn * Math.PI / 2);
-    }
+    const gate = kind === 'hall' ? null : arenaGate(id, name, color);
+    const yaw = horiz ? (sgn === -1 ? 0 : Math.PI) : -sgn * Math.PI / 2;
+    addMagicPortal(scene, world, horiz ? px : px + sgn * .82, openingHeight / 2,
+      horiz ? pz + sgn * .82 : pz, openingWidth, openingHeight, gate?.material || portalMaterial(color), yaw);
     // Oversized attraction marquees echo the original Arena Blast atrium.
     // Pull them slightly into the room so their transparent wings clear the wall.
     addAtriumMarquee(scene, id, name, color,
@@ -11120,7 +11106,7 @@ export function buildAtrium(scene) {
     const trigger = { x: horiz ? px : px + sgn * 0.5, z: horiz ? pz + sgn * 0.5 : pz };
     if (kind === 'hall') world.hallPortal = trigger;
     else if (kind === 'multiplayer') world.multiplayerPortal = trigger;
-    else world.portals.push({ ...trigger, map: id, name });
+    else world.portals.push({ ...trigger, map: id, name, setRecord: gate.setRecord });
   }
   trim.finish();
   addAtriumSecretObservatory(scene, world, fountain);
@@ -11137,12 +11123,21 @@ export function buildAtrium(scene) {
   // Shoot the front to open the repo; the backside is a rickroll easter egg.
   addAtriumControlsSign(scene, world, -12, 4.4, 39, Math.PI / 2.6);
 
-  // mode pad beside the spawn
-  addBox(scene, world, 11, 0.3, 38, 3.4, 0.6, 3.4, 0x2a6a8a, { tex: 'panel' });
-  addBox(scene, world, 11, 0.66, 38, 2.6, 0.1, 2.6, 0x30e0ff, { collide: false, shadow: false, emissive: 0x30e0ff, emissiveIntensity: 0.9 });
-  world.modePad = { x: 11, z: 38 };
-  addBox(scene, world, 11, 1.6, 36.6, 0.3, 3.2, 0.3, 0x3a3452); // sign post at the pad's back edge
-  world.setModeSign = makeSign(scene, 11, 3.6, 36.8, 9, '#30e0ff', 'MODE: FREE FOR ALL', 0, true);
+  // Both stations face the arrival point. The original south gate stays open.
+  for (const side of [-1, 1]) {
+    const x = side * 9, z = 30.4, mode = side === 1;
+    const color = mode ? 0x30e0ff : 0xffd23c;
+    addBox(scene, world, x, .075, z, 3.6, .035, 3.6, 0x261c4b, { collide: false, tex: 'panel' });
+    addBox(scene, world, x, .097, z, 3.2, .015, 3.2, color,
+      { collide: false, shadow: false, emissive: color, emissiveIntensity: .65 });
+    addBox(scene, world, x, 1.15, z - 1.65, .25, 2.3, .25, 0xd1a464);
+    const sign = makeStationSign(scene, x, z - 1.65, mode ? '#43eeff' : '#ffd23c',
+      mode ? 'FREE FOR ALL' : 'MULTIPLAYER', -side * .53);
+    if (mode) {
+      world.setModeSign = sign;
+      world.modePad = { x, z };
+    } else world.multiplayerPad = { x, z };
+  }
 
   addDecal(scene, 'poster1', -24, 6, -47.94, 8, 0);
   addDecal(scene, 'target', 27, 6, -47.94, 8, 0);
@@ -11594,7 +11589,7 @@ export function buildHallOfFame(scene) {
   // return portal, so both ends read as the same doorway.
   addAtriumGateBrickFrame(scene, world, 'arena', 0xffd45a, 0, 110.8, true);
   addMagicPortal(scene, world, 0, ATRIUM_GATE_OPENING_HEIGHT / 2, 110.15,
-    ATRIUM_GATE_OPENING_WIDTH, ATRIUM_GATE_OPENING_HEIGHT, 0x73dcff, Math.PI);
+    ATRIUM_GATE_OPENING_WIDTH, ATRIUM_GATE_OPENING_HEIGHT, portalMaterial(0x73dcff), Math.PI);
   addAtriumMarquee(scene, 'hall', 'RETURN TO ATRIUM', 0xffd45a,
     0, 10.45, 110.1, Math.PI, 16.5);
   addHallGoldPowerupOrnament(scene);
@@ -11642,7 +11637,8 @@ export function buildHallOfFame(scene) {
   // oversized champion podium blocks every view from the nave; the Martian
   // gate only appears after a player circles fully behind the gold monolith.
   const goldPodiumBackZ = -96 - podiumSpecs[0].d / 2;
-  addMagicPortal(scene, world, 0, 5.6, goldPodiumBackZ - 0.06, 8.4, 7.4, 0xff5a24, Math.PI);
+  const olympus = arenaGate('olympus', 'OLYMPUS MONS', 0xff5a24);
+  addMagicPortal(scene, world, 0, 5.6, goldPodiumBackZ - 0.06, 8.4, 7.4, olympus.material, Math.PI);
   // Frame pieces meet edge-to-edge. Previously their coplanar front faces
   // overlapped at all four corners, producing a flickering z-stack.
   for (const x of [-4.5, 4.5]) {
@@ -11658,7 +11654,7 @@ export function buildHallOfFame(scene) {
   addBox(scene, world, 0, 1.12, goldPodiumBackZ - 1.25, 1.2, 0.1, 1.8, 0xff6a2a, {
     collide: false, shadow: false, emissive: 0xff3d17, emissiveIntensity: 1.1,
   });
-  world.secretMapPortal = { x: 0, z: goldPodiumBackZ - 0.55, map: 'olympus' };
+  world.secretMapPortal = { x: 0, z: goldPodiumBackZ - 0.55, map: 'olympus', setRecord: olympus.setRecord };
 
   const crown = new THREE.PointLight(0xffd75e, 42, 38);
   crown.position.set(0, 25, -94);

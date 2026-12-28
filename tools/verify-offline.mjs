@@ -1,4 +1,5 @@
 // Start from an empty Chrome profile. No origin storage outside this test is touched.
+import { enterPortal } from './atrium.mjs';
 import assert from 'node:assert/strict';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -27,14 +28,21 @@ try {
   assert.ok(installed.includes('/assets/vendor/three-r187.js'));
   assert.ok(installed.includes('/textures/pinball-grandstand.webp'));
   assert.ok(installed.includes('/music/track1.mp3'));
-  console.log(installed.length, 'shell and Quick Play assets installed');
+  console.log(installed.length, 'Atrium and Pinball Panic assets installed');
   await page.context().setOffline(true);
   await page.goto(base.href+'?source=pwa', { waitUntil:'domcontentloaded' });
   await page.waitForFunction(() => !!window.__start);
-  await page.click('#choose');
-  await page.waitForFunction(() => Array.from(document.querySelectorAll('#maps img')).every(img => img.naturalWidth));
-  await page.click('#back');
-  await page.click('#quick');
+  await page.waitForFunction(() => {
+    const g = window.__game?.();
+    if (!g?.atrium || !maploading.hidden) return false;
+    const views = [];
+    g.scene.traverse(node => {
+      const uniforms = node.material?.uniforms;
+      if (uniforms?.uSign && uniforms?.uView) views.push(uniforms.uView.value.image);
+    });
+    return views.length === g.world.portals.length + 1 && views.every(img => img?.naturalWidth);
+  });
+  await enterPortal(page, 'pinball');
   await page.waitForFunction(() => window.__game()?.mapDef?.id === 'pinball' && maploading.hidden && !__game().paused);
   await page.mouse.down();
   await page.waitForTimeout(750);
@@ -60,7 +68,7 @@ try {
   assert.ok(report.draws > 10 && report.time > 0);
   assert.deepEqual([...new Set(failed)], []);
   assert.deepEqual(errors, []);
-  console.log('Offline menu, previews, match, music playback and seeking OK');
+  console.log('Offline Atrium, previews, match, music playback and seeking OK');
 } finally {
   await browser.close();
 }

@@ -1,4 +1,5 @@
 // Optional Chrome regression against a local game server.
+import { enterPortal } from './atrium.mjs';
 import assert from 'node:assert/strict';
 import { createServer, connect } from 'node:net';
 import { once } from 'node:events';
@@ -117,7 +118,7 @@ async function open(name, room = '', relay = false) {
   if (map.secret) await page.evaluate(async id => {
     (await import('./src/secret-maps.js')).unlockSecretMap(id);
   }, arena);
-  if (!room) await page.click('#online');
+  if (!room) await enterPortal(page, 'multiplayer');
   else assert.equal(await page.inputValue('#mpCode'), room);
   await page.fill('#mpName', name);
   await snap(page, 'join-' + name);
@@ -161,6 +162,27 @@ try {
   await wait(fallback, () => !!document.pointerLockElement && __game().player.alive);
   const start = await fallback.evaluate(() => __game().player.pos.toArray());
   const id = (await stats(fallback)).slot;
+  if (arena === 'olympus') {
+    for (const kind of ['gold', 'silver', 'jetpack']) {
+      await host.evaluate(({ id, kind }) => {
+        const { remoteHumans, pickups } = __game();
+        const runner = remoteHumans.get(id);
+        pickups.addDrop({ kind, pos:runner.pos.clone() });
+        pickups.update(0, [runner]);
+      }, { id, kind });
+      await fallback.waitForFunction(kind => {
+        const p = __game().player;
+        return kind === 'jetpack' ? !!p.jetpack : p.skinKind === kind &&
+          p.mainDrum.material.map?.image?.src.endsWith('/power-' + kind + '.webp');
+      }, kind);
+    }
+    await fallback.keyboard.down('Space');
+    await wait(fallback, () => __audio().jetpack && __game().player.jetpack.fuel < 7.6);
+    await host.waitForFunction(id => __game().remoteHumans.get(id)?.jetpack?.active, id);
+    await fallback.keyboard.up('Space');
+    await wait(fallback, () => !__audio().jetpack && !__game().player.jetpack.active);
+    console.log('Guest Secret Shot finishes, fuel, thrust audio and remote flight OK');
+  }
   if (arena === 'canopy') {
     await host.evaluate(id => {
       const { remoteHumans, pickups, projectiles } = __game();

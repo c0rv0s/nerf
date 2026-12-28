@@ -1,4 +1,5 @@
 // Check the live audio graph in a disposable Chrome profile.
+import { enterPortal } from './atrium.mjs';
 import assert from 'node:assert/strict';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const url = new URL(process.env.NERF_TEST_URL || 'http://127.0.0.1:3000');
@@ -59,7 +60,7 @@ try {
     return total;
   });
   console.log(clips, 'clips decoded with all blasters within their firing interval');
-  await page.click('#settings');
+  await page.click('#pauseprefs');
   const values = () => page.evaluate(() =>
     [volumeslider.value, effectsslider.value, voiceslider.value, musicslider.value]);
   assert.deepEqual(await values(), ['100', '85', '75', '100']);
@@ -68,7 +69,7 @@ try {
   await page.reload({ waitUntil:'domcontentloaded' });
   await page.waitForFunction(() => !!window.__audio);
   assert.deepEqual(await values(), ['100', '0', '0', '100']);
-  await page.click('#quick');
+  await enterPortal(page, 'pinball');
   await page.waitForFunction(() => __audio().musicRouted && soundtrack.currentTime > .25 && peak() > .01);
   const first = await page.evaluate(() => {
     const name = tracktitle.textContent;
@@ -93,9 +94,25 @@ try {
   await page.waitForFunction(() => __audio().levels.master < .0001 && peak() < .0001);
   await page.fill('#volumeslider', '100');
   await page.waitForFunction(() => peak() > .01);
-  await page.click('#titlebtn');
-  await page.waitForFunction(() => soundtrack.paused && __audio().levels.music < .0001);
-  console.log('Independent effects, voice, music, master mute and title screen OK');
+  await page.click('#quitbtn');
+  await page.waitForFunction(() => __game()?.atrium && maploading.hidden && soundtrack.paused && __audio().levels.music < .0001);
+  console.log('Independent effects, voice, music, master mute and return to Atrium OK');
+  // Meter a separate graph so the music and arena bed can't mask silent motors.
+  await page.evaluate(async () => {
+    const a = window.gear = await import('./src/audio.js?gear');
+    a.setEffectsVolume(.85);
+    await a.warmAudioSamplesInBackground();
+    if (!a.audioStats().effects) throw Error('Equipment bank did not load');
+  });
+  for (const jet of [true, false]) {
+    await page.evaluate(jet => gear.setEquipmentAudio(jet, !jet), jet);
+    await page.waitForTimeout(jet ? 2200 : 1100);
+    await page.waitForFunction(() => peak() > .025);
+    await page.evaluate(() => gear.setEquipmentAudio());
+    await page.waitForTimeout(550);
+    assert.ok(await page.evaluate(() => peak() < .001));
+  }
+  console.log('Jetpack and winch loops remain audible past the loop point and fade on release');
   // Simulate a failed clip download. Keep triggers distinct from weather.
   await page.route('**/assets/sfx/arcade/effects.mp3', route => route.abort());
   await page.evaluate(async () => {
@@ -111,12 +128,17 @@ try {
       return original.apply(this, args);
     };
     try {
-      for (const cue of [...Object.values(WEAPONS).map(w => w.sound), 'impact', 'ricochet', 'arcstrike']) {
+      for (const cue of [...Object.values(WEAPONS).map(w => w.sound), 'impact', 'ricochet', 'arcstrike',
+        'hookFire', 'hookLatch', 'hookRelease', 'hookMiss', 'ignition']) {
         starts.length = 0;
         cold.sfx(cue);
         if (!starts.length || starts.some(source => !(source instanceof OscillatorNode)))
           throw Error(cue + ' has missing or noisy fallback');
       }
+      cold.setEquipmentAudio(true, true);
+      if (!cold.audioStats().jetpack || !cold.audioStats().winch) throw Error('Missing motor fallback');
+      cold.setAudioPaused(true);
+      if (cold.audioStats().jetpack || cold.audioStats().winch) throw Error('Motor kept running during pause');
     } finally { proto.start = original; }
   });
   assert.deepEqual(errors, []);

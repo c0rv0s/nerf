@@ -20,9 +20,10 @@ multiplayer lobbies, and exposes the Hall of Fame API at `/api/leaderboard`.
 Railway uses `npm start` via `railway.json`.
 For solo development, a static server such as `python3 -m http.server 8123` also works.
 
-**Quick play** starts Pinball Panic. **Choose arena** opens the map grid,
-mode switch and local records. **Explore atrium** leads to the portals and
-the Hall of Fame. **Settings** is also available during play with Esc.
+You start in the Atrium. Click or press WASD to move, then walk through an
+arena gate. The blue pad on your right switches between Free for All and
+Team Deathmatch. The yellow pad on your left opens multiplayer. Press Esc
+or tap Pause for settings and controls.
 
 ## Oculus Rift / Touch VR
 
@@ -93,7 +94,7 @@ development uses an in-memory top 100 that resets when the server restarts.
 
 ## Multiplayer
 
-- Use **Multiplayer** on the title screen or the atrium portal. Join a public
+- Use the yellow pad or the portal behind you in the Atrium. Join a public
   match or host a private room and share its code or invite link.
 - The server runs up to five lobbies. Humans replace bots when they join.
   A mid-round joiner starts at zero. Empty lobbies wind down automatically.
@@ -114,9 +115,10 @@ slots. Olympus Mons lasts ten minutes with 16 combatants solo or eight online.
 - In Pinball Panic the lit bank moves every 18 seconds. Hold it uncontested
   for 2.25 seconds to claim 750 points. Each bank pays once per rotation.
 - Health restores 30 HP. Shields top up to 75. Gold and silver medals multiply
-  damage by three and two respectively for up to 30 seconds.
-- The map grid saves best scores and medals per mode on this device. Earn a
-  medal by placing in the top three with points or winning a team game.
+  damage by three and two respectively for up to 30 seconds. The finish
+  follows your blaster when you switch weapons.
+- Walk up to a gate to see your local best and medal for the selected mode.
+  Place in the top three with points or win a team game to earn a medal.
 
 | Key | Blaster |
 | --- | --- |
@@ -170,9 +172,9 @@ Settings saves separate levels for Master, Effects, Announcer and Music.
 
 ## Offline play
 
-Android browsers support the in-game install prompt. On iPhone and iPad,
+On Android, open Settings for the install prompt. On iPhone and iPad,
 use Share → Add to Home Screen. After a successful service worker install,
-the menu, map previews and Quick play work offline with “Foam Dart Rumble”.
+the Atrium, gate previews and Pinball Panic work offline with “Foam Dart Rumble”.
 Additional arenas cache textures as you visit them.
 
 ## Development
@@ -203,7 +205,7 @@ while alive. It excludes physical mouse and display latency.
 
 | Files | Purpose |
 |---|---|
-| `src/main.js`, `src/launcher.js`, `src/hud.js` | Menu, match loop, input and HUD |
+| `src/main.js`, `src/hud.js` | Atrium, match loop, input and HUD |
 | `src/engine.js`, `src/bots.js` | Collision, line of sight, navigation and combat decisions |
 | `src/maps.js`, `src/map-rules.js` | Arena builders, starts and match rules |
 | `src/player.js`, `src/weapons.js`, `src/pickups.js` | Movement, blasters, projectiles and items |

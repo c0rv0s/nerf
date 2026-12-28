@@ -12,14 +12,14 @@ import {
 import { WEAPONS, WEAPON_ORDER, buildBlaster, updateWeaponWarmupVisual } from './weapons.js';
 import { buildRunner } from './runner.js';
 import { HORSE_HEIGHT_DELTA } from './mount.js';
-import { startWhomperWarmup } from './audio.js';
+import { sfx, startWhomperWarmup } from './audio.js';
 import { stepJetpack } from './jetpack.js';
 import { chooseCombatIntent, combatTargetScore, leadTarget, pickupUtility } from './bot-strategy.js';
 import { clearDrowningState, waterSpeedMultiplier } from './water-movement.js';
 import { weaponShotCooldown } from './weapon-cadence.js';
 import { showSpawnedMesh } from './spawn-visual.js';
 import {
-  applyGrapplePull, createGrappleVisual, findGrappleAnchor, updateGrappleVisual,
+  GRAPPLE_MIN_LENGTH, applyGrapplePull, createGrappleVisual, findGrappleAnchor, updateGrappleVisual,
 } from './grapple.js';
 
 const _combatRouteProbe = new THREE.Vector3();
@@ -1230,9 +1230,10 @@ export class Bot {
       }
     }
     if (!hit || hit.point.y < this.pos.y + 6) return;
+    sfx('hookFire', origin);
     this.grappleAttached = true;
     this.grappleAnchor = hit.point;
-    this.grappleRopeLength = Math.max(4.2, hit.point.distanceTo(this.pos) * 0.78);
+    this.grappleRopeLength = Math.max(GRAPPLE_MIN_LENGTH, hit.point.distanceTo(this.pos) * 0.78);
     this._grappleAge = 0;
     this._grappleGoalY = goal.y;
   }

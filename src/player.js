@@ -5,14 +5,14 @@ import { rangeHorse } from './red-rock-art.js';
 // and a simple viewmodel blaster with recoil.
 import * as THREE from 'three';
 import { moveCharacter, moveCharacterUp, cardinal, clamp, pointInZoneXZ, spawnHeading } from './engine.js';
-import { WEAPONS, WEAPON_FEEL, WEAPON_ORDER, buildBlaster, blasterSkin, updateBlasterSkin, updateWeaponWarmupVisual, nextLoadedWeaponAfter } from './weapons.js';
+import { WEAPONS, WEAPON_FEEL, WEAPON_ORDER, buildBlaster, buildGrappleLauncher, applyBlasterSkin, updateBlasterSkin, updateWeaponWarmupVisual, nextLoadedWeaponAfter } from './weapons.js';
 import { sfx, startWhomperWarmup, stepSound } from './audio.js';
 import { stepJetpack } from './jetpack.js';
 import {
   clearDrowningState, waterSpeedMultiplier, waterVerticalInput,
 } from './water-movement.js';
 import {
-  applyGrapplePull, createGrappleVisual, findGrappleAnchor, updateGrappleVisual,
+  GRAPPLE_MIN_LENGTH, applyGrapplePull, createGrappleVisual, findGrappleAnchor, updateGrappleVisual,
 } from './grapple.js';
 import { aiTex } from './maps.js';
 import { HORSE_HEIGHT_DELTA } from './mount.js';
@@ -137,60 +137,14 @@ export class Player {
 
     // The grapple stays steady while the main blaster recoils.
     if (this.world.grappleEnabled) {
-      const launcher = new THREE.Group();
-      const shell = new THREE.MeshStandardMaterial({
-        color: 0xffffff, roughness: 0.5, metalness: 0.34,
-        emissive: 0x18381d, emissiveIntensity: 0.13,
-        ...aiTex('canopy-grapple', 0.72, 0.72),
-      });
-      const brass = new THREE.MeshStandardMaterial({
-        color: 0xc59135, roughness: 0.34, metalness: 0.76,
-      });
-      const glow = new THREE.MeshBasicMaterial({ color: 0xbaff70, toneMapped: false });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.72), shell);
-      body.rotation.z = 0.05;
-      launcher.add(body);
-      const topHousing = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.42), shell);
-      topHousing.position.set(0, 0.2, -0.02);
-      launcher.add(topHousing);
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.15, 0.55, 10), brass);
-      barrel.name = 'canopy-grapple-barrel';
-      barrel.rotation.x = Math.PI / 2;
-      barrel.position.z = -0.56;
-      launcher.add(barrel);
-      const coil = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.038, 7, 14), glow);
-      coil.position.z = -0.85;
-      launcher.add(coil);
-      const sideSpool = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.13, 10), brass);
-      sideSpool.rotation.z = Math.PI / 2;
-      sideSpool.position.set(0.31, 0.02, 0.08);
-      launcher.add(sideSpool);
-      const grip = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.52, 0.25), shell);
-      grip.name = 'canopy-grapple-hand-grip';
-      grip.position.set(0, -0.35, 0.16);
-      grip.rotation.x = -0.24;
-      launcher.add(grip);
-      const gripCollar = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.1, 0.3), brass);
-      gripCollar.name = 'canopy-grapple-grip-collar';
-      gripCollar.position.set(0, -0.12, 0.07);
-      gripCollar.rotation.x = -0.08;
-      launcher.add(gripCollar);
-      const status = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.065, 0.22), glow);
-      status.position.set(0, 0.31, -0.02);
-      launcher.add(status);
-      const muzzleAnchor = new THREE.Object3D();
-      muzzleAnchor.name = 'canopy-grapple-muzzle';
-      muzzleAnchor.position.set(0, 0, -0.87);
-      launcher.add(muzzleAnchor);
-      launcher.name = 'canopy-grapple-launcher';
-
+      const launcher = buildGrappleLauncher();
       const grappleViewmodel = new THREE.Group();
       grappleViewmodel.add(launcher);
       grappleViewmodel.scale.set(-0.48, 0.48, 0.48);
       grappleViewmodel.position.set(0.37, -0.28, -0.68);
       grappleViewmodel.rotation.set(-0.04, 0.12, 0.06);
       this.grappleLauncher = launcher;
-      this.grappleMuzzle = muzzleAnchor;
+      this.grappleMuzzle = launcher.getObjectByName('canopy-grapple-muzzle');
       this.grappleViewmodel = grappleViewmodel;
       grappleViewmodel.visible = this.grapple;
       this.camera.add(grappleViewmodel);
@@ -225,15 +179,10 @@ export class Player {
     }
   }
 
-  // Gold/silver powerup skin on the gun in hand ('gold' | 'silver' | null)
   setSkin(kind) {
-    const mat = blasterSkin(kind);
-    for (const m of Object.values(this.vmWeapons)) {
-      const shell = m.children[0];
-      shell.material = kind ? mat : (shell._baseMaterial || mat);
-    }
-    const leftShell = this.dualBlasterViewmodel?.children[0];
-    if (leftShell) leftShell.material = kind ? mat : (leftShell._baseMaterial || mat);
+    this.skinKind = kind;
+    for (const model of Object.values(this.vmWeapons)) applyBlasterSkin(model, kind);
+    applyBlasterSkin(this.dualBlasterViewmodel, kind);
   }
 
   spawn(pos) {
@@ -336,6 +285,7 @@ export class Player {
     if (!this.world.grappleEnabled || !this.grapple || !this.alive) return false;
     if (this.grappleAttached) {
       this.detachGrapple();
+      sfx('hookRelease');
       return false;
     }
     if (this.vrActive && !this.xrGrappleAim) return false;
@@ -347,10 +297,12 @@ export class Player {
       origin.copy(this.xrGrappleAim.origin);
     }
     const hit = findGrappleAnchor(this.world, origin, direction);
+    sfx('hookFire');
+    sfx(hit ? 'hookLatch' : 'hookMiss');
     if (!hit) return false;
     this.grappleAttached = true;
     this.grappleAnchor = hit.point;
-    this.grappleRopeLength = Math.max(4.2, hit.point.distanceTo(this.pos) * 0.82);
+    this.grappleRopeLength = Math.max(GRAPPLE_MIN_LENGTH, hit.point.distanceTo(this.pos) * 0.82);
     this._syncGrappleVisual();
     return true;
   }

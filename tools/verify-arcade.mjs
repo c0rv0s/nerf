@@ -1,4 +1,5 @@
 // Optional Chrome gameplay and input checks against a local server.
+import { enterAtrium, enterPortal } from './atrium.mjs';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 
@@ -31,14 +32,18 @@ async function checkInputs(touch) {
   const page = await open(touch);
   const name = touch ? 'touch' : 'mouse';
   const click = id => touch ? page.tap('#' + id) : page.click('#' + id);
-  await click('settings');
+  await page.waitForFunction(() => window.__game?.()?.atrium && maploading.hidden);
+  assert.equal(await page.locator('#menu, #titlebtn').count(), 0);
+  await snapshot(page, name + '-arrival');
+  if (touch) await click('mobilePause');
+  await click('pauseprefs');
   await page.fill('#mouselook', '50');
   await page.fill('#touchlook', '175');
   await snapshot(page, name + '-settings');
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => !!window.__start);
   assert.deepEqual(await page.evaluate(() => [mouselook.value, touchlook.value]), ['50', '175']);
-  await click('quick');
+  await enterPortal(page, 'pinball');
   await page.waitForFunction(() => window.__game()?.mapDef?.id === 'pinball' && maploading.hidden);
   await page.waitForFunction(touch => touch ? !mobilecontrols.hidden : document.pointerLockElement?.id === 'game', touch);
   const look = async amount => {
@@ -128,23 +133,128 @@ async function checkInputs(touch) {
   await finish();
   await click('againbtn');
   await page.waitForFunction(() => __game()?.atrium && maploading.hidden);
+  await page.addInitScript(() => {
+    window.tags = [];
+    const draw = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function(text, ...rest) {
+      if (this.canvas.width === 512 && this.canvas.height === 128) tags.push(text);
+      return draw.call(this, text, ...rest);
+    };
+  });
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => !!window.__start);
-  await click('choose');
-  await page.waitForSelector('[data-arena="pinball"] [data-medal="1"]');
+  await enterAtrium(page);
+  assert.ok(await page.evaluate(() => tags.some(s => s.includes('★ BEST ' + (12345).toLocaleString()))));
+  await page.evaluate(() => {
+    const { world, player } = __game();
+    const gate = world.portals.find(p => p.map === 'pinball');
+    player.pos.set(gate.x, .1, gate.z - 9);
+    player.yaw = Math.PI;
+    player.pitch = .18;
+  });
+  await page.waitForTimeout(200);
   await snapshot(page, name + '-medals');
-  await page.click('[data-mode="tdm"]');
-  assert.equal(await page.locator('#maps .arena-record').count(), 0);
+  await page.evaluate(() => {
+    const { world, player } = __game();
+    tags.length = 0;
+    player.pos.set(world.modePad.x, .6, world.modePad.z);
+    player.vel.set(0, 0, 0);
+  });
+  await page.waitForFunction(() => __game().mode === 'tdm');
+  await page.waitForTimeout(1330);
+  assert.ok(await page.evaluate(() => __game().mode === 'tdm' &&
+    tags.includes('TEAM DEATHMATCH') && !tags.some(t => t.includes('BEST '))));
+  await enterPortal(page, 'arena');
+  assert.equal(await page.evaluate(() => __game().mode), 'tdm');
   console.log(name + ' standings, podium, replay, next arena, Atrium and medals OK');
+  await page.close();
+}
+
+async function observeGear(page) {
+  await page.waitForFunction(() => __audio().effects);
+  await page.evaluate(async () => {
+    const { EFFECTS } = await import('./src/audio-cues.js');
+    const cues = new Map(['motor','ignition','hookFire','hookLatch','hookRelease','hookMiss','winch']
+      .map(key => [EFFECTS[key][0], key]));
+    const start = AudioBufferSourceNode.prototype.start;
+    window.gearCues = [];
+    AudioBufferSourceNode.prototype.start = function(...args) {
+      const key = cues.get(args[1]);
+      if (key) gearCues.push(key);
+      return start.apply(this, args);
+    };
+  });
+}
+
+async function checkArrival() {
+  const page = await open(false);
+  await page.waitForFunction(() => window.__game?.()?.atrium && maploading.hidden);
+  const z = await page.evaluate(() => __game().player.pos.z);
+  await page.keyboard.down('w');
+  await page.waitForFunction(z => document.pointerLockElement && __game().player.pos.z < z - 1, z);
+  await page.keyboard.up('w');
+  await page.evaluate(() => {
+    const { player:p, world:{multiplayerPad:pad} } = __game();
+    p.yaw = Math.atan2(p.pos.x - pad.x, p.pos.z - pad.z);
+    p.vel.set(0, 0, 0);
+  });
+  await page.keyboard.down('w');
+  await page.waitForSelector('#mpName');
+  await page.keyboard.up('w');
+  await page.fill('#mpName', 'Atrium');
+  await page.waitForTimeout(1600);
+  assert.equal(await page.inputValue('#mpName'), 'Atrium');
+  await page.click('#mpBack');
+  await enterAtrium(page);
+  await page.waitForFunction(() => document.querySelector('#mpOverlay').hidden);
+  await page.evaluate(() => {
+    const { player:p, world:{modePad:pad} } = __game();
+    p.yaw = Math.atan2(p.pos.x - pad.x, p.pos.z - pad.z);
+  });
+  await page.keyboard.down('w');
+  await page.waitForFunction(() => __game().mode === 'tdm');
+  await page.keyboard.up('w');
+  console.log('Walked into multiplayer, returned to Atrium and walked to the mode switch');
+  await page.close();
+}
+
+async function checkJetpack() {
+  const page = await open(false);
+  await enterAtrium(page);
+  await page.evaluate(() => __start('olympus', 'ffa'));
+  await page.waitForFunction(() => !__game().paused && maploading.hidden);
+  await observeGear(page);
+  await page.evaluate(() => {
+    const { player:p, pickups } = __game();
+    p.pos.copy(pickups.items.find(i => i.def.kind === 'jetpack' && i.active).def.pos);
+    pickups.update(0, [p]);
+    p.pos.set(-20, 91, 26);
+    p.vel.set(0, 0, 0);
+  });
+  await page.keyboard.down('Space');
+  await page.waitForFunction(() => __game().player.pos.y > 94 && __audio().jetpack);
+  await page.waitForTimeout(500);
+  await page.keyboard.up('Space');
+  await page.waitForFunction(() => !__audio().jetpack);
+  assert.deepEqual(await page.evaluate(() => gearCues), ['motor','ignition']);
+  await page.evaluate(() => { __game().player.jetpack.fuel = .24; });
+  await page.keyboard.down('Space');
+  await page.waitForFunction(() => __audio().jetpack);
+  await page.waitForFunction(() => __game().player.jetpack.cooldown > 0 && !__audio().jetpack);
+  await page.evaluate(() => { __game().player.jetpack.cooldown = .01; });
+  await page.waitForFunction(() => __audio().jetpack);
+  await page.evaluate(() => document.exitPointerLock());
+  await page.waitForFunction(() => __game().paused && !__audio().jetpack);
+  await page.keyboard.up('Space');
+  console.log('Jetpack ignition, continuous thrust, release, exhaustion, refill and pause OK');
   await page.close();
 }
 
 async function checkGrapple() {
   const page = await open(false);
-  await page.click('#choose');
-  await page.click('#maps [data-arena="canopy"]');
+  await enterPortal(page, 'canopy');
   await page.waitForFunction(() => __game()?.mapDef?.id === 'canopy' && maploading.hidden &&
     document.pointerLockElement?.id === 'game');
+  await observeGear(page);
   const hands = () => page.evaluate(() => {
     const p = __game().player;
     return [Math.sign(p.viewmodel.position.x), Math.sign(p.muzzleFlash.position.x),
@@ -176,7 +286,7 @@ async function checkGrapple() {
     await page.mouse.up({ button:'right' });
   };
   await grapple();
-  await page.waitForFunction(() => __game().player.grappleVisual.cable.visible);
+  await page.waitForFunction(() => __game().player.grappleVisual.cable.visible && __audio().winch);
   await page.mouse.down();
   await page.waitForFunction(() => shots.length);
   await page.mouse.up();
@@ -197,8 +307,20 @@ async function checkGrapple() {
   assert.deepEqual(await page.evaluate(() => shots.at(-1)), ['scatter',-1,true]);
   assert.ok(await checkCable());
   await grapple();
-  await page.waitForFunction(() => !__game().player.grappleVisual.cable.visible);
+  await page.waitForFunction(() => !__game().player.grappleVisual.cable.visible && !__audio().winch);
   assert.deepEqual(await hands(), [-1,-1,1]);
+  await page.evaluate(() => {
+    const p = __game().player;
+    p.pos.set(0, 250, 0);
+    p.pitch = 1.4;
+    p.vel.set(0,0,0);
+  });
+  await page.waitForTimeout(150);
+  await grapple();
+  await page.waitForFunction(() => gearCues.includes('hookMiss'));
+  assert.deepEqual(await page.evaluate(() => gearCues),
+    ['hookFire', 'hookLatch', 'winch', 'hookRelease', 'hookFire', 'hookMiss']);
+  assert.equal(await page.evaluate(() => __audio().winch), false);
   await page.evaluate(() => { __game().player.pos.y = __game().world.killY - 10; });
   await page.waitForFunction(() => !__game().player.alive);
   await page.waitForFunction(() => __game().player.alive && __game().player.viewmodel.visible);
@@ -208,6 +330,8 @@ async function checkGrapple() {
 }
 
 try {
+  await checkArrival();
+  await checkJetpack();
   await checkGrapple();
   await checkInputs(false);
   await checkInputs(true);

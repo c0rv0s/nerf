@@ -52,6 +52,13 @@ export const EFFECTS = {
   explode: [15.75008, 0.41173],
   zip: [16.24681, 0.14996],
   charge: [16.48177, 0.29096],
+  hookFire: [16.857729, 0.172958],
+  hookLatch: [17.115687, 0.206687],
+  hookRelease: [17.407375, 0.156833],
+  hookMiss: [17.649208, 0.209958],
+  ignition: [17.944167, 0.188958],
+  motor: [18.258125, 2.0],
+  winch: [20.423125, 0.8],
 };
 export const CALLS = {
   blast: [0.08, 1.25233],

@@ -1,15 +1,13 @@
 import { playerShot } from './shot-origin.js';
 import { ride } from './horse-visual.js';
 import { podium } from './toy-parts.js';
-import { finishRound, nextArena } from './arcade-records.js';
+import { finishRound, nextArena, recordFor } from './arcade-records.js';
 import { aimRound, FXPool } from './foam.js';
 import { motionVelocity } from './dash.js';
 import { FrameBudget, RenderQueue, pixelRatio } from './frame-budget.js';
 import { createSkaterPass, poseRunner, setKitColor } from './runner.js';
 import { localLighting, releaseModels } from './render-resources.js';
-import { createLauncher } from './launcher.js';
 import { advanceJackpot, packJackpot, restoreJackpot, JACKPOT_BONUS } from './pinball.js';
-// Game bootstrap: menu, match loop, damage/kills/powerups, input plumbing.
 import * as THREE from 'three';
 import { createArenaGlow } from './arena-glow.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -29,12 +27,12 @@ import { boundedVRMuzzle } from './vr-input.js';
 import { Bot, BOT_NAMES, buildBotMesh, syncJetpackVisual } from './bots.js';
 import {
   ProjectileSystem, WEAPONS, WEAPON_ORDER, buildBlaster,
-  blasterSkin, updateWeaponWarmupVisual, nextLoadedWeaponAfter, applyProjectileBounce,
+  blasterSkin, applyBlasterSkin, updateWeaponWarmupVisual, nextLoadedWeaponAfter, applyProjectileBounce,
 } from './weapons.js';
 import { PickupManager } from './pickups.js';
 import { HUD } from './hud.js';
 import {
-  sfx, setEffectsVolume, setJetpackThrust, setListener, setMasterVolume, setMusicLevel,
+  sfx, setEffectsVolume, setEquipmentAudio, setListener, setMasterVolume, setMusicLevel,
   setRainAmbience, startWhomperWarmup, warmAudioSamplesInBackground,
   warmOlympusImpactAudio, audioStats, callout, flyBy, setArenaAudio, setAudioPaused, setVoiceVolume, stepSound, setSubmerged,
 } from './audio.js';
@@ -67,7 +65,7 @@ import {
 } from './multiplayer-session.js';
 import { openingView, showSpawnedMesh } from './spawn-visual.js';
 import {
-  createGrappleVisual, disposeGrappleVisual, updateGrappleVisual,
+  GRAPPLE_MIN_LENGTH, createGrappleVisual, disposeGrappleVisual, updateGrappleVisual,
 } from './grapple.js';
 import {
   TOAD_EFFECT_LOCKOUT, queueToadEffect, updateToadEffects,
@@ -400,8 +398,6 @@ function setEffectsMix(value, persist = true) {
   }
 }
 
-const titleScreen = byId('menu');
-const titleVisible = () => !titleScreen.hidden;
 let atriumReady;
 const canvas = document.getElementById('game');
 const mapLoadingScreen = document.getElementById('maploading');
@@ -793,7 +789,8 @@ const vr = new VRControls({
   canEnter: () => !mapLoadInProgress && !openingMultiplayer &&
     !(multiplayer.overlay && !multiplayer.overlay.hidden) && !multiplayer.isChatOpen(),
   onEnter: () => {
-    launcher.close();
+    clickcatch.classList.remove('arrival');
+    prepareMusic(true);
     perfTelemetry.frameMs.length = perfTelemetry.workMs.length = 0;
     document.exitPointerLock?.();
     mobileControls.reset();
@@ -850,11 +847,11 @@ function usesMobileControls() {
 }
 
 function startsPausedForPointerLock() {
-  return titleVisible() || (!vr.active && !usesMobileControls() && document.pointerLockElement !== canvas);
+  return !vr.active && !usesMobileControls() && document.pointerLockElement !== canvas;
 }
 
 function gameplayOverlayDisplay() {
-  return titleVisible() || vr.active || usesMobileControls() || document.pointerLockElement === canvas ||
+  return vr.active || usesMobileControls() || document.pointerLockElement === canvas ||
     !multiplayer.overlay.hidden ? 'none' : 'flex';
 }
 
@@ -1003,8 +1000,11 @@ async function queueMapLoad(mapDef, mode = selectedMode) {
   }
 }
 
-function syncAtriumModeSign(world = G?.world) {
-  world?.setModeSign?.(modeLabel(selectedMode));
+function syncAtriumModeSign(world = G.world) {
+  world.setModeSign(modeLabel(selectedMode));
+  for (const gate of world.portals) {
+    gate.setRecord(selectedMode, recordFor(gate.map, selectedMode));
+  }
 }
 
 setInterval(() => {
@@ -1060,6 +1060,7 @@ function clearMatchDrowningState(game = G) {
 }
 
 function teardown() {
+  clickcatch.classList.remove('arrival');
   clearVictoryPresentationUI();
   setArenaAudio(null);
   hud.msgTimer = 0;
@@ -1069,7 +1070,7 @@ function teardown() {
   clearMatchDrowningState(G);
   mobilePauseOpen = false;
   mobileControls.reset();
-  setJetpackThrust(false);
+  setEquipmentAudio();
   setPauseScoreboardLayer(false);
   updateUnderwaterFx(1, true);
   updateFoliageFx(1, true);
@@ -1488,7 +1489,7 @@ async function startAtrium(existingLoadingToken = null) {
     over: false,
     paused: startsPausedForPointerLock(),
     showBoard: false,
-    padCooldown: 0,
+    onModePad: false,
     lastT: performance.now(),
   };
   syncRenderQuality();
@@ -1518,10 +1519,11 @@ async function startAtrium(existingLoadingToken = null) {
 
   hud.show(true);
   hud.clearAwards();
+  hud.update(0, { ...G, mode: 'atrium' });
   setStyle(document.getElementById('scores'), 'display', 'none');
-  setText(document.getElementById('catchtitle'), 'CLICK TO PLAY');
+  setText(document.getElementById('catchtitle'), 'Click to play');
   setStyle(clickcatch, 'display', gameplayOverlayDisplay());
-  requestPointerLock();
+  clickcatch.classList.toggle('arrival', G.paused);
   hud.msgTimer = 0;
   setStyle(hud.els.msg, 'opacity', '0');
   G.lastT = performance.now();
@@ -1557,6 +1559,7 @@ function startHallOfFame() {
   scene.environment = envTexture;
   scene.environmentIntensity = .62;
   const world = buildHallOfFame(scene);
+  world.secretMapPortal.setRecord(selectedMode, recordFor(world.secretMapPortal.map, selectedMode));
   renderer.toneMappingExposure = world.toneMappingExposure ?? 1.02;
   buildCollisionIndex(world);
   world.spawnsAll = [...world.spawns.ffa];
@@ -1612,8 +1615,9 @@ function startHallOfFame() {
   hud.clearAwards();
   hud.msgTimer = 0;
   setStyle(hud.els.msg, 'opacity', '0');
+  hud.update(0, { ...G, mode: 'atrium' });
   setStyle(document.getElementById('scores'), 'display', 'none');
-  setText(document.getElementById('catchtitle'), 'CLICK TO ENTER THE HALL');
+  setText(document.getElementById('catchtitle'), 'Click to enter the hall');
   setStyle(clickcatch, 'display', gameplayOverlayDisplay());
   requestPointerLock();
   refreshHallLeaderboard(world);
@@ -2327,6 +2331,7 @@ function setRemoteGrappleState(ch, anchor) {
     }
     return;
   }
+  if (!ch.grappleAttached) sfx('hookFire', ch.pos);
   ch.grappleAttached = true;
   ch.grappleAnchor ||= new THREE.Vector3();
   ch.grappleAnchor.set(anchor.x || 0, anchor.y || 0, anchor.z || 0);
@@ -2486,6 +2491,13 @@ function applyMultiplayerSnapshot(snap) {
         G.player.spawn(statePos);
         G.mpSyncedSelf = true;
       }
+      if (state.alive && state.jetpack) {
+        if (!G.player.jetpack) {
+          G.player.jetpack = createJetpack();
+          sfx('powerup');
+          hud.message('JETPACK EQUIPPED — HOLD JUMP TO FLY', '#43cfff');
+        }
+      } else G.player.jetpack = null;
       const hadGrapple = G.player.grapple;
       G.player.grapple = state.grapple === true;
       if (hadGrapple !== G.player.grapple) G.player.syncHandPose();
@@ -2696,10 +2708,7 @@ function applyMultiplayerCombatState(ch, state) {
     ? { kind, timeLeft: Math.max(0, Number(state.powerup.timeLeft) || 0) }
     : null;
   ch.damageMult = damageMultiplierForPowerup(ch.powerup);
-  if (ch.isPlayer && ch._multiplayerPowerupKind !== kind) {
-    ch._multiplayerPowerupKind = kind;
-    ch.setSkin?.(kind);
-  }
+  if (ch.isPlayer && ch.skinKind !== kind) ch.setSkin(kind);
 }
 
 function reconcileMultiplayerDrops(drops) {
@@ -3423,7 +3432,7 @@ function createVictoryWinnerSlot(stage, spec, place) {
   group.scale.setScalar(baseScale);
   const weapons = new Map();
   for (const id of Object.keys(WEAPONS)) {
-    const gun = buildBlaster(id);
+    const gun = buildBlaster(id, true);
     gun.scale.setScalar(0.55);
     gun.position.set(0.32, G.world.mounted ? 2 + HORSE_HEIGHT_DELTA : 1.05, 0.25);
     gun.rotation.y = Math.PI;
@@ -4698,6 +4707,7 @@ voiceSlider.addEventListener('change', () => {
 });
 window.addEventListener('pointerdown', warmAudioSamplesInBackground, { capture: true, passive: true });
 window.addEventListener('keydown', warmAudioSamplesInBackground, true);
+multiplayer.overlay.addEventListener('click', () => prepareMusic(true), { once:true, capture:true });
 updateGraphicsUI();
 updateTrackTitle();
 
@@ -4710,7 +4720,7 @@ function setPauseScoreboardLayer(on) {
 }
 
 function requestPointerLock() {
-  if (titleVisible() || vr.active || usesMobileControls() || document.pointerLockElement === canvas ||
+  if (vr.active || usesMobileControls() || document.pointerLockElement === canvas ||
     !multiplayer.overlay.hidden || !canvas.requestPointerLock) return;
   try {
     const request = canvas.requestPointerLock({ unadjustedMovement: true });
@@ -4831,8 +4841,11 @@ const mobileControls = new MobileControls({
     if (G && !G.paused && !mobilePauseOpen && G.player.alive) G.player.cycleWeapon(1);
   },
   onPause: openMobilePause,
-  onEngage: enterMobileImmersiveMode,
-  shouldShow: () => !titleVisible() && !vr.active && !!G && !G.over && !G.paused && !mobilePauseOpen && !mapLoadInProgress &&
+  onEngage() {
+    if (G?.atrium) prepareMusic(true);
+    enterMobileImmersiveMode();
+  },
+  shouldShow: () => !vr.active && !!G && !G.over && !G.paused && !mobilePauseOpen && !mapLoadInProgress &&
     !G.mpConnectionPaused && !(multiplayer.overlay && !multiplayer.overlay.hidden) && !multiplayer.isChatOpen(),
   shouldShowGrapple: () => !!(G?.world?.grappleEnabled && G?.player?.grapple),
 });
@@ -4846,10 +4859,7 @@ document.addEventListener('pointerlockchange', () => {
   rawMouseActive = false;
   if (vr.active || usesMobileControls()) return;
   const locked = document.pointerLockElement === canvas;
-  if (titleVisible()) {
-    if (locked) document.exitPointerLock?.();
-    return;
-  }
+  if (locked) clickcatch.classList.remove('arrival');
   if (!locked) clearInput();
   else document.activeElement?.blur();
   if (G && !G.over) {
@@ -4891,6 +4901,7 @@ clickcatch.addEventListener('click', () => {
   requestPointerLock();
 });
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) setAudioPaused(true);
   if (!document.hidden && musicShouldPlay) musicPlay();
 });
 hud.els.board.addEventListener('click', (e) => e.stopPropagation());
@@ -4935,7 +4946,10 @@ function popOutOfMultiplayerPortal() {
     return;
   }
   if (G?.atrium && G.player) {
-    G.player.pos.set(0, 0.1, 18);
+    clickcatch.classList.toggle('arrival', G.paused);
+    G.player.pos.set(0, 0.1, 40);
+    G.player.yaw = 0;
+    G.player.pitch = 0;
     G.player.vel.set(0, 0, 0);
     G.player.update(0, () => {});
     hud.message('LEFT MULTIPLAYER', '#ffd23c');
@@ -4984,12 +4998,23 @@ function enterFullscreen() {
 }
 
 document.addEventListener('keydown', (e) => {
-  if (!G || titleVisible() || !multiplayer.overlay.hidden || mapLoadInProgress || !mapLoadingScreen.hidden ||
+  if (e.code === 'Escape' && pausePrefs.getAttribute('aria-expanded') === 'true') {
+    showPauseSettings(false);
+    pausePrefs.focus({ preventScroll: true });
+    return;
+  }
+  if (!G || !multiplayer.overlay.hidden || mapLoadInProgress || !mapLoadingScreen.hidden ||
     e.target.closest?.('input,textarea,button,[contenteditable=true]')) return;
   if (vr.active && e.code === 'Escape') { e.preventDefault(); vr.setPaused(!vr.paused); return; }
   if (G.over && endScreen.classList.contains('visible') && e.code === 'Tab') {
     if (!e.repeat && !G.showBoard) { G.holdStandings = true; showStandings(true); }
     e.preventDefault();
+    return;
+  }
+  if (G.paused && clickcatch.classList.contains('arrival') &&
+      pausePrefs.getAttribute('aria-expanded') !== 'true' && /^Key[WASD]$/.test(e.code) && !e.repeat) {
+    G.player.keys[e.code] = true;
+    engage();
     return;
   }
   if (multiplayer.isChatOpen() || G.paused || G.over || mobilePauseOpen) return;
@@ -5041,7 +5066,6 @@ async function startCurrentMultiplayerMatch(
   resumeSnapshot = null,
   freshMusic = true,
 ) {
-  launcher.close();
   clearTimeout(multiplayerVotingTimer);
   setStyle(document.getElementById('endscreen'), 'display', 'none');
   setStyle(clickcatch, 'display', 'none');
@@ -5156,10 +5180,7 @@ multiplayer.addEventListener('joined', (e) => {
 
 multiplayer.addEventListener('exit', () => {
   cancelMultiplayerMapLoad();
-  if (titleVisible()) {
-    launcher.open();
-    byId('online').focus();
-  } else popOutOfMultiplayerPortal();
+  popOutOfMultiplayerPortal();
 });
 
 multiplayer.addEventListener('phase', (e) => {
@@ -5346,10 +5367,6 @@ function updateMatchAudio(dt) {
 function tick(_presentationTime, xrFrame) {
   vr.syncButton();
   if (!G || (renderer.xr.isPresenting && !xrFrame)) return;
-  if (titleVisible() && !vr.active) {
-    G.lastT = performance.now();
-    return;
-  }
   // XR timestamps predict display time. Simulation and the host fallback must
   // share the same monotonic wall clock, including after loading/session changes.
   const now = performance.now();
@@ -5379,13 +5396,21 @@ function tick(_presentationTime, xrFrame) {
   G.lastT = now;
   const workStartedAt = performance.now();
   setAudioPaused(G.paused || document.hidden);
-  if (G.paused && !vr.active && G.pauseFrameAt && now - G.pauseFrameAt < 250) return;
-  G.pauseFrameAt = G.paused ? now : 0;
+  if (G.paused && !vr.active) {
+    const arriving = G.atrium && !document.hidden && !reducedMotion && multiplayer.overlay.hidden &&
+      clickcatch.classList.contains('arrival') && pausePrefs.getAttribute('aria-expanded') !== 'true';
+    const elapsed = now - (G.pauseFrameAt || now);
+    if (G.pauseFrameAt && elapsed < (arriving ? 40 : 250)) return;
+    if (arriving) G.world.update(Math.min(elapsed / 1000, .1));
+    G.pauseFrameAt = now;
+  } else G.pauseFrameAt = 0;
   if (!G.paused) {
     updateMatchAudio(dt);
     G.lastStepWall = now;
     step(dt);
-  } else setJetpackThrust(false);
+  }
+  const local = !G.paused && !G.over && G.player.alive && !mobilePauseOpen && !vr.paused ? G.player : null;
+  setEquipmentAudio(!!local?.jetpack?.active, !!local?.grappleAttached && local.grappleRopeLength > GRAPPLE_MIN_LENGTH);
   if (!vr.active) updateDeathCamera(dt);
   updateUnderwaterFx(dt);
   updateFoliageFx(dt);
@@ -5477,18 +5502,21 @@ function renderFrame(dt = 0) {
 }
 
 // Lobby-only logic: gate triggers and the mode toggle pad
-function stepAtrium(dt) {
-  G.padCooldown -= dt;
-  const hall = G.world.hallPortal;
-  if (hall && Math.hypot(G.player.pos.x - hall.x, G.player.pos.z - hall.z) < 2.8) {
+function stepAtrium() {
+  const { hallPortal, multiplayerPortal, multiplayerPad, modePad } = G.world;
+  const { x, y, z } = G.player.pos;
+  const near = (trigger, radius) => Math.hypot(x - trigger.x, z - trigger.z) < radius;
+  const onStation = pad => Math.abs(y) < 2 && near(pad, 2.1);
+  if (near(hallPortal, 2.8)) {
     G.pendingHall = true;
     sfx('powerup');
     return;
   }
-  const mp = G.world.multiplayerPortal;
-  if (mp && !openingMultiplayer &&
-      Math.hypot(G.player.pos.x - mp.x, G.player.pos.z - mp.z) < 2.8) {
+  if (!openingMultiplayer && multiplayer.overlay.hidden &&
+      (near(multiplayerPortal, 2.8) || onStation(multiplayerPad))) {
     openingMultiplayer = true;
+    clearInput();
+    mobileControls.reset();
     document.exitPointerLock?.();
     multiplayer.open();
     setStyle(clickcatch, 'display', 'none');
@@ -5500,23 +5528,22 @@ function stepAtrium(dt) {
   }
   for (const p of G.world.portals) {
     const withinHeight = p.y == null || Math.abs(G.player.pos.y - p.y) < (p.heightRadius ?? 3.2);
-    if (withinHeight && Math.hypot(G.player.pos.x - p.x, G.player.pos.z - p.z) < (p.radius ?? 2.6)) {
+    if (withinHeight && near(p, p.radius ?? 2.6)) {
       G.pendingMap = MAPS.find(m => m.id === p.map);
       if (G.pendingMap?.secret) unlockSecretMap(G.pendingMap.id);
       sfx('powerup');
       break;
     }
   }
-  const modePad = G.world.modePad;
-  if (modePad && G.padCooldown <= 0 &&
-      Math.hypot(G.player.pos.x - modePad.x, G.player.pos.z - modePad.z) < 2.1) {
-    G.padCooldown = 1.2;
+  const onPad = onStation(modePad);
+  if (onPad && !G.onModePad) {
     selectedMode = selectedMode === 'ffa' ? 'tdm' : 'ffa';
     G.mode = selectedMode;
     syncAtriumModeSign();
     hud.message(modeLabel(selectedMode), '#30e0ff');
     sfx('pickup');
   }
+  G.onModePad = onPad;
 }
 
 function stepHallOfFame() {
@@ -5900,13 +5927,10 @@ function prepareMatchVisualPrewarm(scene, player, characters, projectiles, fxPoo
   probes.position.set(0, 0, -2);
   probes.scale.setScalar(0.01);
   const probeGeometries = [];
-  // Compile the two temporary weapon finishes on the same merged
-  // blaster geometry used in play. A tiny material-only box did not exercise
-  // the complete live draw path on every browser, leaving a one-frame hitch on
-  // the first gold or silver pickup.
+  // Warm the shell, sleeve and drum together before the first pickup.
   for (const [index, kind] of ['gold', 'silver'].entries()) {
-    const skinProbe = buildBlaster('blaster');
-    if (skinProbe.children[0]) skinProbe.children[0].material = blasterSkin(kind);
+    const skinProbe = buildBlaster('blaster', true);
+    applyBlasterSkin(skinProbe, kind);
     skinProbe.position.x = index * 1.5;
     probes.add(skinProbe);
   }
@@ -6527,7 +6551,6 @@ function updateCometField(dt) {
 
 function step(dt) {
   if (G.over) {
-    setJetpackThrust(false);
     updateVictoryPodium(dt);
     return;
   }
@@ -6538,7 +6561,7 @@ function step(dt) {
   }
 
   if (G.hallOfFame) stepHallOfFame(dt);
-  else if (G.atrium) stepAtrium(dt);
+  else if (G.atrium) stepAtrium();
   else if (G.multiplayerHost) {
     G.timeLeft = Math.max(0, (multiplayer.phaseEndsAt - multiplayer.serverNow()) / 1000);
   } else {
@@ -6564,7 +6587,6 @@ function step(dt) {
   if (moveHook) previousCharacterPos.copy(G.player.pos);
   G.player.update(dt, fire);
   if (moveHook) moveHook(G.player, previousCharacterPos);
-  setJetpackThrust(!!(G.player.alive && G.player.jetpack?.active));
   for (const ch of G.characters) {
     if (!ch.isPlayer) {
       if (moveHook) previousCharacterPos.copy(ch.pos);
@@ -6830,7 +6852,6 @@ function stepMultiplayer(dt) {
   if (moveHook) previousCharacterPos.copy(G.player.pos);
   G.player.update(dt, fire);
   if (moveHook) moveHook(G.player, previousCharacterPos);
-  setJetpackThrust(!!(G.player.alive && G.player.jetpack?.active));
   updateMyceliumToadEffects(dt);
   if (G.multiplayerHost) {
     const poseTime = multiplayer.serverNow() / 1000;
@@ -6993,12 +7014,11 @@ window.__step = (seconds) => {
   return G ? { time: G.timeLeft.toFixed(0), scores: { ...G.scores } } : 'match ended';
 };
 window.__start = async (id, mode) => {
-  launcher.close();
   await atriumReady;
   return queueMapLoad(MAPS.find(m => m.id === id), mode || selectedMode);
 };
-window.__lobby = () => { launcher.close(); return startAtrium(); };
-window.__hall = () => { launcher.close(); return startHallOfFame(); };
+window.__lobby = () => startAtrium();
+window.__hall = () => startHallOfFame();
 }
 
 function engage() {
@@ -7008,59 +7028,9 @@ function engage() {
   else requestPointerLock();
 }
 
-function goHome() {
-  if (mapLoadInProgress) return;
-  launcher.open();
-  clearInput();
-  mobilePauseOpen = false;
-  mobileControls.reset();
-  if (G?.multiplayer || G?.multiplayerHost) multiplayer.leave();
-  document.exitPointerLock?.();
-  updatePauseMenuExtras(false);
-  setStyle(clickcatch, 'display', 'none');
-  setAudioPaused(true);
-  musicStop();
-  if (!G?.atrium || G.hallOfFame) endMatch(true);
-  else G.paused = true;
-}
-
-byId('titlebtn').addEventListener('click', event => {
-  event.stopPropagation();
-  goHome();
-});
-
-const launcher = createLauncher({
-  arenas: MAPS, mode: () => selectedMode,
-  setMode(mode) { selectedMode = mode; syncAtriumModeSign(); },
-  async play(id) {
-    engage();
-    const map = MAPS.find(m => m.id === id);
-    if (!G) {
-      // A quick start before the Atrium is built can skip its GPU work.
-      hideMapLoading();
-    } else {
-      await atriumReady;
-    }
-    await queueMapLoad(map);
-  },
-  async explore() {
-    engage();
-    await atriumReady;
-    if (!G) return;
-    G.paused = startsPausedForPointerLock();
-    G.lastT = performance.now();
-    syncAtriumModeSign();
-    setStyle(clickcatch, 'display', gameplayOverlayDisplay());
-  },
-  online() {
-    prepareMusic(true);
-    multiplayer.open();
-  },
-});
 const inviteURL = new URL(location.href);
 const roomCode = inviteURL.searchParams.get('room')?.toUpperCase();
 if (roomCode && /^[0-9A-F]{8}$/.test(roomCode)) {
-  byId('menu').inert = true;
   multiplayer.open(roomCode);
   inviteURL.searchParams.delete('room');
   history.replaceState(history.state, '', inviteURL);
