@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { HORSE_HEIGHT_DELTA } from './mount.js';
-import { keepGeometry } from './render-resources.js';
+import { keepResource } from './render-resources.js';
 import { Parts } from './toy-parts.js';
 
 const coat = 0xb34e25, copper = 0xdc7536, mane = 0x341923, ink = 0x160e20;
@@ -85,7 +85,7 @@ function horseGeometry() {
     m.oval(ink,x,.049,z+.057,.107,.051,.13,7);
     bind(4+i*2);
   }
-  return keepGeometry(mergeGeometries(batches));
+  return keepResource(mergeGeometries(batches));
 }
 
 export function buildHorseVisual() {

@@ -5,9 +5,10 @@ import { rangeHorse } from './red-rock-art.js';
 // and a simple viewmodel blaster with recoil.
 import * as THREE from 'three';
 import { moveCharacter, moveCharacterUp, cardinal, clamp, pointInZoneXZ, spawnHeading } from './engine.js';
-import { WEAPONS, WEAPON_FEEL, WEAPON_ORDER, buildBlaster, buildGrappleLauncher, applyBlasterSkin, updateBlasterSkin, updateWeaponWarmupVisual, nextLoadedWeaponAfter } from './weapons.js';
+import { WEAPONS, WEAPON_FEEL, WEAPON_ORDER, buildBlaster, buildGrappleLauncher, applyBlasterSkin, updateWeaponWarmupVisual, nextLoadedWeaponAfter } from './weapons.js';
 import { sfx, startWhomperWarmup, stepSound } from './audio.js';
 import { stepJetpack } from './jetpack.js';
+import { skateRate } from './skating.js';
 import {
   clearDrowningState, waterSpeedMultiplier, waterVerticalInput,
 } from './water-movement.js';
@@ -81,6 +82,7 @@ export class Player {
     this.lookSwayX = 0;
     this.lookSwayY = 0;
     this.stepDistance = 0;
+    this.skatePhase = 0;
     // Visual suspension for faceted ground. Physics remains exact, while the
     // eye height absorbs the small frame-to-frame Y corrections produced when
     // the capsule crosses from one terrain polygon to the next.
@@ -106,7 +108,7 @@ export class Player {
     const g = new THREE.Group();
     this.vmWeapons = {};
     for (const id of WEAPON_ORDER) {
-      const m = buildBlaster(id, true);
+      const m = buildBlaster(id);
       m.visible = id === 'blaster';
       g.add(m);
       this.vmWeapons[id] = m;
@@ -120,7 +122,7 @@ export class Player {
     // Red Rock Range can grant a second Secret Shot. It lives in its own
     // left-hand viewmodel so switching weapons hides it without disturbing
     // the normal right-hand weapon hierarchy.
-    this.dualBlasterViewmodel = buildBlaster('blaster', true);
+    this.dualBlasterViewmodel = buildBlaster('blaster');
     this.dualBlasterViewmodel.scale.setScalar(0.55);
     this.dualBlasterViewmodel.position.set(-0.32, -0.3, -0.55);
     this.dualBlasterViewmodel.rotation.y = -0.06;
@@ -231,6 +233,7 @@ export class Player {
     this.leftMuzzleT = 0;
     this.equipT = 0;
     this.stepDistance = 0;
+    this.skatePhase = 0;
     this._cameraRideY = null;
     this.syncHandPose();
     clearDrowningState(this);
@@ -372,24 +375,24 @@ export class Player {
   syncHandPose(bobX = 0, bobY = 0) {
     const side = this.mainHandSide;
     this.viewmodel.position.set(
-      side * (0.3 + bobX) - this.lookSwayX * 0.7,
+      side * 0.3 + bobX - this.lookSwayX * 0.7,
       -0.28 + bobY - this.equipT * 0.2 + this.lookSwayY * 0.35,
       -0.6 + this.recoil * 0.082,
     );
     this.viewmodel.rotation.set(
       this.recoil * 0.22 + this.lookSwayY,
       side * 0.135 - this.lookSwayX,
-      side * (this.equipT * 0.12 - bobX * 0.8),
+      side * this.equipT * 0.12 - bobX * 0.8,
     );
     this.dualBlasterViewmodel.position.set(
-      -0.3 - bobX - this.lookSwayX * 0.7,
+      -0.3 + bobX - this.lookSwayX * 0.7,
       -0.28 + bobY - this.equipT * 0.2 + this.lookSwayY * 0.35,
       -0.6 + this.leftRecoil * 0.082,
     );
     this.dualBlasterViewmodel.rotation.set(
       this.leftRecoil * 0.22 + this.lookSwayY,
       -0.135 - this.lookSwayX,
-      -this.equipT * 0.12 + bobX * 0.8,
+      -this.equipT * 0.12 - bobX * 0.8,
     );
     if (this.grappleViewmodel) {
       this.grappleViewmodel.visible = this.grapple;
@@ -532,8 +535,12 @@ export class Player {
     const underwater = inWater && this.pos.y + this.eyeHeight < water.surfaceY - 0.1;
     const wading = inWater && this.grounded && !underwater;
     const moving = (this.grounded || inWater) ? (this._speedRatio || 0) : 0;
-    const bobY = Math.sin(now * 0.012) * moving * 0.012 - this.dash.remaining * .42;
-    const bobX = Math.cos(now * 0.006) * moving * 0.008;
+    const skating = !this.world.mounted && !inWater;
+    const previousFoot = this.skatePhase < .5;
+    if (skating && this.grounded) this.skatePhase = (this.skatePhase+dt*skateRate(this.vel.length()))%1;
+    const wave = (this.skatePhase-.14)*Math.PI*2;
+    const bobY = (skating ? Math.cos(wave*2)*.004 : Math.sin(now*.012)*.012)*moving - this.dash.remaining*.42;
+    const bobX = (skating ? Math.cos(wave)*.014 : Math.cos(now*.006)*.008)*moving;
     this.syncHandPose(bobX, bobY);
     if (this.horseViewmodel) {
       const gait = this.galloping ? 0.019 : 0.013;
@@ -567,7 +574,9 @@ export class Player {
 
     if (this.grounded && !wasGrounded && fallSpeed < -4.5) sfx('land');
     const canStep = this.grounded && (!inWater || wading);
-    if (canStep && moving > 0.16) {
+    if (canStep && skating) {
+      if (moving > .16 && previousFoot !== (this.skatePhase < .5)) stepSound(false);
+    } else if (canStep && moving > 0.16) {
       const moveScale = this.world.characterMoveScale?.(this) || 1;
       this.stepDistance += this.world.playerSpeed * moveScale * moving * dt;
       const stepLength = wading ? 2.7 : 3.25;
@@ -581,7 +590,6 @@ export class Player {
 
     // Powerup timer
     if (this.powerup) {
-      updateBlasterSkin(this.powerup.kind, now * 0.001);
       this.powerup.timeLeft -= dt;
       if (this.powerup.timeLeft <= 0) {
         this.powerup = null;

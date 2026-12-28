@@ -2744,7 +2744,7 @@ function addMonorailTrain(scene, world, schedule) {
   const group = new THREE.Group();
   scene.add(group);
   const boxes = [];
-  const doors = [];
+  const body = new EnvironmentBatch(group);
   const onboardPowerup = {
     kind: "silver",
     moving: true,
@@ -2768,66 +2768,22 @@ function addMonorailTrain(scene, world, schedule) {
     emissiveIntensity: 1.5,
     roughness: 0.42,
   });
-  const doorMat = mat(0x18273c, {
-    emissive: 0x30e0ff,
-    emissiveIntensity: 0.25,
-    roughness: 0.5,
-    metalness: 0.2,
-    transparent: true,
-    opacity: 0.78,
-  });
+  const edge = new THREE.MeshBasicMaterial({ color: 0x5ff9ff, toneMapped: false });
+  const skirt = mat(0x18273c, { roughness: 0.5, metalness: 0.22 });
 
-  const addPart = (lx, ly, lz, w, h, d, material, collide = true) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
-    mesh.position.set(lx, ly, lz);
-    mesh.castShadow = mesh.receiveShadow = true;
-    group.add(mesh);
-    if (!collide) return;
-    const collider = triangleMeshColliderFromMesh(mesh, "neon-train", true);
+  // One rigid cab. Batch the panels, but keep separate bounds for collision.
+  const addPart = (x, y, z, w, h, d, material) => {
+    const geometry = new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+    const collider = triangleMeshColliderFromMesh(new THREE.Mesh(geometry, material), "neon-train", true);
     collider.dynamic = true;
     delete collider.triangleCells;
-    const localTriangles = collider.triangles.map((e) => e.triangle.clone());
+    const localTriangles = collider.triangles.map(e => e.triangle.clone());
     world.colliders.push(collider);
-    boxes.push({
-      mesh,
-      localTriangles,
-      lx,
-      ly,
-      lz,
-      hx: w / 2,
-      hy: h / 2,
-      hz: d / 2,
-      collider,
-    });
-  };
-  const addDoor = (lx, ly, lz, w, h, d, openDir) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), doorMat);
-    mesh.position.set(lx, ly, lz);
-    mesh.castShadow = mesh.receiveShadow = true;
-    group.add(mesh);
-    const collider = triangleMeshColliderFromMesh(mesh, "neon-train", true);
-    collider.dynamic = true;
-    delete collider.triangleCells;
-    const localTriangles = collider.triangles.map((e) => e.triangle.clone());
-    world.colliders.push(collider);
-    const door = {
-      localTriangles,
-      lx,
-      ly,
-      lz,
-      hx: w / 2,
-      hy: h / 2,
-      hz: d / 2,
-      collider,
-      mesh,
-      openDir,
-      open: 0,
-    };
-    boxes.push(door);
-    doors.push(door);
+    boxes.push({ localTriangles, collider });
+    body.add(geometry, material);
   };
 
-  // local +X is the train's forward axis. Side walls have center door gaps.
+  // Local +X points forward. Keep both center exits clear up to the roof.
   addPart(0, -0.22, 0, 15.5, 0.44, 4.8, bodyMat); // floor, top at y
   addPart(0, 3.05, 0, 15.5, 0.38, 4.8, bodyMat); // roof
   for (const z of [-2.25, 2.25]) {
@@ -2838,41 +2794,32 @@ function addMonorailTrain(scene, world, schedule) {
       addPart(x + 2.25, 1.62, z, 0.32, 1.7, 0.34, bodyMat);
       addPart(x, 1.62, z, 3.8, 1.45, 0.22, glassMat); // side window
     }
-    addDoor(-1.25, 1.42, z, 2.5, 2.45, 0.38, -1);
-    addDoor(1.25, 1.42, z, 2.5, 2.45, 0.38, 1);
-    addPart(0, 2.25, z, 4.2, 0.35, 0.36, glassMat, false); // glowing door header
+    const side = Math.sign(z);
+    for (const sign of [-1, 1]) {
+      body.box(sign * 5.25, .52, side * 2.43, 4.8, .43, .055, skirt);
+      body.box(sign * 5.25, .55, side * 2.47, 4.8, .14, .055, trimMat);
+      body.box(sign * 2.94, 1.44, z, .12, 2.8, .39, edge);
+    }
+    body.box(0, 2.96, z, 5.67, .14, .41, trimMat);
+    body.box(0, .008, side * 2.25, 5.6, .016, .075, edge);
+    for (let i = -5; i <= 5; i++)
+      body.box(i * .5, .008, side * 2, .21, .016, .18, skirt, .48 * side);
   }
   addPart(-7.85, 1.42, 0, 0.34, 2.55, 4.8, bodyMat);
   addPart(7.85, 1.42, 0, 0.34, 2.55, 4.8, bodyMat);
-  addPart(0, 1.9, -2.47, 12.8, 0.22, 0.18, trimMat, false);
-  addPart(0, 1.9, 2.47, 12.8, 0.22, 0.18, trimMat, false);
+  body.flush("neon-train");
 
   const local = V(),
     forward = V(),
     up = V(),
     side = V(),
-    slideVector = V(),
     worldUp = V(0, 1, 0);
   const poseMatrix = new THREE.Matrix4(),
     inverse = new THREE.Matrix4();
-  let initialized = false;
   const update = (dt, t, characters) => {
     const pose = schedule.sample(t);
-    const riders = [];
-    if (initialized) {
-      inverse.copy(group.matrixWorld).invert();
-      for (const ch of characters) {
-        if (!ch.alive) continue;
-        local.copy(ch.pos).applyMatrix4(inverse);
-        if (
-          Math.abs(local.x) < 7.9 &&
-          Math.abs(local.z) < 2.6 &&
-          local.y > -0.5 &&
-          local.y < 3.4
-        )
-          riders.push({ ch, position: local.clone() });
-      }
-    }
+    if (pose.station >= 0 && pose.station === world.transit.pose?.station) return;
+    inverse.copy(group.matrixWorld).invert();
     forward.fromArray(pose.tangent);
     side.crossVectors(forward, worldUp).normalize();
     up.crossVectors(side, forward).normalize();
@@ -2880,22 +2827,21 @@ function addMonorailTrain(scene, world, schedule) {
     group.quaternion.setFromRotationMatrix(poseMatrix);
     group.position.fromArray(pose.position);
     group.updateMatrixWorld(true);
-    for (const { ch, position } of riders)
-      ch.pos.copy(position.applyMatrix4(group.matrixWorld));
-    onboardPowerup.pos.copy(V(0, 0.25, 0).applyMatrix4(group.matrixWorld));
+    for (const ch of characters) {
+      if (!ch.alive) continue;
+      local.copy(ch.pos).applyMatrix4(inverse);
+      if (Math.abs(local.x) < 7.9 && Math.abs(local.z) < 2.6 && local.y > -0.5 && local.y < 3.4)
+        ch.pos.copy(local).applyMatrix4(group.matrixWorld);
+    }
+    onboardPowerup.pos.set(0, 0.25, 0).applyMatrix4(group.matrixWorld);
     for (const b of boxes) {
-      const slide = (b.openDir || 0) * pose.doors * 2.8;
-      b.mesh.position.x = b.lx + slide;
       b.collider.min.set(Infinity, Infinity, Infinity);
       b.collider.max.set(-Infinity, -Infinity, -Infinity);
-      slideVector.set(slide, 0, 0);
       b.collider.triangles.forEach((entry, i) => {
-        const source = b.localTriangles[i];
-        for (const key of ["a", "b", "c"])
-          entry.triangle[key]
-            .copy(source[key])
-            .add(slideVector)
-            .applyMatrix4(group.matrixWorld);
+        entry.triangle.copy(b.localTriangles[i]);
+        entry.triangle.a.applyMatrix4(group.matrixWorld);
+        entry.triangle.b.applyMatrix4(group.matrixWorld);
+        entry.triangle.c.applyMatrix4(group.matrixWorld);
         entry.triangle.getNormal(entry.normal);
         entry.box
           .makeEmpty()
@@ -2907,7 +2853,6 @@ function addMonorailTrain(scene, world, schedule) {
       });
     }
     world.transit.pose = pose;
-    initialized = true;
   };
   world.transit = { schedule, group, boxes, update, pose: null };
   update(0, 0, []);

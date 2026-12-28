@@ -132,6 +132,25 @@ const ready = page => page.waitForFunction(id => {
     (g.multiplayerHost || (g.multiplayer && g.mpSyncedSelf && __mp().snapshotCount > 2));
 }, arena);
 const wait = (page, predicate) => page.waitForFunction(predicate);
+const seeRunner = (page, id, finish, offhand) => page.waitForFunction(({ id, finish, offhand }) => {
+  const g = __game(), c = g.characters.find(ch => ch.id === id);
+  if (!c?.mesh?.visible || !c._gun || c._gun.parent !== c.mesh) return false;
+  const matches = (model, template) => model?.children.length === template.children.length &&
+    model.children.every((part, i) => {
+      const base = template.children[i];
+      if (part.geometry !== base.geometry) return false;
+      if (finish && base._baseMaterial)
+        return part.material.map?.image?.src.endsWith('/power-' + finish + '.webp');
+      return part.material === (base._baseMaterial || base.material);
+    });
+  if (!matches(c._gun, g.player.vmWeapons[c.weapon])) return false;
+  const band = c.mesh.runner.band;
+  if (finish ? !band?.visible || band.material !== c._gun.children[0].material : band?.visible) return false;
+  if (offhand === 'dual') return matches(c._dualGun, g.player.dualBlasterViewmodel);
+  if (offhand === 'grapple') return matches(c._grappleGun, g.player.grappleLauncher)
+    && c._gun.position.x > 0 && c._grappleGun.position.x < 0;
+  return true;
+}, { id, finish, offhand });
 try {
   const host = await open('Rad');
   const room = await host.evaluate(() => __mp().room);
@@ -162,6 +181,23 @@ try {
   await wait(fallback, () => !!document.pointerLockElement && __game().player.alive);
   const start = await fallback.evaluate(() => __game().player.pos.toArray());
   const id = (await stats(fallback)).slot;
+  if (arena === 'city') {
+    const seePose = (grounded, moving = false) => Promise.all([host, guest].map(page =>
+      page.waitForFunction(({ id, grounded, moving }) => {
+        const c = __game().characters.find(ch => ch.id === id);
+        const rig = c?.mesh?.runner;
+        return rig && c.alive && c.grounded === grounded && (grounded ? rig.air < .12 : rig.air > .8)
+          && (!moving || (rig.pace > .35 && Math.abs(rig.hips.position.x) > .03));
+      }, { id, grounded, moving })));
+    await seePose(true);
+    await fallback.keyboard.press('Space');
+    await seePose(false);
+    await seePose(true);
+    await fallback.keyboard.down('w');
+    await seePose(true, true);
+    await fallback.keyboard.up('w');
+    console.log('Relay skater pushes, tucks and lands on both viewers');
+  }
   if (arena === 'olympus') {
     for (const kind of ['gold', 'silver', 'jetpack']) {
       await host.evaluate(({ id, kind }) => {
@@ -175,13 +211,35 @@ try {
         return kind === 'jetpack' ? !!p.jetpack : p.skinKind === kind &&
           p.mainDrum.material.map?.image?.src.endsWith('/power-' + kind + '.webp');
       }, kind);
+      if (kind !== 'jetpack') await Promise.all([host, guest].map(page => seeRunner(page, id, kind)));
     }
     await fallback.keyboard.down('Space');
     await wait(fallback, () => __audio().jetpack && __game().player.jetpack.fuel < 7.6);
     await host.waitForFunction(id => __game().remoteHumans.get(id)?.jetpack?.active, id);
     await fallback.keyboard.up('Space');
     await wait(fallback, () => !__audio().jetpack && !__game().player.jetpack.active);
-    console.log('Guest Secret Shot finishes, fuel, thrust audio and remote flight OK');
+    const bot = await host.evaluate(() => {
+      const { characters, pickups } = __game();
+      const c = characters.find(c => !c.isPlayer && !c.remoteHuman && c.alive);
+      pickups.addDrop({ kind:'gold', pos:c.pos.clone() });
+      pickups.update(0, [c]);
+      return c.id;
+    });
+    await Promise.all(pages.map(page => seeRunner(page, bot, 'gold')));
+    await host.evaluate(id => { __game().characters.find(c => c.id === id).powerup.timeLeft = .01; }, bot);
+    await Promise.all(pages.map(page => seeRunner(page, bot, null)));
+    console.log('Bot and guest finishes, expiry, fuel, thrust audio and remote flight OK');
+  }
+  if (arena === 'oldwest') {
+    await host.evaluate(id => {
+      const { remoteHumans, pickups } = __game(), runner = remoteHumans.get(id);
+      for (const kind of ['gold','dual-blaster']) {
+        pickups.addDrop({ kind, pos:runner.pos.clone() });
+        pickups.update(0, [runner]);
+      }
+    }, id);
+    await Promise.all([host, guest].map(page => seeRunner(page, id, 'gold', 'dual')));
+    console.log('Both gold Secret Shots visible to host and guest');
   }
   if (arena === 'canopy') {
     await host.evaluate(id => {
@@ -200,6 +258,7 @@ try {
       const p = __game().player;
       return p.grappleViewmodel.visible && p.grappleViewmodel.position.x > 0 && p.viewmodel.position.x < 0;
     });
+    await Promise.all([host, guest].map(page => seeRunner(page, id, null, 'grapple')));
   }
   await fallback.keyboard.down('w');
   await fallback.mouse.down();

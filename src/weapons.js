@@ -1,5 +1,5 @@
 import { RoundRack, aimRound } from './foam.js';
-import { keepModel } from './render-resources.js';
+import { keepModel, keepResource } from './render-resources.js';
 import { fitBlaster } from './toy-parts.js';
 // Weapon definitions + shared projectile system (used by player and bots).
 import * as THREE from 'three';
@@ -142,14 +142,14 @@ export function blasterSkin(kind) {
   if (!_blasterMats[key]) {
     const gold = kind === 'gold';
     const c = gold ? 0xffd128 : 0xcfe7ff;
-    _blasterMats[key] = new THREE.MeshStandardMaterial({
+    _blasterMats[key] = keepResource(new THREE.MeshStandardMaterial({
       color: gold ? 0xffdf87 : 0xebf6ff, vertexColors: true,
       metalness: gold ? 0.52 : 0.71,
       roughness: gold ? 0.27 : 0.2,
       envMapIntensity: 1.35,
       emissive: c,
       emissiveIntensity: gold ? 0.16 : 0.075,
-    });
+    }));
     _blasterMats[key].onBeforeCompile = metalShading;
     applyWeaponTexture(_blasterMats[key], gold ? 'power-gold' : 'power-silver', .2, gold ? [.18, .08] : [.08, .18]);
     _blasterMats[key].userData.baseEmissive = _blasterMats[key].emissiveIntensity;
@@ -159,8 +159,7 @@ export function blasterSkin(kind) {
 
 // Slow material drift makes the temporary skin feel energized without
 // changing weapon geometry or creating extra viewmodel draw calls.
-export function updateBlasterSkin(kind, t) {
-  if (!kind) return;
+function updateBlasterSkin(kind, t) {
   const mat = _blasterMats['skin-' + kind];
   if (!mat?.map) return;
   const gold = kind === 'gold';
@@ -169,6 +168,11 @@ export function updateBlasterSkin(kind, t) {
   mat.map.offset.set(x, y);
   if (mat.normalMap) mat.normalMap.offset.copy(mat.map.offset);
   mat.emissiveIntensity = mat.userData.baseEmissive + (0.5 + 0.5 * Math.sin(t * (gold ? 3.2 : 4.1))) * 0.055;
+}
+
+export function updateBlasterSkins(t) {
+  updateBlasterSkin('gold', t);
+  updateBlasterSkin('silver', t);
 }
 
 // Muzzle points −z, grip hangs down. Total length ≈ 1.2–1.7.
@@ -347,6 +351,7 @@ function createBlasterModel(id) {
     // Object3D.clone()'s JSON-based userData copy.
     g._chargeOrb = chargeOrb;
   }
+  fitBlaster(g, id, w.color);
   return g;
 }
 
@@ -385,10 +390,9 @@ export function buildGrappleLauncher() {
   return launcher.clone();
 }
 
-export function buildBlaster(id, detailed = false) {
+export function buildBlaster(id) {
   const source = _blasterModels[id] ||= keepModel(createBlasterModel(id));
   const clone = source.clone(true);
-  if (detailed) fitBlaster(clone, id, WEAPONS[id].color);
   // Painted shells, sleeves and drums take the finish. Lights and charge orbs stay lit.
   for (const part of clone.children) {
     if (part.material?.vertexColors) part._baseMaterial = part.material;

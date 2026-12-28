@@ -638,6 +638,7 @@ function handleMessage(conn, rawMsg) {
       sampledAt,
       pos,
       vel: sanitizeVel(msg.vel),
+      grounded: typeof msg.grounded === 'boolean' ? msg.grounded : undefined,
       grappleAnchor: sanitizeGrappleAnchor(msg.grappleAnchor, lobby.map, pos),
       alive: slot.alive !== false,
     };
@@ -1555,6 +1556,7 @@ function sanitizeHostSnapshot(snapshot, lobby, snapshotSeq) {
       shotAck: clampInt(p.shotAck, 0, Number.MAX_SAFE_INTEGER),
       motionEpoch: Math.max(-1000000,Math.min(1000000,Math.trunc(finite(p.motionEpoch,0)))),
       vel: sanitizeVel(p.vel),
+      grounded: typeof p.grounded === 'boolean' ? p.grounded : undefined,
       yaw: finite(p.yaw, 0),
       pitch: Math.max(-1.55, Math.min(1.55, finite(p.pitch, 0))),
       up: sanitizeUnitVec(p.up, { x: 0, y: 1, z: 0 }),
@@ -1587,6 +1589,7 @@ function sanitizeHostSnapshot(snapshot, lobby, snapshotSeq) {
       pos: slot.pos || { x: 0, y: 0, z: 0 }, yaw: slot.yaw || 0, pitch: slot.pitch || 0,
       shotAck: slot.shotAck || 0, motionEpoch: slot.motionEpoch || 0,
       vel: slot.vel || { x: 0, y: 0, z: 0 },
+      grounded: slot.grounded,
       aim: slot.aim || {x:0,y:0,z:-1},
       up: slot.up || { x: 0, y: 1, z: 0 }, hp: slot.hp ?? 100, shield: slot.shield || 0,
       alive: slot.alive !== false,
@@ -1758,6 +1761,7 @@ function mergeHostSnapshot(lobby, snap) {
     if (!p) continue;
     slot.pos = p.pos;
     slot.vel = p.vel;
+    slot.grounded = p.grounded;
     slot.aim = p.aim;
     slot.shotAck = p.shotAck;
     slot.motionEpoch = p.motionEpoch;

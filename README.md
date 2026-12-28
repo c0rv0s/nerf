@@ -147,7 +147,7 @@ to secret maps.
 | Asteroid Belt | Long jumps in low gravity above a fatal void |
 | Canopy | Suspension bridges and treehouses above the river |
 | Mycelium Grove | Bouncing mushroom caps and a waterfall cave |
-| Neon Heights | Rooftop lifts, a subway and a working monorail |
+| Neon Heights | Rooftop lifts, a subway and an open-sided monorail. Fire or jump out between stops. |
 | The Labyrinth | Rune passages, a crypt lift and hidden shortcuts |
 | Tidebreaker | Flooding decks and a warning siren before the wave |
 
@@ -167,7 +167,8 @@ Right-click attaches or releases the right-hand grapple.
 On touch, drag the left half to move and swipe the right half to aim.
 Hold Fire to shoot, hold Jump to jump, swim or use a jetpack, and tap
 Swap to cycle loaded weapons. The Dash button becomes Gallop on horseback.
-Mouse and touch look sensitivity each save separately from 10% to 300%.
+Mouse look follows your system pointer settings. Mouse and touch sensitivity
+save separately from 10% to 300%.
 Settings saves separate levels for Master, Effects, Announcer and Music.
 
 ## Offline play

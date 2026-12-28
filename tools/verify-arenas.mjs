@@ -120,6 +120,38 @@ try {
         for (const i of reached) for (const j of nodes[i].links) reached.add(j);
         if (reached.size !== nodes.length) throw Error('Detached fortress waypoints');
       }
+      if (g.mapDef.id === 'city') {
+        const { transit:rail } = g.world, dt = 1/60;
+        const local = point => rail.group.worldToLocal(point.clone());
+        for (const t of [6, 9.45, 11.2, rail.schedule.cycle-2]) for (const side of [-1,1]) {
+          rail.update(0, t, []);
+          if (rail.pose.station >= 0) throw Error('Expected a moving train');
+          const dir = p.pos.clone().set(0,0,side).transformDirection(rail.group.matrixWorld);
+          p.spawn(rail.group.localToWorld(p.pos.clone().set(0,.007,0)));
+          p.yaw = Math.atan2(-dir.x,-dir.z);
+          p.update(0, () => {});
+          p.cooldown = 0;
+          p.firing = p.keys.KeyW = true;
+          let shot, exited = false;
+          for (let i=1; i<=35; i++) {
+            rail.update(dt, t+i*dt, [p]);
+            p.wantJump = i===7;
+            p.update(dt, (...args) => {
+              g.projectiles.fire(...args);
+              shot = g.projectiles.projectiles.at(-1);
+            });
+            p.firing = false;
+            g.projectiles.update(dt, []);
+            if (i===5 && (!g.projectiles.projectiles.includes(shot) || side*local(shot.pos).z < 3))
+              throw Error('Train blocked a dart at ' + [t,side]);
+            const here = local(p.pos);
+            if (side*here.z > 3.1 && here.y > .3) { exited = true; break; }
+          }
+          p.keys.KeyW = false;
+          if (!exited) throw Error('Train blocked a jump at ' + [t,side]);
+        }
+        rail.update(0, g.world._t, []);
+      }
       g.timeLeft=.005;
       g.paused=false;
       g.lastT=performance.now();

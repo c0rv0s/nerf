@@ -172,7 +172,7 @@ function makeMesh(def) {
   const glowMat = (color, glow = 0.45) => new THREE.MeshStandardMaterial({
     color, roughness: 0.5, emissive: color, emissiveIntensity: glow });
   if (def.kind === 'weapon' || def.kind === 'drop' || def.kind === 'dual-blaster') {
-    const gun = buildBlaster(def.kind === 'dual-blaster' ? 'blaster' : def.weapon, true);
+    const gun = buildBlaster(def.kind === 'dual-blaster' ? 'blaster' : def.weapon);
     gun.rotation.y = Math.PI / 2;
     gun.rotation.z = -0.15;
     g.add(gun);

@@ -9,7 +9,7 @@ import {
   hasRouteClearance, findPath, nearestWaypoint, rand, pick, clamp, pointInZoneXZ,
   inRampFootprint, rampSurfaceY, triangleMeshSurfaceY,
 } from './engine.js';
-import { WEAPONS, WEAPON_ORDER, buildBlaster, updateWeaponWarmupVisual } from './weapons.js';
+import { WEAPONS, WEAPON_ORDER } from './weapons.js';
 import { buildRunner } from './runner.js';
 import { HORSE_HEIGHT_DELTA } from './mount.js';
 import { sfx, startWhomperWarmup } from './audio.js';
@@ -211,32 +211,7 @@ export class Bot {
     this.jetpackVisual = jetpack;
     this.horseVisual = horse;
     this.horseLegs = horseLegs;
-    this._gunId = null;
-    this._gun = null;
-    this._dualGun = null;
     scene.add(this.mesh);
-  }
-
-  // Show the weapon the bot is actually holding
-  syncGunModel() {
-    const gunId = `${this.weapon}:${this.weapon === 'blaster' && this.dualBlaster ? 'dual' : 'single'}`;
-    if (gunId === this._gunId) return;
-    this._gunId = gunId;
-    if (this._gun) this.mesh.remove(this._gun);
-    if (this._dualGun) this.mesh.remove(this._dualGun);
-    this._dualGun = null;
-    this._gun = buildBlaster(this.weapon);
-    this._gun.scale.setScalar(0.55);
-    this._gun.position.set(0.32, this.world.mounted ? 2 + HORSE_HEIGHT_DELTA : 1.05, 0.25);
-    this._gun.rotation.y = Math.PI; // muzzle forward (+z, the bot's facing)
-    this.mesh.add(this._gun);
-    if (this.weapon === 'blaster' && this.dualBlaster) {
-      this._dualGun = buildBlaster('blaster');
-      this._dualGun.scale.setScalar(0.55);
-      this._dualGun.position.set(-0.32, this.world.mounted ? 2 + HORSE_HEIGHT_DELTA : 1.05, 0.25);
-      this._dualGun.rotation.y = Math.PI;
-      this.mesh.add(this._dualGun);
-    }
   }
 
   cancelWeaponWarmup() {
@@ -244,17 +219,6 @@ export class Bot {
     this.warmupAudioStop = null;
     this.warmupT = 0;
     this.warmupWeapon = null;
-    updateWeaponWarmupVisual(this._gun, -1);
-  }
-
-  syncWeaponWarmupVisual() {
-    const w = WEAPONS[this.weapon];
-    const warming = this.warmupWeapon === this.weapon && !!w?.warmup;
-    updateWeaponWarmupVisual(
-      this._gun,
-      warming ? 1 - this.warmupT / w.warmup : -1,
-      performance.now() * 0.001,
-    );
   }
 
   weaponTriggerReady(dt, wantsFire) {
@@ -287,6 +251,7 @@ export class Bot {
   }
 
   shotHandSide() {
+    if (this.grapple) return -1;
     if (this.weapon !== 'blaster' || !this.dualBlaster) return 1;
     const side = this._dualBlasterNextLeft ? -1 : 1;
     this._dualBlasterNextLeft = !this._dualBlasterNextLeft;
@@ -783,9 +748,6 @@ export class Bot {
     this.mesh.position.copy(this.pos).addScaledVector(up, 0);
     this.mesh.quaternion.setFromRotationMatrix(
       new THREE.Matrix4().lookAt(new THREE.Vector3(), face.clone().negate(), up));
-    this.syncGunModel();
-    this.syncWeaponWarmupVisual();
-    if (this.powerup) { this.powerup.timeLeft -= dt; if (this.powerup.timeLeft <= 0) { this.powerup = null; this.damageMult = 1; } }
   }
 
   _climbEscher(mv) {
@@ -806,6 +768,10 @@ export class Bot {
 
   update(dt, characters, fire) {
     if (!this.alive) return;
+    if (this.powerup) {
+      this.powerup.timeLeft -= dt;
+      if (this.powerup.timeLeft <= 0) { this.powerup = null; this.damageMult = 1; }
+    }
     if (this.world.escher) return this.updateEscher(dt, characters, fire);
 
     if (this.paralyzeT > 0) {
@@ -817,8 +783,6 @@ export class Bot {
       this.grounded = moveCharacter(this, this.world, dt);
       this.cooldown = Math.max(0, this.cooldown - dt);
       this.cancelWeaponWarmup();
-      this.syncGunModel();
-      this.syncWeaponWarmupVisual();
       this.mesh.position.copy(this.pos);
       this.mesh.rotation.y = this.aimYaw;
       return;
@@ -1119,7 +1083,6 @@ export class Bot {
     this._updateGrapple(dt, wpTarget, vine, water);
     const wasAirborne = !this.grounded;
     this.grounded = moveCharacter(this, this.world, dt);
-    this._syncGrappleVisual();
     if (this.grounded) this._lowGravHop = this._canalLaunch = false;
     if (vine) this._trackVineStall(vine, dt, moveX, moveZ, wpTarget);
     else this._resetVineStall();
@@ -1157,8 +1120,6 @@ export class Bot {
     }
 
     // --- visuals ---
-    this.syncGunModel();
-    this.syncWeaponWarmupVisual();
     syncJetpackVisual(this, dt);
     this.mesh.position.copy(this.pos);
     this.mesh.rotation.y = this.aimYaw;
@@ -1168,11 +1129,6 @@ export class Bot {
       const gait = performance.now() * 0.012;
       ride(this.horseVisual, this.horseLegs, gait, pace);
       this.horseVisual.position.y = Math.abs(Math.sin(gait * 2)) * 0.035 * pace;
-    }
-
-    if (this.powerup) {
-      this.powerup.timeLeft -= dt;
-      if (this.powerup.timeLeft <= 0) { this.powerup = null; this.damageMult = 1; }
     }
   }
 
@@ -1236,16 +1192,6 @@ export class Bot {
     this.grappleRopeLength = Math.max(GRAPPLE_MIN_LENGTH, hit.point.distanceTo(this.pos) * 0.78);
     this._grappleAge = 0;
     this._grappleGoalY = goal.y;
-  }
-
-  _syncGrappleVisual() {
-    if (!this.grappleVisual || this.remoteHuman) return;
-    updateGrappleVisual(
-      this.grappleVisual,
-      this.eye(),
-      this.grappleAnchor,
-      this.grappleAttached && this.alive,
-    );
   }
 
   // Jetpacks supplement the waypoint graph rather than replacing it. Bots use

@@ -10,7 +10,7 @@ const points = [
   [0, 10, 0],
 ];
 const rail = createTransitSchedule(points, [0, 1, 4], 20, 5);
-test("transit dwells and opens doors at every station, including after wrap", () => {
+test("transit dwells at every station, including after wrap", () => {
   rail.stops.forEach((distance, i) => {
     const time = distance / rail.speed + i * rail.dwell + 2;
     for (const cycle of [0, 1, 20]) {
@@ -21,7 +21,7 @@ test("transit dwells and opens doors at every station, including after wrap", ()
     }
   });
 });
-test("transit is continuous, closed and frame-rate independent across the whole journey", () => {
+test("the train stays open throughout a continuous, frame-rate independent circuit", () => {
   let previous = rail.sample(0).position;
   for (let t = 0.01; t <= rail.cycle * 2; t += 0.01) {
     const s = rail.sample(t);
@@ -29,7 +29,7 @@ test("transit is continuous, closed and frame-rate independent across the whole 
     assert.ok(
       Math.hypot(...s.position.map((v, i) => v - previous[i])) <= 0.201,
     );
-    if (s.station < 0) assert.equal(s.doors, 0);
+    assert.equal(s.doors, 1);
     assert.ok(Math.abs(Math.hypot(...s.tangent) - 1) < 1e-9);
     previous = s.position;
   }

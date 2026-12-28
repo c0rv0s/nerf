@@ -124,6 +124,7 @@ export function sanitizeP2PInput(input, nowMs) {
     warmupRemaining: clamp(input.warmupRemaining, 0, 5),
     weapon: String(input.weapon || 'blaster').slice(0, 24),
     jetpackActive: input.jetpackActive === true,
+    grounded: typeof input.grounded === 'boolean' ? input.grounded : undefined,
     sampledAt: Math.max(now - 2000, Math.min(now + 100, f(input.sampledAt, now))),
     pos,
     vel,

@@ -2,9 +2,9 @@ import * as THREE from 'three';
 
 const shared = new WeakSet();
 
-export function keepGeometry(geometry) {
-  shared.add(geometry);
-  return geometry;
+export function keepResource(resource) {
+  shared.add(resource);
+  return resource;
 }
 
 export function keepModel(root) {

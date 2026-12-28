@@ -47,28 +47,19 @@ export function createTransitSchedule(
     const len = Math.hypot(...tangent);
     return { position, tangent: tangent.map((v) => v / len), distance: d };
   }
+  const pose = (distance, station = -1) => ({ ...atDistance(distance), station, doors: 1 });
   function sample(time) {
     let phase = ((time % cycle) + cycle) % cycle,
       previous = 0;
     for (let i = 0; i < stops.length; i++) {
       const travel = (stops[i] - previous) / speed;
-      if (phase < travel)
-        return {
-          ...atDistance(previous + phase * speed),
-          doors: 0,
-          station: -1,
-        };
+      if (phase < travel) return pose(previous + phase * speed);
       phase -= travel;
-      if (phase < dwell)
-        return {
-          ...atDistance(stops[i]),
-          doors: Math.max(0, Math.min(1, phase / 0.55, (dwell - phase) / 0.55)),
-          station: i,
-        };
+      if (phase < dwell) return pose(stops[i], i);
       phase -= dwell;
       previous = stops[i];
     }
-    return { ...atDistance(previous + phase * speed), doors: 0, station: -1 };
+    return pose(previous + phase * speed);
   }
   return { sample, atDistance, total, cycle, stops, speed, dwell, points };
 }

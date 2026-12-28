@@ -27,7 +27,7 @@ import { boundedVRMuzzle } from './vr-input.js';
 import { Bot, BOT_NAMES, buildBotMesh, syncJetpackVisual } from './bots.js';
 import {
   ProjectileSystem, WEAPONS, WEAPON_ORDER, buildBlaster,
-  blasterSkin, applyBlasterSkin, updateWeaponWarmupVisual, nextLoadedWeaponAfter, applyProjectileBounce,
+  blasterSkin, applyBlasterSkin, updateBlasterSkins, nextLoadedWeaponAfter, applyProjectileBounce,
 } from './weapons.js';
 import { PickupManager } from './pickups.js';
 import { HUD } from './hud.js';
@@ -1949,6 +1949,7 @@ function applyHostHandoffSnapshot(snap) {
     ch.team = state.team || ch.team;
     ch.pos.set(state.pos.x, state.pos.y, state.pos.z);
     ch.vel?.set(state.vel?.x || 0, state.vel?.y || 0, state.vel?.z || 0);
+    if (state.grounded != null) ch.grounded = state.grounded;
     ch.yaw = state.yaw || 0;
     ch.pitch = state.pitch || 0;
     if (state.up && ch.up) ch.up.set(state.up.x || 0, state.up.y ?? 1, state.up.z || 0).normalize();
@@ -1984,7 +1985,6 @@ function applyHostHandoffSnapshot(snap) {
     ch.jetpack = state.jetpack ? createJetpack() : null;
     if (ch.jetpack) ch.jetpack.active = !!state.jetpackActive;
     ch.mesh && (ch.mesh.visible = ch.alive);
-    ch.syncGunModel?.();
     if (ch.isPlayer) ch.showWeaponModel?.(ch.weapon);
     if (state.respawn > 0 && !ch.alive) G.respawnTimers.set(ch, state.respawn);
     else G.respawnTimers.delete(ch);
@@ -2105,6 +2105,7 @@ function updateRemoteHumanMotion(ch, input, dt) {
   if (input.seq !== net.lastSeq) {
     const rawPos = new THREE.Vector3(input.pos.x, input.pos.y, input.pos.z);
     ch._bloomRecursionLevel = input.motionEpoch || 0;
+    ch.grounded = input.grounded;
     if (input.vel) net.velocity.set(input.vel.x || 0, input.vel.y || 0, input.vel.z || 0);
     else net.velocity.copy(rawPos).sub(net.lastInputPos).multiplyScalar(1 / Math.max(.001,(receivedAt-net.lastInputAt)/1000));
     if (net.velocity.lengthSq() > 120*120) net.velocity.setLength(120);
@@ -2233,8 +2234,6 @@ function updateRemoteHuman(ch, dt, fire) {
     }
   }
   if (ch.mesh) {
-    ch.syncGunModel?.();
-    ch.syncWeaponWarmupVisual?.();
     syncJetpackVisual(ch, dt);
     const presentation = ch.remoteNet?.presentation.sample(performance.now()/1000);
     if (presentation) ch.mesh.position.set(presentation.pos.x,presentation.pos.y,presentation.pos.z);
@@ -2336,39 +2335,6 @@ function setRemoteGrappleState(ch, anchor) {
   ch.grappleAnchor ||= new THREE.Vector3();
   ch.grappleAnchor.set(anchor.x || 0, anchor.y || 0, anchor.z || 0);
   ch.grappleVisual ||= createGrappleVisual(G.scene, 0xa8ff70);
-  syncRemoteGrappleVisual(ch);
-}
-
-function syncRemoteGrappleVisual(ch) {
-  if (!ch?.grappleVisual) return;
-  const start = ch.pos.clone().addScaledVector(ch.up || new THREE.Vector3(0, 1, 0), 1.28);
-  updateGrappleVisual(
-    ch.grappleVisual,
-    start,
-    ch.grappleAnchor,
-    ch.grappleAttached && ch.alive,
-  );
-}
-
-function syncRemoteSlotGun(remote) {
-  const gunId = `${remote?.weapon || 'blaster'}:${remote?.weapon === 'blaster' && remote?.dualBlaster ? 'dual' : 'single'}`;
-  if (!remote?.mesh || remote._gunId === gunId) return;
-  remote._gunId = gunId;
-  if (remote._gun) remote.mesh.remove(remote._gun);
-  if (remote._dualGun) remote.mesh.remove(remote._dualGun);
-  remote._dualGun = null;
-  remote._gun = buildBlaster(remote.weapon || 'blaster');
-  remote._gun.scale.setScalar(0.55);
-  remote._gun.position.set(0.32, G.world.mounted ? 2 + HORSE_HEIGHT_DELTA : 1.05, 0.25);
-  remote._gun.rotation.y = Math.PI;
-  remote.mesh.add(remote._gun);
-  if (remote.weapon === 'blaster' && remote.dualBlaster) {
-    remote._dualGun = buildBlaster('blaster');
-    remote._dualGun.scale.setScalar(0.55);
-    remote._dualGun.position.set(-0.32, G.world.mounted ? 2 + HORSE_HEIGHT_DELTA : 1.05, 0.25);
-    remote._dualGun.rotation.y = Math.PI;
-    remote.mesh.add(remote._dualGun);
-  }
 }
 
 function ensureRemoteSlot(state) {
@@ -2419,12 +2385,9 @@ function ensureRemoteSlot(state) {
     weapon: 'blaster',
     warmupProgress: -1,
     warmupAudioStop: null,
-    _gun: null,
-    _gunId: null,
     yaw: 0,
     targetYaw: 0,
   };
-  syncRemoteSlotGun(remote);
   setNameTag(remote, remote.name, remote.color);
   addTeamMarker(remote);
   G.remoteSlots.set(state.id, remote);
@@ -2535,8 +2498,8 @@ function applyMultiplayerSnapshot(snap) {
     remote.dualBlaster = state.dualBlaster === true;
     remote.jetpack = state.jetpack ? { active: !!state.jetpackActive } : null;
     remote.grapple = state.grapple === true;
-    syncRemoteSlotGun(remote);
     remote.targetYaw = state.yaw || 0;
+    remote.grounded = state.grounded;
     if (state.up) remote.up.set(state.up.x || 0, state.up.y ?? 1, state.up.z || 0).normalize();
     setRemoteGrappleState(remote, state.grappleAnchor);
     setNameTag(remote, remote.name, remote.color);
@@ -2585,6 +2548,7 @@ function applyMultiplayerSnapshot(snap) {
   for (const [id, remote] of G.remoteSlots) {
     if (seen.has(id)) continue;
     remote.warmupAudioStop?.();
+    disposeGrappleVisual(remote.grappleVisual);
     disposeNameTag(remote);
     G.scene.remove(remote.mesh);
     releaseModels(remote.mesh);
@@ -2825,13 +2789,7 @@ function updateRemoteSlots(dt) {
       const pace = Math.min(1, Math.hypot(dx, dz) / Math.max(0.001, dt * G.world.playerSpeed));
       ride(remote.horseVisual, remote.horseLegs, gait, pace);
     }
-    syncRemoteGrappleVisual(remote);
     syncJetpackVisual(remote, dt);
-    updateWeaponWarmupVisual(
-      remote._gun,
-      remote.warmupProgress,
-      performance.now() * 0.001,
-    );
   }
 }
 
@@ -3432,7 +3390,7 @@ function createVictoryWinnerSlot(stage, spec, place) {
   group.scale.setScalar(baseScale);
   const weapons = new Map();
   for (const id of Object.keys(WEAPONS)) {
-    const gun = buildBlaster(id, true);
+    const gun = buildBlaster(id);
     gun.scale.setScalar(0.55);
     gun.position.set(0.32, G.world.mounted ? 2 + HORSE_HEIGHT_DELTA : 1.05, 0.25);
     gun.rotation.y = Math.PI;
@@ -3484,7 +3442,10 @@ function populateVictoryWinners(presentation, ranked, resetPose = true) {
     syncJetpackVisual(ch, 0, slot.jetpack);
     const weaponId = slot.weapons.has(ch.weapon) ? ch.weapon : 'blaster';
     for (const [id, gun] of slot.weapons) gun.visible = id === weaponId;
-    poseRunner({}, 0, slot.group, slot.weapons.get(weaponId));
+    const gun = slot.weapons.get(weaponId);
+    const powerup = ch.alive ? ch.powerup : null;
+    applyBlasterSkin(gun, powerup?.kind ?? null);
+    poseRunner({ powerup }, 0, slot.group, gun);
     if (resetPose) {
       slot.group.position.y = slot.baseY;
       slot.group.rotation.set(0, slot.baseRotY, 0);
@@ -4540,7 +4501,6 @@ function onPickup(ch, def) {
       ch.dualBlaster = true;
       ch._dualBlasterNextLeft = false;
       ch.syncDualBlasterViewmodel?.();
-      ch.syncGunModel?.();
       ch.setSkin?.(ch.powerup?.kind || null);
       if (ch.isPlayer) {
         sfx('powerup');
@@ -4722,12 +4682,8 @@ function setPauseScoreboardLayer(on) {
 function requestPointerLock() {
   if (vr.active || usesMobileControls() || document.pointerLockElement === canvas ||
     !multiplayer.overlay.hidden || !canvas.requestPointerLock) return;
-  try {
-    const request = canvas.requestPointerLock({ unadjustedMovement: true });
-    request?.catch?.(() => canvas.requestPointerLock()?.catch?.(() => {}));
-  } catch {
-    canvas.requestPointerLock()?.catch?.(() => {});
-  }
+  // Keep the system's tracking speed and acceleration, including on trackpads.
+  canvas.requestPointerLock()?.catch?.(() => {});
 }
 
 const quitBtn = document.getElementById('quitbtn');
@@ -4956,9 +4912,10 @@ function popOutOfMultiplayerPortal() {
   }
 }
 
-// Adopt raw input only after the browser actually delivers it for this lock.
+// Take the earliest motion event, then ignore its coalesced mousemove duplicate.
 function turnMouse(e) {
   if (!G || G.paused || G.over || mapLoadInProgress || vr.active || document.pointerLockElement !== canvas) return;
+  if (!e.movementX && !e.movementY) return;
   if (e.type === 'pointerrawupdate') {
     if (e.pointerType !== 'mouse') return;
     rawMouseActive = true;
@@ -5348,16 +5305,22 @@ function updateMatchAudio(dt) {
     if (ch === player) continue;
     if (ch.score >= player.score) lead = false;
     if (!ch.alive || ch.grounded === false || ch.pos.distanceToSquared(player.pos) > 18 * 18) continue;
-    const motion = ch.snapshotVel || ch.vel;
-    if (!motion || (ch.snapshotVel && Math.abs(motion.y) > 2)) continue;
-    const speed = Math.hypot(motion.x, motion.z);
-    ch.soundStep = (ch.soundStep || 0) + dt * Math.min(speed, 20);
-    if (ch.soundStep > 3.5) {
+    const rig = ch.mesh?.runner;
+    if (rig && !rig.mounted) {
+      const foot = rig.phase < .5;
+      const contact = ch.lastSkateFoot != null && ch.lastSkateFoot !== foot;
+      ch.lastSkateFoot = foot;
+      if (!contact || rig.pace < .16 || rig.air > .25) continue;
+    } else {
+      const motion = ch.snapshotVel || ch.vel;
+      if (!motion) continue;
+      ch.soundStep = (ch.soundStep || 0) + dt * Math.min(Math.hypot(motion.x, motion.z), 20);
+      if (ch.soundStep < 3.5) continue;
       ch.soundStep %= 3.5;
-      const water = G.world.waterZones?.find(z => pointInZoneXZ(z, ch.pos.x, ch.pos.z) &&
-        ch.pos.y <= z.surfaceY && ch.pos.y >= (z.bottomY ?? z.surfaceY - 4) - .4);
-      if (!water || ch.pos.y + ch.height >= water.surfaceY) stepSound(!!water, ch.pos);
     }
+    const water = G.world.waterZones?.find(z => pointInZoneXZ(z, ch.pos.x, ch.pos.z) &&
+      ch.pos.y <= z.surfaceY && ch.pos.y >= (z.bottomY ?? z.surfaceY - 4) - .4);
+    if (!water || ch.pos.y + ch.height >= water.surfaceY) stepSound(!!water, ch.pos);
   }
   if (lead && G.audioLead === false) callout('lead');
   G.audioLead = lead;
@@ -5463,6 +5426,7 @@ function renderFrame(dt = 0) {
     resize();
   }
   G.poseDt = dt;
+  if (!G.paused) updateBlasterSkins(performance.now() * .001);
   G.updateSkaters?.(G.characters, dt);
   const view = vr.active ? vr.camera : camera;
   G.updateLights?.(view);
@@ -5929,7 +5893,7 @@ function prepareMatchVisualPrewarm(scene, player, characters, projectiles, fxPoo
   const probeGeometries = [];
   // Warm the shell, sleeve and drum together before the first pickup.
   for (const [index, kind] of ['gold', 'silver'].entries()) {
-    const skinProbe = buildBlaster('blaster', true);
+    const skinProbe = buildBlaster('blaster');
     applyBlasterSkin(skinProbe, kind);
     skinProbe.position.x = index * 1.5;
     probes.add(skinProbe);
@@ -6755,6 +6719,7 @@ function serializeCharacter(ch, i) {
     aim: {x:aim.x,y:aim.y,z:aim.z},
     pos: { x: ch.pos.x, y: ch.pos.y, z: ch.pos.z },
     vel: motionVelocity(ch),
+    grounded: ch.grounded,
     yaw: ch.yaw ?? ch.aimYaw ?? 0,
     pitch: ch.pitch ?? 0,
     up: ch.up ? { x: ch.up.x, y: ch.up.y, z: ch.up.z } : { x: 0, y: 1, z: 0 },

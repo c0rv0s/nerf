@@ -23,6 +23,14 @@ async function open(touch) {
   page.on('console', message => {
     if (message.type() === 'error') errors.push(message.text().slice(0, 300));
   });
+  if (!touch) await page.addInitScript(() => {
+    const lock = Element.prototype.requestPointerLock;
+    window.locks = [];
+    Element.prototype.requestPointerLock = function(...args) {
+      locks.push(!!args[0]?.unadjustedMovement);
+      return lock.apply(this, args);
+    };
+  });
   await page.goto(base.href, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => !!window.__start);
   return page;
@@ -56,7 +64,10 @@ async function checkInputs(touch) {
       ]) await session.send('Input.dispatchTouchEvent', { type, touchPoints: points });
       await session.detach();
     } else {
-      await page.evaluate(() => document.dispatchEvent(new MouseEvent('mousemove', { movementX: 60, movementY: 20 })));
+      await page.evaluate(() => {
+        document.dispatchEvent(new PointerEvent('pointerrawupdate', { pointerType: 'mouse' }));
+        document.dispatchEvent(new MouseEvent('mousemove', { movementX: 60, movementY: 20 }));
+      });
     }
     const [x, y] = await angle();
     const rad = .0022 * amount * (touch ? 2.4 : 1);
@@ -77,6 +88,8 @@ async function checkInputs(touch) {
   await page.waitForFunction(() => !__game().paused && clickcatch.style.display === 'none');
   await look(1);
   if (!touch) {
+    const requests = await page.evaluate(() => window.locks);
+    assert.ok(requests.length >= 2 && !requests.includes(true), 'Use system tracking on entry and resume');
     const change = await page.evaluate(() => {
       const p=__game().player;
       const [yaw,pitch]=[p.yaw,p.pitch];

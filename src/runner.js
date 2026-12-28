@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createSkaterRig, poseSkater, WHEEL_CENTERS, WHEEL_RADIUS } from './skating.js';
 import { Parts } from './toy-parts.js';
-import { keepGeometry } from './render-resources.js';
+import { keepResource } from './render-resources.js';
+import { WEAPONS, applyBlasterSkin, blasterSkin, buildBlaster, buildGrappleLauncher, updateWeaponWarmupVisual } from './weapons.js';
+import { updateGrappleVisual } from './grapple.js';
 import { HORSE_HEIGHT_DELTA } from './mount.js';
 import { inRampFootprint, rampSurfaceY } from './engine.js';
 
@@ -9,9 +12,9 @@ const ink = 0x10122b, pad = 0x303450, cream = 0xfffaf1, mango = 0xffb50b;
 const citrus = 0xff4c11, aqua = 0x22fcfc, royal = 0x283eb4;
 const identities = new THREE.Matrix4();
 const local = new THREE.Vector3(), inverse = new THREE.Quaternion();
-let geometry;
+let geometry, bandGeometry;
 
-// Rigid pads on eleven joints. One kit draw, one trim draw, including the skates.
+// One kit draw and one trim draw, including the rolling wheels.
 function kitGeometry() {
   const team = new Parts(), detail = new Parts();
   const batches = [[], []];
@@ -92,14 +95,22 @@ function kitGeometry() {
     detail.box(pad,x,.452,.171,.091,.03,.008);
     team.link(cream,[x,.356,.009],[x,.201,.002],.098,.08);
     bind(4+i*2);
-    detail.oval(royal,x,.146,.042,.109,.099,.159);
-    detail.box(ink,x,.081,.042,.185,.059,.304);
-    detail.box(cream,x,.113,.059,.191,.029,.314);
-    for (let n=0; n<3; n++) {
-      detail.box(mango,x,.211-n*.014,.091+n*.033,.126,.018,.019,-.34);
-      detail.link(citrus,[x-.057,.051,-.068+n*.112],[x+.057,.051,-.068+n*.112],.05,.05);
-    }
+    // High-cuff inline boot, exposed frame and three urethane wheels.
+    detail.oval(royal,x,.175,.05,.108,.092,.177);
+    detail.box(ink,x,.149,-.039,.192,.121,.153);
+    detail.box(cream,x,.133,.049,.192,.038,.349);
+    detail.box(mango,x,.181,-.114,.15,.03,.012);
+    detail.box(ink,x,.104,.045,.064,.033,.313);
+    for (let n=0;n<3;n++) detail.box(mango,x,.237-n*.016,.104+n*.033,.138,.019,.022,-.34);
     bind(9+i);
+    const r = WHEEL_RADIUS;
+    for (const [n,z] of WHEEL_CENTERS.entries()) {
+      detail.link(citrus,[x-.036,r,z],[x+.036,r,z],r,r,12);
+      detail.link(ink,[x-.04,r,z],[x+.04,r,z],.032,.032,10);
+      detail.link(mango,[x-.044,r,z],[x+.044,r,z],.014,.014);
+      detail.box(mango,x,r+.041,z,.074,.015,.016);
+      bind(11+i*3+n);
+    }
     const a = s*.303;
     detail.link(pad,[s*.265,1.268,0],[s*.391,.975,.01],.098,.083);
     team.oval(cream,a,1.266,.013,.143,.13,.153);
@@ -113,7 +124,7 @@ function kitGeometry() {
     for (let n=0;n<3;n++) detail.box(pad,a,1.067+n*.032,.413,.09,.023,.022);
     bind(7+i);
   }
-  return keepGeometry(mergeGeometries(batches.map(parts=>mergeGeometries(parts)),true));
+  return keepResource(mergeGeometries(batches.map(parts=>mergeGeometries(parts)),true));
 }
 
 export function setKitColor(group, color) {
@@ -124,24 +135,7 @@ export function setKitColor(group, color) {
 
 export function buildRunner(color, mounted) {
   const group = new THREE.Group();
-  const bones = [];
-  const bone = (parent, x,y,z) => {
-    const b = new THREE.Bone();
-    b.position.set(x,y,z);
-    parent?.add(b);
-    bones.push(b);
-    return b;
-  };
-  const hips = bone(null, 0,.82,0);
-  const chest = bone(hips,0,.21,0);
-  const head = bone(chest,0,.377,0);
-  const legs = [-1,1].map(s => {
-    const upper = bone(hips,s*.146,0,0);
-    return { upper, lower: bone(upper,0,-.37,.013) };
-  });
-  const arms = [-1,1].map(s => bone(chest,s*.303,.236,.013));
-  for (const leg of legs) leg.foot = bone(leg.lower,0,-.305,-.013);
-  hips.updateMatrixWorld(true);
+  const rig = createSkaterRig(mounted);
   geometry ||= kitGeometry();
   const body = new THREE.SkinnedMesh(geometry, [
     new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.37, emissiveIntensity:.22 }),
@@ -149,16 +143,79 @@ export function buildRunner(color, mounted) {
   ]);
   // Detached bones also drive the player's copies in Infinite Bloom.
   body.bindMode = THREE.DetachedBindMode;
-  body.bind(new THREE.Skeleton(bones), identities);
+  body.bind(new THREE.Skeleton(rig.bones), identities);
   body.boundingSphere = new THREE.Sphere(new THREE.Vector3(0,.92,0),1.17);
   body.castShadow = body.receiveShadow = true;
   body.name = 'Arena skater';
   body.position.y = mounted ? .95 + HORSE_HEIGHT_DELTA : 0;
   group.add(body);
-  group.runner = { body, hips, chest, head, arms, legs, mounted, phase:0, pace:0, air:0,
-    slope: new THREE.Vector3(0,1,0) };
+  rig.body = body;
+  group.runner = rig;
   setKitColor(group, color);
   return group;
+}
+
+// Run after pickups and snapshots so every observer sees the same loadout.
+function equipRunner(ch) {
+  const id = Object.hasOwn(WEAPONS, ch.weapon) ? ch.weapon : 'blaster';
+  if (ch._gunId !== id) {
+    ch._gun?.removeFromParent();
+    ch._gunId = id;
+    ch._gun = buildBlaster(id);
+    ch._gun.scale.setScalar(.55);
+    ch.mesh.add(ch._gun);
+  }
+  const dual = id === 'blaster' && !!ch.dualBlaster && !ch.grapple;
+  if (dual !== !!ch._dualGun) {
+    ch._dualGun?.removeFromParent();
+    ch._dualGun = dual ? buildBlaster('blaster') : null;
+    if (dual) {
+      ch._dualGun.scale.setScalar(.55);
+      ch.mesh.add(ch._dualGun);
+    }
+  }
+  if (!!ch.grapple !== !!ch._grappleGun) {
+    ch._grappleGun?.removeFromParent();
+    ch._grappleGun = ch.grapple ? buildGrappleLauncher() : null;
+    ch._grappleMuzzle = ch._grappleGun?.getObjectByName('canopy-grapple-muzzle');
+    if (ch.grapple) {
+      ch._grappleGun.scale.set(-.44,.44,.44);
+      ch.mesh.add(ch._grappleGun);
+    }
+  }
+  const finish = ch.powerup?.kind ?? null;
+  applyBlasterSkin(ch._gun, finish);
+  if (ch._dualGun) applyBlasterSkin(ch._dualGun, finish);
+  if (ch._gun._chargeOrb) {
+    const progress = ch.warmupProgress ?? (ch.warmupWeapon === id ? 1 - ch.warmupT / WEAPONS[id].warmup : -1);
+    updateWeaponWarmupVisual(ch._gun, progress, performance.now() * .001);
+  }
+}
+
+// Wrap the helmet so a power-up also reads from behind the shooter.
+function fitHelmetBand(group, rig, kind) {
+  if (!kind) {
+    if (rig.band) rig.band.visible = false;
+    return;
+  }
+  if (!bandGeometry) {
+    const parts = new Parts();
+    for (const [start, span, color] of [[.81,.06,ink],[.87,.39,cream],[1.26,.06,ink]]) {
+      const ring = new THREE.SphereGeometry(1,24,2,0,Math.PI*2,start,span);
+      parts.paint(ring.scale(.242,.222,.252),color,0,.237,-.006);
+    }
+    bandGeometry = keepResource(parts.geometry());
+  }
+  const material = blasterSkin(kind);
+  if (!rig.band) {
+    rig.band = new THREE.Mesh(bandGeometry, material);
+    group.add(rig.band);
+  }
+  rig.band.visible = true;
+  rig.band.material = material;
+  rig.band.position.setFromMatrixPosition(rig.head.matrixWorld);
+  rig.band.position.y += rig.body.position.y;
+  rig.band.quaternion.setFromRotationMatrix(rig.head.matrixWorld);
 }
 
 const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI);
@@ -169,26 +226,11 @@ function grip(gun, arm, lift) {
   gun.quaternion.setFromRotationMatrix(arm.matrixWorld).multiply(tilt);
 }
 
-export function poseRunner(ch, dt, group = ch.mesh, gun = ch._gun, offHand = ch._dualGun) {
+export function poseRunner(ch, dt, group = ch.mesh, gun = ch._gun, offHand = ch._dualGun || ch._grappleGun) {
   const rig = group?.runner;
   if (!rig || !group.visible || ch.alive === false) return;
-  const { body, hips, chest, head, legs, arms, mounted } = rig;
-  const vel = ch.snapshotVel || ch.vel;
+  const { body, arms } = rig;
   inverse.copy(group.quaternion).invert();
-  if (vel) local.copy(vel).applyQuaternion(inverse);
-  else local.set(0,0,0);
-  const speed = Math.hypot(local.x,local.z);
-  const moving = Math.min(1,speed/8), blend = 1-Math.exp(-15*dt);
-  const airborne = ch.grounded === false || (ch.snapshotVel && Math.abs(local.y)>2.5);
-  rig.pace += (moving-rig.pace)*blend;
-  rig.air += ((airborne ? 1 : 0)-rig.air)*blend;
-  rig.phase += dt * Math.min(speed*1.67,21);
-  const stride = Math.sin(rig.phase), pace = rig.pace, air = rig.air;
-  const side = local.x / Math.max(1,speed), forward = local.z / Math.max(1,speed);
-  const bob = mounted ? .018*pace : .039*stride*stride*pace;
-  hips.position.y = (mounted ? .683 : .796) - bob;
-  hips.position.x = mounted ? 0 : .039*stride*pace;
-  hips.rotation.y = mounted ? 0 : -.185*stride*pace;
   let pitch = ch.pitch || 0;
   if (ch.aim) pitch = Math.asin(THREE.MathUtils.clamp(local.copy(ch.aim).applyQuaternion(inverse).y,-1,1));
   else if (ch.target?.alive) {
@@ -196,39 +238,14 @@ export function poseRunner(ch, dt, group = ch.mesh, gun = ch._gun, offHand = ch.
     pitch = Math.atan2(local.y,Math.hypot(local.x,local.z));
   }
   pitch = THREE.MathUtils.clamp(pitch,-.96,.96);
-  chest.rotation.set(.14*pace*forward - pitch*.25, -hips.rotation.y*.79, -.16*side*pace);
-  head.rotation.set(-pitch*.59-chest.rotation.x*.63, -.09*stride*pace, -chest.rotation.z*.58);
   const kick = Math.max(0,1-(performance.now()-(ch.lastVisualShot ?? -1000))/135);
-  local.copy(rig.slope).applyQuaternion(inverse);
-  const rise = -local.z / Math.max(.25,local.y);
-  const cross = -local.x / Math.max(.25,local.y);
-  for (let i=0;i<2;i++) {
-    const { upper, lower, foot } = legs[i];
-    const s = i*2-1;
-    if (mounted) {
-      upper.rotation.set(-.91,0,s*1.02);
-      lower.rotation.set(1.33,0,-s*.94);
-      foot.rotation.x = -.38;
-    } else {
-      // Solve the two leg segments to plant one skate and lift the returning foot.
-      const lift = Math.max(0,s*Math.cos(rig.phase))*pace*.137;
-      const travel = s*stride*pace*(1-air);
-      const z = travel*forward*.265 + air*s*.205;
-      const x = travel*side*.19 + s*pace*.062;
-      const y = .635-bob-lift-air*(.117+s*.052)-rise*z-cross*(x+s*.146);
-      const bend = Math.acos(Math.min(1,Math.hypot(y,z,x)/.675));
-      upper.rotation.set(-Math.atan2(z,y)-bend,0,Math.atan2(x,y));
-      lower.rotation.x = bend*2;
-      foot.rotation.x = -upper.rotation.x-lower.rotation.x+lift*2.2+air*.27-Math.atan(rise);
-      foot.rotation.z = -upper.rotation.z+Math.atan(cross);
-    }
-    const holding = i===1 || offHand;
-    arms[i].rotation.set(holding ? -pitch*.74-.135*kick*kick-chest.rotation.x*.62 : .49+stride*.52*pace,
-      holding ? 0 : .21, holding ? s*.038 : -.1);
-  }
-  hips.updateMatrixWorld(true);
-  grip(gun, arms[1], body.position.y);
-  grip(offHand, arms[0], body.position.y);
+  // The runner faces local +Z. Its right hand is at -X.
+  const main = ch.grapple ? 1 : 0;
+  poseSkater(rig, dt, group.quaternion, ch.snapshotVel || ch.vel, ch.grounded, pitch,
+    main, !!offHand, kick);
+  fitHelmetBand(group, rig, ch.powerup?.kind);
+  grip(gun, arms[main], body.position.y);
+  grip(offHand, arms[1-main], body.position.y);
 }
 
 // A single soft contact pass stays readable on unlit floors and low quality.
@@ -269,7 +286,11 @@ export function createSkaterPass(scene, world) {
           break;
         }
       }
+      equipRunner(ch);
       poseRunner(ch,dt);
+      if (ch.grappleAttached && ch._grappleMuzzle) {
+        updateGrappleVisual(ch.grappleVisual, ch._grappleMuzzle.getWorldPosition(position), ch.grappleAnchor);
+      }
       if (!grounded || n>=shadow.instanceMatrix.count) continue;
       orient.setFromUnitVectors(up,normal);
       position.copy(root.position).addScaledVector(normal,.018);

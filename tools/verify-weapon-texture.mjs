@@ -27,7 +27,7 @@ try{
     await page.evaluate(id => __start(id), id);
     await page.waitForFunction(id => __game()?.mapDef?.id === id && maploading.hidden, id, { timeout:120000 });
     const report = await page.evaluate(id => {
-      const { pickups, player:p } = __game();
+      const { pickups, player:p, characters, updateSkaters } = __game();
       if (p.vmWeapons.blaster.children[0].material !== earlyShell) throw Error('Lost original shell');
       const models = { ...p.vmWeapons, dual:p.dualBlasterViewmodel };
       const original = new Map();
@@ -67,6 +67,78 @@ try{
         for (const [part, material] of original)
           if (part.material !== material) throw Error('Held finish leaked into a pickup');
       };
+      const [bot, other] = characters.filter(c => !c.isPlayer);
+      const pose = () => updateSkaters(characters, .016);
+      const take = (ch, kind) => {
+        pickups.addDrop({ kind, pos:ch.pos.clone() });
+        pickups.update(0, [ch]);
+        if (ch.powerup?.kind !== kind) throw Error('Bot missed ' + kind);
+      };
+      const checkHeld = (gun, weapon, kind) => {
+        const parts = p.vmWeapons[weapon].children;
+        if (gun?.children.length !== parts.length) throw Error('Old ' + weapon + ' on runner');
+        gun.children.forEach((part, i) => {
+          const expected = parts[i];
+          if (part.geometry !== expected.geometry) throw Error('Wrong runner geometry on ' + weapon);
+          if (kind && expected.material?.vertexColors) {
+            if (!part.material.map?.image?.src.endsWith('/power-' + kind + '.webp'))
+              throw Error('Missing ' + kind + ' on ' + weapon + ' part ' + i);
+          } else if (part.material !== expected.material) throw Error('Wrong ' + weapon + ' material');
+        });
+      };
+      const spawn = bot.pos.clone();
+      bot.spawn(spawn);
+      other.spawn(other.pos);
+      bot.dualBlaster = id === 'oldwest';
+      bot.grapple = id === 'canopy';
+      pose();
+      const first = bot._gun;
+      checkHeld(first, 'blaster', null);
+      take(other, 'silver');
+      take(bot, 'gold');
+      pose();
+      if (first !== bot._gun) throw Error('Rebuilt weapon for finish change');
+      if (bot.grapple) {
+        checkModel(bot._grappleGun, p.grappleLauncher, 'held grapple');
+        bot.grappleAttached = true;
+        bot.grappleAnchor = bot.pos.clone().addScalar(8);
+        pose();
+        const muzzle = bot._grappleMuzzle.getWorldPosition(bot.pos.clone());
+        const start = bot.grappleVisual.cable.position.clone().multiplyScalar(2).sub(bot.grappleAnchor);
+        if (start.distanceTo(muzzle) > .001 || bot._gun.position.x <= bot._grappleGun.position.x)
+          throw Error('Misplaced third-person grapple');
+      }
+      for (const kind of ['gold','silver',null]) {
+        if (kind === 'silver') take(bot, kind);
+        if (!kind) {
+          bot.powerup.timeLeft = .001;
+          bot.paralyzeT = .1;
+          bot.update(.02, characters, () => {});
+          if (bot.powerup || bot.damageMult !== 1) throw Error('Bot finish failed to expire');
+        }
+        for (const weapon of Object.keys(p.vmWeapons)) {
+          bot.weapon = weapon;
+          bot.warmupWeapon = weapon === 'whomper' ? weapon : null;
+          pose();
+          checkHeld(bot._gun, weapon, kind);
+          checkHeld(other._gun, 'blaster', 'silver');
+          const band = bot.mesh.runner.band;
+          if (kind ? !band?.visible || band.material !== bot._gun.children[0].material : band?.visible)
+            throw Error('Helmet does not match ' + kind);
+          if (weapon === 'whomper' && !bot._gun._chargeOrb.visible) throw Error('Lost charge orb');
+          if (bot.dualBlaster && weapon === 'blaster') checkHeld(bot._dualGun, weapon, kind);
+          else if (bot._dualGun) throw Error('Stray second gun');
+          verify(null);
+        }
+      }
+      take(bot, 'gold');
+      pose();
+      bot.die();
+      bot.spawn(spawn);
+      pose();
+      checkHeld(bot._gun, 'blaster', null);
+      if (bot.mesh.runner.band?.visible || bot._dualGun || bot._grappleGun || bot.grappleVisual?.cable.visible)
+        throw Error('Stale gear after respawn');
       if (id === 'olympus') {
         for (const kind of ['gold','silver']) {
           const it = pickups.items.find(item => item.def.kind === kind && item.active);
@@ -92,5 +164,5 @@ try{
     }, id);
     console.log(id, report);
   }
-  console.log('Delayed texture, floor models, drops, both finishes and restoration passed.');
+  console.log('Delayed texture, floor models, drops, held weapons, bot finishes and respawn passed.');
 } finally { release(); await browser.close(); }

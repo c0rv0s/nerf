@@ -39,7 +39,7 @@ export class VRControls {
     this.leftGun = new THREE.Group();
     this.leftGun.position.set(0, -0.025, -0.12);
     this.leftGun.scale.setScalar(0.42);
-    this.leftBlaster = buildBlaster('blaster', true);
+    this.leftBlaster = buildBlaster('blaster');
     this.leftGun.add(this.leftBlaster);
     this.horse = null;
     this.horseLegs = [];
@@ -364,7 +364,7 @@ export class VRControls {
     this.leftGun.position.z = -0.12 + player.leftRecoil * 0.025;
     this.leftGun.rotation.x = player.leftRecoil * 0.05;
     if (!this.models[player.weapon]) {
-      this.models[player.weapon] = buildBlaster(player.weapon, true);
+      this.models[player.weapon] = buildBlaster(player.weapon);
       this.gun.add(this.models[player.weapon]);
     }
     for (const [id, model] of Object.entries(this.models)) {

@@ -44,8 +44,6 @@ const blue = 0x154bcd, teal = 0x10dce4, white = 0xfff2db;
 const finish = new THREE.MeshStandardMaterial({
   vertexColors: true, roughness: .37, metalness: .08, envMapIntensity: .62,
 });
-const trims = new Map();
-let chamber;
 
 function buildTrim(id, color) {
   const m = new Parts();
@@ -132,10 +130,9 @@ function drumGeometry() {
 }
 
 export function fitBlaster(model, id, color) {
-  if (!trims.has(id)) trims.set(id, buildTrim(id, color));
-  model.add(new THREE.Mesh(trims.get(id), finish));
+  model.add(new THREE.Mesh(buildTrim(id, color), finish));
   if (id !== 'blaster') return;
-  const drum = new THREE.Mesh(chamber ||= drumGeometry(), finish);
+  const drum = new THREE.Mesh(drumGeometry(), finish);
   drum.position.set(0, .017, -.407);
   drum.name = 'drum';
   model.add(drum);
