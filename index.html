@@ -557,9 +557,18 @@
   Update ready · restarting when you return to the Atrium
 </aside>
 
+<dialog id="skaterPicker" aria-labelledby="skaterTitle">
+  <header>
+    <h2 id="skaterTitle">Pick your skater</h2>
+    <button id="randomSkater" data-design="">Random</button>
+    <button aria-label="Close">×</button>
+  </header>
+  <div id="skaterGrid"></div>
+</dialog>
 <div id="clickcatch">
   <button id="catchtitle">Click to play</button>
   <div id="pauseactions">
+    <button id="skaterButton" data-skater-picker class="square-key" aria-haspopup="dialog">Skater · Random</button>
     <button id="pauseprefs" class="square-key" aria-expanded="false" aria-controls="pausevolume">Settings</button>
     <button id="invitebtn" class="square-key" hidden>Copy invite</button>
     <button id="quitbtn" class="square-key" style="display:none">Back to Atrium</button>

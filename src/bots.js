@@ -100,8 +100,8 @@ export function syncJetpackVisual(character, dt = 0, visual = character?.jetpack
   flames.scale.set(1, 0.82 + Math.sin(visual._phase) * 0.14, 1);
 }
 
-export function buildBotMesh(color, mounted = false) {
-  const g = buildRunner(color, mounted);
+export function buildBotMesh(color, mounted = false, name) {
+  const g = buildRunner(color, mounted, name);
   const jetpack = buildJetpackVisual();
   let horse = null;
   let horseLegs = [];
@@ -115,7 +115,7 @@ export function buildBotMesh(color, mounted = false) {
     const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.33, 0.38, 12), felt);
     crown.position.y = 0.22;
     hat.add(brim, crown);
-    hat.position.y = 2.63 + HORSE_HEIGHT_DELTA;
+    hat.position.y = 2.79 + HORSE_HEIGHT_DELTA;
     g.add(hat);
 
     ({ horse, horseLegs } = buildHorseVisual());
@@ -126,7 +126,8 @@ export function buildBotMesh(color, mounted = false) {
 }
 
 export class Bot {
-  constructor(scene, world, team, name, color = 0x2e7fd8) {
+  constructor(scene, world, team, name, color = 0x2e7fd8, design = name) {
+    this.design = design;
     this.world = world;
     this.team = team;
     this.name = name;
@@ -211,7 +212,7 @@ export class Bot {
     this._grappleGoalY = null;
     this.grappleVisual = world.grappleEnabled ? createGrappleVisual(scene, 0x88d95a) : null;
 
-    const { group, jetpack, horse, horseLegs } = buildBotMesh(color, world.mounted);
+    const { group, jetpack, horse, horseLegs } = buildBotMesh(color, world.mounted, design);
     this.mesh = group;
     this.jetpackVisual = jetpack;
     this.horseVisual = horse;
@@ -1844,11 +1845,6 @@ export class Bot {
     this.grounded = false;
   }
 }
-
-export const BOT_NAMES = [
-  'Whiplash', 'Tornado', 'Cyclone', 'Vortex', 'Blitz', 'Comet', 'Turbo', 'Zapper',
-  'Meteor', 'Riptide', 'Nova', 'Quake', 'Phantom', 'Rocket', 'Tempest', 'Ember',
-];
 
 function angDiff(a, b) {
   let d = a - b;

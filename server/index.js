@@ -11,7 +11,7 @@ import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import {
-  DEFAULT_MAP_PLAYER_LIMIT, mapPlayerLimit, LOBBY_MAPS as MAPS, mapMatchTime,
+  BOT_NAMES, DEFAULT_MAP_PLAYER_LIMIT, mapPlayerLimit, LOBBY_MAPS as MAPS, mapMatchTime,
   SANCTUM_PORTALS, WEAPON_IDS, WORLD_EVENT_IDS,
 } from '../src/map-rules.js';
 
@@ -76,7 +76,6 @@ const CHAT_MAX_LENGTH = 120;
 const INPUT_POSITION_SLOP = 3;
 const INPUT_MAX_METERS_PER_SECOND = 140;
 const SHOT_ORIGIN_MAX_OFFSET = 12;
-const BOT_NAMES = ['Whiplash', 'Tornado', 'Cyclone', 'Vortex', 'Blitz', 'Comet', 'Turbo', 'Zapper'];
 const COLORS = ['#5cb3ff', '#ff5c5c', '#6dff6d', '#ff8ce6', '#4dffd2', '#ff9c40', '#b06dff', '#e8e8f0'];
 const MODES = ['ffa', 'tdm'];
 const DEFAULT_MODE = 'ffa';
@@ -547,6 +546,7 @@ function handleMessage(conn, rawMsg) {
   if (msg.type === 'hello') {
     conn.compact = msg.compact === 1;
     conn.name = cleanName(msg.name);
+    conn.preferred = BOT_NAMES.includes(msg.preferred) ? msg.preferred : null;
     conn.resumeToken = cleanResumeToken(msg.resumeToken);
     if (conn.lobbyId) return;
     const requested = lobbies.get(String(msg.lobbyId || ''));
@@ -944,7 +944,7 @@ function makeBotSlot(i, map, previousSpawnIndex = null, mode = DEFAULT_MODE, spa
     id: `slot-${i}`,
     human: false,
     connId: null,
-    name: BOT_NAMES[i % BOT_NAMES.length],
+    name: BOT_NAMES[i],
     team,
     color: colorForSlot(i, team, mode),
     pos: spawn.pos,
@@ -984,6 +984,7 @@ function resetSlotForHuman(slot, conn, lobby) {
     human: true,
     connId: conn.id,
     name: conn.name,
+    preferred: conn.preferred,
     team,
     color: colorForSlot(idx, team, lobby.mode),
     pos: spawn.pos,
@@ -1041,6 +1042,7 @@ function joinLobby(conn, lobbyId) {
     reservedSlot.human = true;
     reservedSlot.connId = conn.id;
     reservedSlot.name = conn.name;
+    reservedSlot.preferred = conn.preferred;
     reservedSlot.lastInputAt = Date.now();
     reservedSlot.lastInputSeq = -1;
     delete reservedSlot.reservedToken;
@@ -1342,6 +1344,7 @@ function publicSlots(lobby) {
     id: s.id,
     human: s.human,
     name: s.name,
+    preferred: s.human ? s.preferred : null,
     color: s.color,
     team: s.team,
     connId: s.human ? s.connId : null,
@@ -1550,6 +1553,7 @@ function sanitizeHostSnapshot(snapshot, lobby, snapshotSeq) {
     return {
       id,
       name: canonical?.name || cleanName(p.name || id),
+      design: BOT_NAMES.includes(p.design) ? p.design : undefined,
       human: !!canonical,
       team: canonical?.team || String(p.team || id).slice(0, 32),
       color: canonical?.color || (/^#[0-9a-f]{6}$/i.test(String(p.color || '')) ? p.color : COLORS[i % COLORS.length]),

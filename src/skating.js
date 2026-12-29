@@ -33,8 +33,9 @@ export function createSkaterRig(mounted) {
     leg.spin = 0;
     leg.roll = 0;
   }
+  const elbows = arms.map((arm,i) => bone(arm,(2*i-1)*.087,-.286,-.003));
   hips.updateMatrixWorld(true);
-  return { bones, hips, chest, head, arms, legs, mounted, phase:0, pace:0, air:0,
+  return { elbows, bones, hips, chest, head, arms, legs, mounted, phase:0, pace:0, air:0,
     steer:0, direction:1, reverse:false, bank:0, landing:0, slide:0, stance:1,
     slope:up.clone(), travel:new THREE.Vector3() };
 }
@@ -86,7 +87,8 @@ function skate(rig, dt, facing, grounded, speed, grinding) {
   const wave = (rig.phase-.14)*Math.PI*2;
   const weight = -Math.cos(wave)*drive*reachScale;
   const shift = weight*.135 + rig.bank*.21*rig.direction;
-  hips.position.set(shift,.795-.136*drive+.014*Math.cos(2*wave)*drive-.052*rig.landing-.187*slide,0)
+  const idle = (1-drive)*(1-air)*(1-slide);
+  hips.position.set(shift,.795-(rig.crouch || 0)*idle-.136*drive+.014*Math.cos(2*wave)*drive-.052*rig.landing-.187*slide,0)
     .applyAxisAngle(up,rig.steer);
   hips.rotation.y = rig.steer-weight*.145;
   const back = (1-rig.direction)*.5;
@@ -98,9 +100,9 @@ function skate(rig, dt, facing, grounded, speed, grinding) {
     const out = push-smoothstep(t,.615,.978);
     // Backwards C-cuts sweep the heel out and keep the wheels down.
     const lift = Math.sin(Math.PI*smoothstep(t,.56,1))*stride*(1-back);
-    const x = s*(.155 + stride*(.314*out*(1-.27*back)-.035) + air*.046 + slide*.106);
+    const x = s*(.155 + (rig.spread || 0)*idle + stride*(.314*out*(1-.27*back)-.035) + air*.046 + slide*.106);
     const along = .121-.365*(push-smoothstep(t,.69,1));
-    const z = stride*(along*(1-back)+back*(.239*out-.103))+air*s*.197;
+    const z = s*(rig.spread || 0)*idle*.71 + stride*(along*(1-back)+back*(.239*out-.103))+air*s*.197;
     const edge = s*.33*out*stride-rig.bank*.54*rig.direction+slide*.18;
     const y = .145 + Math.abs(edge)*.026 + .138*lift + air*(.184+s*.034);
     leg.ankle.set(x,y,z).applyAxisAngle(up,rig.steer).applyQuaternion(floor);
@@ -144,19 +146,24 @@ export function poseSkater(rig, dt, facing, velocity, grounded, pitch, main, off
     weight = skate(rig,dt,facing,grounded,speed,grinding);
   }
   const drive = rig.pace*(1-rig.air);
-  const lean = mounted ? .14*drive : .31*drive+.16*rig.air+.1*rig.landing;
-  const roll = -weight*.11-side*drive*.135-rig.bank;
+  const rest = mounted ? 0 : (1-rig.pace)*(1-rig.air)*(1-rig.slide);
+  const lean = mounted ? .14*drive : (rig.crouch || 0)*rest*3.4+.31*drive+.16*rig.air+.1*rig.landing;
+  const roll = (rig.tilt || 0)*rest-weight*.11-side*drive*.135-rig.bank;
   chest.rotation.set(lean-pitch*.25,-hips.rotation.y+weight*.083,roll,'YXZ');
   head.rotation.set(-pitch*.59-chest.rotation.x*.79,-weight*.088,-roll*.83);
   inverse.copy(hips.quaternion).multiply(chest.quaternion).invert();
   for (let i=0;i<2;i++) {
     const s = i*2-1;
-    if (i === main || offHand) {
+    const holding = i === main || offHand;
+    const relaxed = rig.spread && !holding ? rest : 0;
+    rig.elbows[i].rotation.x = relaxed * (rig.drop ?? 1.35);
+    if (holding) {
       const recoil = i === main || main === 0 ? .135*kick*kick : 0;
       arms[i].rotation.set(-pitch-recoil,0,s*.038,'XYZ');
       arms[i].quaternion.premultiply(inverse);
     } else {
-      arms[i].rotation.set(.49+weight*s*.73,-s*.21+weight*.37,s*(.1+.23*drive+.48*rig.air+.82*rig.slide),'ZXY');
+      const drop = -relaxed*(rig.drop === 0 ? -.78 : .39);
+      arms[i].rotation.set(.49+drop+weight*s*.73,-s*.21+weight*.37,s*(.1+.085*relaxed+.23*drive+.48*rig.air+.82*rig.slide),'ZXY');
     }
   }
   hips.updateMatrixWorld(true);

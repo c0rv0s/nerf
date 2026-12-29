@@ -119,6 +119,7 @@ function quantizePlayer(p) {
   return {
     id: p.id,
     name: p.name,
+    design: p.design,
     human: !!p.human,
     team: p.team,
     color: p.color,
@@ -161,6 +162,7 @@ function packPlayerFull(p) {
   const out = {
     id: p.id,
     n: p.name,
+    ds: p.design,
     tm: p.team,
     c: p.color,
     p: packVec3(p.pos, 100),
@@ -203,6 +205,7 @@ function unpackPlayerFull(cp) {
   return {
     id: cp.id,
     name: cp.n,
+    design: cp.ds,
     human: !!cp.h,
     team: cp.tm,
     color: cp.c,
@@ -245,6 +248,7 @@ function diffPlayer(base, cur) {
   const setIf = (key, a, b, packed) => {
     if (!sameShallow(a, b)) { d[key] = packed; changed = true; }
   };
+  setIf('ds', base.design, cur.design, cur.design ?? null);
   setIf('n', base.name, cur.name, cur.name);
   setIf('h', base.human, cur.human, cur.human ? 1 : 0);
   setIf('tm', base.team, cur.team, cur.team);
@@ -296,6 +300,7 @@ function applyPlayerDiff(base, d) {
     powerup: base.powerup ? { ...base.powerup } : null,
     grappleAnchor: base.grappleAnchor ? { ...base.grappleAnchor } : null,
   };
+  if ('ds' in d) out.design = d.ds;
   if ('n' in d) out.name = d.n;
   if ('h' in d) out.human = !!d.h;
   if ('tm' in d) out.team = d.tm;

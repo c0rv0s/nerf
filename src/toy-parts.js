@@ -4,11 +4,21 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 const up = v(0, 1, 0);
 
+// A batch needs a consistent index format. Preserve shared vertices on
+// molded parts and add a sequential index only to flat triangle lists.
+export function indexedShape(g) {
+  if (g.index) return g;
+  const count = g.attributes.position.count;
+  const indices = count < 65535 ? new Uint16Array(count) : new Uint32Array(count);
+  for (let i=0; i<count; i++) indices[i] = i;
+  return g.setIndex(new THREE.BufferAttribute(indices, 1));
+}
+
 // Bake the paint into the vertices so all molded details share a draw.
 export class Parts {
   shapes = [];
   paint(geo, color, x, y, z) {
-    const g = geo.index ? geo.toNonIndexed() : geo;
+    const g = geo.index ? new THREE.BufferGeometry().copy(geo) : indexedShape(geo);
     g.translate(x, y, z);
     const rgb = new THREE.Color(color);
     const colors = new Float32Array(g.attributes.position.count * 3);
@@ -31,6 +41,20 @@ export class Parts {
     geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(up, dir.normalize()));
     const center = a.lerp(b, .5);
     this.paint(geo, color, center.x, center.y, center.z);
+  }
+  // Paint is in vertex colors. Each piece follows exactly one joint.
+  rigid(index) {
+    const g = this.geometry();
+    const ids = new Uint8Array(g.attributes.position.count*4);
+    const weights = new Uint8Array(ids.length);
+    for (let i=0; i<ids.length; i+=4) {
+      ids[i] = index;
+      weights[i] = 1;
+    }
+    g.deleteAttribute('uv');
+    g.setAttribute('skinIndex', new THREE.BufferAttribute(ids, 4));
+    g.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4));
+    return g;
   }
   geometry() {
     const merged = mergeGeometries(this.shapes, false);

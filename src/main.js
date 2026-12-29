@@ -1,3 +1,4 @@
+import { preferredSkater } from './skater-picker.js';
 import { matchPulse } from './match-pulse.js';
 import { playerShot } from './shot-origin.js';
 import { ride } from './horse-visual.js';
@@ -7,7 +8,7 @@ import { aimRound, FXPool } from './foam.js';
 import { motionVelocity } from './dash.js';
 import { catchGrind } from './grind.js';
 import { FrameBudget, RenderQueue, pixelRatio } from './frame-budget.js';
-import { createSkaterPass, poseRunner, setKitColor } from './runner.js';
+import { createSkaterPass, poseRunner, setKitColor, setRunnerDesign } from './runner.js';
 import { localLighting, releaseModels } from './render-resources.js';
 import { advanceJackpot, packJackpot, restoreJackpot, JACKPOT_BONUS } from './pinball.js';
 import * as THREE from 'three';
@@ -26,7 +27,7 @@ import {
 import { Player } from './player.js';
 import { VRControls } from './vr.js';
 import { boundedVRMuzzle } from './vr-input.js';
-import { Bot, BOT_NAMES, buildBotMesh, syncJetpackVisual } from './bots.js';
+import { Bot, buildBotMesh, syncJetpackVisual } from './bots.js';
 import {
   ProjectileSystem, WEAPONS, WEAPON_ORDER, buildBlaster,
   blasterSkin, applyBlasterSkin, updateBlasterSkins, nextLoadedWeaponAfter, applyProjectileBounce,
@@ -42,7 +43,7 @@ import { multiplayer } from './multiplayer.js';
 import { createJetpack } from './jetpack.js';
 import { unlockSecretMap } from './secret-maps.js';
 import { byId, setStyle, setText } from './dom.js';
-import { mapPlayerLimit, DEFAULT_MATCH_TIME as MATCH_TIME } from './map-rules.js';
+import { shuffledRoster, mapPlayerLimit, DEFAULT_MATCH_TIME as MATCH_TIME } from './map-rules.js';
 import { HORSE_HEIGHT_DELTA } from './mount.js';
 import {
   damageMultiplierForPowerup, longShotAwardForDistance, resolveShieldedDamage,
@@ -897,7 +898,7 @@ function syncRecursivePlayerAvatar(player) {
   let state = player._recursiveAvatarState;
   if (!state) {
     const color = colorHex(player);
-    const { group, jetpack } = buildBotMesh(color, player.world.mounted);
+    const { group, jetpack } = buildBotMesh(color, player.world.mounted, player.design);
     group.name = 'infinite-bloom-local-player-source';
     state = {
       root: group,
@@ -1526,6 +1527,7 @@ async function startAtrium(existingLoadingToken = null) {
   setStyle(document.getElementById('scores'), 'display', 'none');
   setText(document.getElementById('catchtitle'), 'Click to play');
   setStyle(clickcatch, 'display', gameplayOverlayDisplay());
+  byId('skaterButton').hidden = false;
   clickcatch.classList.toggle('arrival', G.paused);
   hud.msgTimer = 0;
   setStyle(hud.els.msg, 'opacity', '0');
@@ -1673,6 +1675,9 @@ async function startMatchProgressively(mapDef, mode, loadingToken, network = nul
 
   const characters = [player];
   // Direct peers and relay spectators must see the same slots.
+  player.preferred = preferredSkater();
+  const roster = shuffledRoster(player.preferred);
+  player.design = roster.pop();
   const playerCount = network ? mapPlayerLimit(mapDef) : mapPlayerLimit(mapDef, world.playerCount);
   if (network) {
     const slot = multiplayerSlotById();
@@ -1690,7 +1695,7 @@ async function startMatchProgressively(mapDef, mode, loadingToken, network = nul
     let ni = 0;
     for (const team of ['blue', 'red']) {
       for (let i = 0; i < teams[team]; i++) {
-        const bot = new Bot(scene, world, team, BOT_NAMES[ni++ % BOT_NAMES.length],
+        const bot = new Bot(scene, world, team, roster[ni++],
           team === 'blue' ? 0x2e7fd8 : 0xd83a3a);
         bot.color = team === 'blue' ? '#5cb3ff' : '#ff5c5c';
         addTeamMarker(bot, player.team);
@@ -1700,7 +1705,7 @@ async function startMatchProgressively(mapDef, mode, loadingToken, network = nul
   } else if (!guest) {
     for (let i = 0; i < playerCount - 1; i++) {
       const color = FFA_COLORS[i % FFA_COLORS.length];
-      const bot = new Bot(scene, world, 'ffa-' + i, BOT_NAMES[i % BOT_NAMES.length],
+      const bot = new Bot(scene, world, 'ffa-' + i, roster[i],
         parseInt(color.slice(1), 16));
       bot.color = color;
       characters.push(bot);
@@ -1788,6 +1793,7 @@ async function startMatchProgressively(mapDef, mode, loadingToken, network = nul
 
   G = {
     atrium: false, mapDef, mode, scene, world, player, characters, projectiles, pickups, fxPool,
+    roster: [...roster,player.design],
     scores: { blue: 0, red: 0 },
     timeLeft: world.matchTime || MATCH_TIME,
     respawnTimers: new Map(),
@@ -1950,8 +1956,12 @@ function applyHostHandoffSnapshot(snap) {
     const ch = byId.get(state.id);
     if (!ch || !state.pos) continue;
     ch.name = state.name || ch.name;
+    ch.design = state.design || (state.human ? ch.design : ch.name);
     ch.color = state.color || ch.color;
-    if (ch.mesh?.runner) setKitColor(ch.mesh, colorHex(ch));
+    if (ch.mesh?.runner) {
+      setRunnerDesign(ch.mesh, ch.design);
+      setKitColor(ch.mesh, colorHex(ch));
+    }
     ch.team = state.team || ch.team;
     ch.pos.set(state.pos.x, state.pos.y, state.pos.z);
     ch.vel?.set(state.vel?.x || 0, state.vel?.y || 0, state.vel?.z || 0);
@@ -2024,9 +2034,21 @@ function ensureHostRemoteHuman(slot) {
   const bot = G.characters.find(ch => !ch.isPlayer && !ch.remoteHuman && (G.mode !== 'tdm' || ch.team === team)) ||
     G.characters.find(ch => !ch.isPlayer && !ch.remoteHuman);
   if (bot) removeCharacter(bot);
+  const design = slot.preferred || bot?.design || availableDesign();
+  const conflict = G.characters.find(ch => !ch.preferred && ch.design === design);
+  if (conflict) {
+    conflict.design = availableDesign();
+    const model = conflict.isPlayer ? conflict.recursiveRenderSource : conflict.mesh;
+    if (model?.runner) setRunnerDesign(model, conflict.design);
+    if (!conflict.isPlayer && !conflict.remoteHuman) {
+      conflict.name = conflict.design;
+      setNameTag(conflict, conflict.name, conflict.color);
+    }
+  }
   const remote = new Bot(G.scene, G.world, team, slot.name || 'Player',
-    parseInt(String(color).replace('#', ''), 16) || 0xffffff);
+    parseInt(String(color).replace('#', ''), 16) || 0xffffff, design);
   remote.id = slot.id;
+  remote.preferred = slot.preferred;
   remote.remoteHuman = true;
   remote.human = true;
   remote.team = team;
@@ -2059,6 +2081,10 @@ function removeCharacter(ch) {
   G.respawnTimers.delete(ch);
 }
 
+function availableDesign() {
+  return G.roster.find(name => !G.characters.some(ch => ch.design === name));
+}
+
 function addReplacementBot() {
   if (!G?.multiplayerHost) return;
   const playerLimit = mapPlayerLimit(G.mapDef);
@@ -2074,7 +2100,7 @@ function addReplacementBot() {
     team = blue <= red ? 'blue' : 'red';
     color = multiplayerColorForTeam(team);
   }
-  const bot = new Bot(G.scene, G.world, team, BOT_NAMES[i % BOT_NAMES.length],
+  const bot = new Bot(G.scene, G.world, team, availableDesign(),
     parseInt(color.slice(1), 16));
   bot.id = `bot-${i}`;
   bot.color = color;
@@ -2351,13 +2377,14 @@ function ensureRemoteSlot(state) {
   if (remote) return remote;
   const { group, jetpack, horse, horseLegs } = buildBotMesh(
     parseInt(String(state.color || '#ffffff').replace('#', ''), 16),
-    G.world.mounted,
+    G.world.mounted, state.design || state.name,
   );
   group.visible = false;
   G.scene.add(group);
   remote = {
     id: state.id,
     name: state.name,
+    design: state.design || state.name,
     color: state.color,
     isPlayer: false,
     human: state.human,
@@ -2424,6 +2451,10 @@ function applyMultiplayerSnapshot(snap) {
         G.mpSyncedSelf = true;
       }
       G.player.name = state.name;
+      if (state.design && G.player.design !== state.design) {
+        G.player.design = state.design;
+        if (G.player.recursiveRenderSource) setRunnerDesign(G.player.recursiveRenderSource, state.design);
+      }
       G.player.color = state.color || G.player.color;
       G.player.team = state.team || G.player.team;
       const previousScore = G.player.score || 0;
@@ -2483,6 +2514,9 @@ function applyMultiplayerSnapshot(snap) {
       continue;
     }
     const remote = ensureRemoteSlot(state);
+    const design = state.design || state.name;
+    if (remote.design !== design) setRunnerDesign(remote.mesh, design);
+    remote.design = design;
     remote.name = state.name;
     if (state.color !== remote.color) {
       remote.color = state.color;
@@ -3446,6 +3480,7 @@ function populateVictoryWinners(presentation, ranked, resetPose = true) {
     slot.name.visible = !!ch;
     if (!ch) return;
     const color = colorHex(ch);
+    setRunnerDesign(slot.group, ch.design);
     setKitColor(slot.group, color);
     syncJetpackVisual(ch, 0, slot.jetpack);
     const weaponId = slot.weapons.has(ch.weapon) ? ch.weapon : 'blaster';
@@ -4713,6 +4748,7 @@ pausePrefs.addEventListener('click', event => {
 });
 
 function updatePauseMenuExtras(showPause, multiplayerMatch = !!(G?.multiplayer || G?.multiplayerHost)) {
+  byId('skaterButton').hidden = showPause;
   setStyle(quitBtn, 'display', showPause ? '' : 'none');
   showPauseSettings(false);
   inviteBtn.hidden = !showPause || !multiplayer.room;
@@ -6733,6 +6769,7 @@ function serializeCharacter(ch, i) {
     : new THREE.Vector3(0,0,-1);
   return {
     id: ch.id || (ch.isPlayer ? multiplayer.slotId : `bot-${i}`),
+    design: ch.design,
     name: ch.isPlayer ? (multiplayer.name || ch.name || 'YOU') : ch.name,
     human: !!(ch.isPlayer || ch.remoteHuman),
     team: ch.team || ch.id || `bot-${i}`,

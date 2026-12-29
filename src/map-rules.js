@@ -116,3 +116,18 @@ export const LOBBY_MAPS = [
   { id: 'solar', name: 'SOLAR FLARE', secret: true, bounds: 110, spawns: [[-8, 0.1, -8], [-8, 0.1, 1], [-11, 7.4, 8], [33, 0.1, 20], [33, 0.1, 31], [51, 7.4, 6], [0, 0.1, 5], [5, 7.4, -8], [78, 7.5, 8]] },
   { id: 'olympus', name: 'OLYMPUS MONS', secret: true, bounds: 430, spawns: [[-18, 60.6, 32], [18, 60.6, 32], [-52, 60.6, 38], [52, 60.6, 38], [-44, 60.6, -14], [44, 60.6, -14], [-15, 60.6, -52], [15, 60.6, -52], [-44, 74.6, 20], [44, 74.6, 20], [-20, 90.6, 26], [20, 90.6, 26]] },
 ];
+
+export const BOT_NAMES = [
+  'Whiplash', 'Tornado', 'Cyclone', 'Vortex', 'Blitz', 'Comet', 'Turbo', 'Zapper',
+  'Meteor', 'Riptide', 'Nova', 'Quake', 'Phantom', 'Rocket', 'Tempest', 'Ember',
+];
+
+export function shuffledRoster(preferred, random = Math.random) {
+  const names = BOT_NAMES.slice();
+  for (let i = names.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [names[i], names[j]] = [names[j], names[i]];
+  }
+  if (names.includes(preferred)) names.push(...names.splice(names.indexOf(preferred), 1));
+  return names;
+}

@@ -1,3 +1,4 @@
+import { bindSkaterPicker, preferredSkater } from './skater-picker.js';
 import { motionVelocity } from './dash.js';
 import { boundedVRMuzzle } from './vr-input.js';
 import { sfx } from './audio.js';
@@ -121,7 +122,7 @@ class MultiplayerClient extends EventTarget {
   }
 
   _hello() {
-    const hello = { type: 'hello', compact: 1, name: this.name, resumeToken: this.resumeToken };
+    const hello = { type: 'hello', compact: 1, preferred: preferredSkater(), name: this.name, resumeToken: this.resumeToken };
     if (this.room) hello.room = this.room;
     else if (this.reconnecting && this.reconnectLobbyId) hello.lobbyId = this.reconnectLobbyId;
     else if (this.createRoom) hello.createRoom = true;
@@ -1125,10 +1126,12 @@ class MultiplayerClient extends EventTarget {
         <input id="mpName" maxlength="18" autocomplete="nickname" aria-label="Your name" placeholder="Your name">
         <input id="mpCode" maxlength="12" autocapitalize="characters" autocomplete="off"
           spellcheck="false" aria-label="Room code" placeholder="Room code (optional)">
+        <button class="mp-button" type="button" data-skater-picker aria-haspopup="dialog"></button>
         <button class="mp-primary" id="mpJoin" type="submit">Find match</button>
         <button class="mp-button" id="mpHost" type="button">Create private room</button>
       </form>
     `;
+    bindSkaterPicker(this.body.querySelector('[data-skater-picker]'));
     this.nameInput = this.body.querySelector('#mpName');
     this.nameInput.value = this.name;
     this.roomInput = this.body.querySelector('#mpCode');

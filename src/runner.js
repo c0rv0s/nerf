@@ -1,160 +1,16 @@
+export { buildRunner, setKitColor, setRunnerDesign } from './skater-model.js';
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createSkaterRig, poseSkater, WHEEL_CENTERS, WHEEL_RADIUS } from './skating.js';
+import { poseSkater } from './skating.js';
 import { createGrindPass } from './grind-visual.js';
 import { Parts } from './toy-parts.js';
 import { keepResource } from './render-resources.js';
 import { WEAPONS, applyBlasterSkin, blasterSkin, buildBlaster, buildGrappleLauncher, updateWeaponWarmupVisual } from './weapons.js';
 import { updateGrappleVisual } from './grapple.js';
-import { HORSE_HEIGHT_DELTA } from './mount.js';
 import { inRampFootprint, rampSurfaceY } from './engine.js';
 
-const ink = 0x10122b, pad = 0x303450, cream = 0xfffaf1, mango = 0xffb50b;
-const citrus = 0xff4c11, aqua = 0x22fcfc, royal = 0x283eb4;
-const identities = new THREE.Matrix4();
+const ink = 0x10122b, cream = 0xfffaf1;
 const local = new THREE.Vector3(), inverse = new THREE.Quaternion();
-let geometry, bandGeometry;
-
-// One kit draw and one trim draw, including the rolling wheels.
-function kitGeometry() {
-  const team = new Parts(), detail = new Parts();
-  const batches = [[], []];
-  function bind(index) {
-    for (const [i, parts] of [team, detail].entries()) {
-      if (!parts.shapes.length) continue;
-      const g = parts.geometry(), count = g.attributes.position.count;
-      const ids = new Uint16Array(count * 4), weights = new Float32Array(count * 4);
-      for (let j = 0; j < ids.length; j += 4) {
-        ids[j] = index;
-        weights[j] = 1;
-      }
-      g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(ids, 4));
-      g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4));
-      batches[i].push(g);
-    }
-  }
-  function badge(x, y, z, size, sign) {
-    const shape = new THREE.Shape();
-    const path = [[.1,.52],[-.43,-.08],[-.05,-.08],[-.22,-.55],[.44,.12],[.06,.12],[.32,.52]];
-    for (const [i, [px, py]] of path.entries()) shape[i ? 'lineTo' : 'moveTo'](px * size, py * size);
-    const logo = new THREE.ShapeGeometry(shape);
-    if (sign < 0) logo.rotateY(Math.PI);
-    detail.paint(logo, mango, x, y, z);
-  }
-  detail.oval(ink, 0,.836,0, .237,.144,.16);
-  detail.link(pad, [0,.895,0], [0,.977,0], .221,.211,12);
-  detail.box(mango, 0,.935,.21, .105,.07,.028);
-  bind(0);
-  // Racing jersey, kidney guard, shoulder cups and raised neck.
-  team.paint(new THREE.CylinderGeometry(.275,.2,.354,12).scale(1,1,.69), cream, 0,1.145,0);
-  team.oval(cream, 0,1.282,0, .276,.109,.19,12);
-  detail.link(ink, [0,1.31,0], [0,1.45,0], .15,.12,10);
-  detail.link(cream,[0,1.331,0], [0,1.379,0], .16,.152,10);
-  for (const sign of [-1,1]) {
-    detail.box(ink, 0,1.173,sign*.173, .224,.201,.034,-sign*.125);
-    badge(0,1.173,.198*sign,.185,sign);
-    for (const side of [-1,1]) {
-      detail.box(cream, side*.155,1.201,sign*.136,.044,.294,.047,-sign*.12,-side*.21);
-      detail.box(mango, side*.171,1.197,sign*.128,.023,.298,.044,-sign*.12,-side*.21);
-    }
-  }
-  bind(1);
-  // Full-face shell with a smoked, curved wraparound lens.
-  detail.oval(ink, 0,1.543,.015, .206,.204,.206,14);
-  team.oval(cream, 0,1.644,-.006, .232,.205,.232,16);
-  detail.oval(cream, 0,1.641,-.004, .063,.213,.239);
-  detail.oval(mango, 0,1.644,-.004, .034,.214,.241);
-  const lens = (color,y,rx,ry,rz,start,span,extent=1.18) => {
-    const shell = new THREE.SphereGeometry(1,16,5,Math.PI/2-extent,extent*2,start,span);
-    detail.paint(shell.scale(rx,ry,rz),color,0,y,.025);
-  };
-  lens(ink,1.571,.245,.218,.236,1.02,1.025);
-  lens(mango,1.571,.25,.221,.242,1.087,.885,1.115);
-  lens(0x131437,1.571,.255,.227,.245,1.151,.758,1.047);
-  lens(0x164689,1.571,.257,.228,.249,1.17,.268,1.01);
-  lens(aqua,1.571,.258,.229,.25,1.181,.079,.999);
-  for (const side of [-1,1]) {
-    detail.box(cream, .109*side,1.605,.248,.028,.061,.014,0,-.37);
-    detail.oval(ink,.12*side,1.788,.085,.022,.007,.032,8);
-    detail.link(ink,[.172*side,1.534,0],[.233*side,1.534,0],.107,.092,12);
-    detail.link(mango,[.23*side,1.534,0],[.247*side,1.534,0],.073,.06,10);
-    detail.link(ink,[.24*side,1.534,0],[.256*side,1.534,0],.043,.044,10);
-  }
-  team.oval(cream,0,1.424,.119,.17,.063,.11);
-  for (const x of [-.052,0,.052]) detail.box(ink,x,1.424,.228,.022,.039,.018,-.26);
-  bind(2);
-  for (const [i, s] of [-1, 1].entries()) {
-    const x = s*.146;
-    detail.link(ink, [x,.82,0], [x,.45,.013], .125,.091);
-    team.link(cream, [x,.814,0], [x,.643,.007], .131,.121);
-    detail.link(cream, [x,.679,0], [x,.648,.007], .131,.13);
-    detail.link(mango, [x,.647,.007], [x,.622,.008], .123,.121);
-    bind(3+i*2);
-    detail.link(pad,[x,.473,.01],[x,.18,0],.094,.072);
-    detail.oval(ink,x,.45,.056,.119,.138,.106);
-    detail.oval(cream,x,.45,.105,.1,.107,.065);
-    detail.box(pad,x,.452,.171,.091,.03,.008);
-    team.link(cream,[x,.356,.009],[x,.201,.002],.098,.08);
-    bind(4+i*2);
-    // High-cuff inline boot, exposed frame and three urethane wheels.
-    detail.oval(royal,x,.175,.05,.108,.092,.177);
-    detail.box(ink,x,.149,-.039,.192,.121,.153);
-    detail.box(cream,x,.133,.049,.192,.038,.349);
-    detail.box(mango,x,.181,-.114,.15,.03,.012);
-    detail.box(ink,x,.104,.045,.064,.033,.313);
-    for (let n=0;n<3;n++) detail.box(mango,x,.237-n*.016,.104+n*.033,.138,.019,.022,-.34);
-    bind(9+i);
-    const r = WHEEL_RADIUS;
-    for (const [n,z] of WHEEL_CENTERS.entries()) {
-      detail.link(citrus,[x-.036,r,z],[x+.036,r,z],r,r,12);
-      detail.link(ink,[x-.04,r,z],[x+.04,r,z],.032,.032,10);
-      detail.link(mango,[x-.044,r,z],[x+.044,r,z],.014,.014);
-      detail.box(mango,x,r+.041,z,.074,.015,.016);
-      bind(11+i*3+n);
-    }
-    const a = s*.303;
-    detail.link(pad,[s*.265,1.268,0],[s*.391,.975,.01],.098,.083);
-    team.oval(cream,a,1.266,.013,.143,.13,.153);
-    detail.link(cream,[s*.324,1.188,0],[s*.345,1.148,0],.127,.119);
-    detail.link(mango,[s*.34,1.153,0],[s*.35,1.128,0],.118,.115);
-    detail.oval(ink,s*.39,.988,.012,.108,.109,.098);
-    detail.link(pad,[s*.39,.988,.013],[a,1.103,.318],.088,.068);
-    team.link(cream,[s*.37,1.011,.076],[s*.333,1.072,.23],.107,.086);
-    detail.link(mango,[s*.341,1.06,.212],[s*.327,1.076,.241],.096,.096);
-    detail.oval(ink,a,1.105,.314,.091,.092,.111);
-    for (let n=0;n<3;n++) detail.box(pad,a,1.067+n*.032,.413,.09,.023,.022);
-    bind(7+i);
-  }
-  return keepResource(mergeGeometries(batches.map(parts=>mergeGeometries(parts)),true));
-}
-
-export function setKitColor(group, color) {
-  const paint = group.runner.body.material[0];
-  paint.color.setHex(color).offsetHSL(0,.1,-.065);
-  paint.emissive.copy(paint.color);
-}
-
-export function buildRunner(color, mounted) {
-  const group = new THREE.Group();
-  const rig = createSkaterRig(mounted);
-  geometry ||= kitGeometry();
-  const body = new THREE.SkinnedMesh(geometry, [
-    new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.37, emissiveIntensity:.22 }),
-    new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.49, envMapIntensity:.62 }),
-  ]);
-  // Detached bones also drive the player's copies in Infinite Bloom.
-  body.bindMode = THREE.DetachedBindMode;
-  body.bind(new THREE.Skeleton(rig.bones), identities);
-  body.boundingSphere = new THREE.Sphere(new THREE.Vector3(0,.92,0),1.17);
-  body.castShadow = body.receiveShadow = true;
-  body.name = 'Arena skater';
-  body.position.y = mounted ? .95 + HORSE_HEIGHT_DELTA : 0;
-  group.add(body);
-  rig.body = body;
-  group.runner = rig;
-  setKitColor(group, color);
-  return group;
-}
+let bandGeometry;
 
 // Run after pickups and snapshots so every observer sees the same loadout.
 function equipRunner(ch) {
@@ -243,7 +99,7 @@ export function poseRunner(ch, dt, group = ch.mesh, gun = ch._gun, offHand = ch.
   // The runner faces local +Z. Its right hand is at -X.
   const main = ch.grapple ? 1 : 0;
   poseSkater(rig, dt, group.quaternion, ch.snapshotVel || ch.vel, ch.grounded, pitch,
-    main, !!offHand, kick, !!(ch.grind || ch.grinding));
+    gun ? main : -1, !!offHand, kick, !!(ch.grind || ch.grinding));
   fitHelmetBand(group, rig, ch.powerup?.kind);
   grip(gun, arms[main], body.position.y);
   grip(offHand, arms[1-main], body.position.y);
