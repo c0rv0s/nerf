@@ -2,23 +2,60 @@
 // ellipsoids, exact closed triangle meshes, finite hollow-cylinder shells, and
 // walkable ramps (heightfield strips).
 import * as THREE from 'three';
-import { rayTriangleCandidates } from './triangle-ray-grid.js';
+import { rayTriangleCandidates, triangleCell } from './triangle-ray-grid.js';
 import { catchGrind, moveGrind } from './grind.js';
 
 export const rand = (a, b) => a + Math.random() * (b - a);
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
-// Most gameplay collision queries only need the handful of solids around a
-// character or projectile.  Maps can contain hundreds of colliders, though,
-// and both projectiles and bot line-of-sight ask this question many times per
-// frame.  Index static colliders by X/Z cell once at map load; moving solids
-// (doors and trains) stay in a tiny always-checked list so they cannot go stale
-// as they move between cells.
+// Fine cells include a margin for common projectile and visibility queries.
+// Capsule resolution keeps the original, order-sensitive 16 m grid.
+const PROBE_SIZE = 4;
+const PROBE_MARGIN = .75;
+const probeKey = (x,z) => Math.floor(x / PROBE_SIZE) * 65536 + Math.floor(z / PROBE_SIZE);
+const probeGrid = () => ({cells:new Map(), fallback:[]});
+const probeAt = (grid,key) => grid.cells.get(key) || grid.fallback;
+
+function includeEverywhere({cells,fallback}, shape) {
+  fallback.push(shape);
+  for (const cell of cells.values()) cell.push(shape);
+}
+
+function indexProbe(grid, shape, minX, maxX, minZ, maxZ, pad = PROBE_MARGIN) {
+  const x0 = Math.floor((minX-pad)/PROBE_SIZE), x1 = Math.floor((maxX+pad)/PROBE_SIZE);
+  const z0 = Math.floor((minZ-pad)/PROBE_SIZE), z1 = Math.floor((maxZ+pad)/PROBE_SIZE);
+  // A single desert floor can span 160,000 cells. Share it with populated
+  // cells only, in collider order, and let the exact shape test reject misses.
+  if ((x1-x0+1)*(z1-z0+1) > 4096) return includeEverywhere(grid, shape);
+  const {cells,fallback} = grid;
+  for (let x=x0; x<=x1; x++) for (let z=z0; z<=z1; z++) {
+    const key = x*65536 + z;
+    const cell = cells.get(key);
+    if (cell) cell.push(shape);
+    else cells.set(key, fallback.length ? [...fallback, shape] : [shape]);
+  }
+}
+
+function indexRamps(ramps) {
+  const grid = probeGrid(), dynamic = [];
+  for (const r of ramps) {
+    if (r.dynamic) dynamic.push(r);
+    else if (r.oriented) {
+      const c = Math.abs(Math.cos(r.yaw || 0)), s = Math.abs(Math.sin(r.yaw || 0));
+      const x = c*r.length/2 + s*r.width/2, z = s*r.length/2 + c*r.width/2;
+      indexProbe(grid, r, r.centerX-x, r.centerX+x, r.centerZ-z, r.centerZ+z, 1.5*PROBE_MARGIN);
+    } else indexProbe(grid, r, r.minX, r.maxX, r.minZ, r.maxZ);
+  }
+  for (const ramp of dynamic) includeEverywhere(grid,ramp);
+  return grid;
+}
+
 export function buildCollisionIndex(world, cellSize = 16) {
-  const columns = new Map();
+  const columns = new Map(), probes = probeGrid();
   const dynamic = [];
   const add = (collider, minX, maxX, minZ, maxZ) => {
+    indexProbe(probes, collider, minX, maxX, minZ, maxZ);
     const fromX = Math.floor(minX / cellSize), toX = Math.floor(maxX / cellSize);
     const fromZ = Math.floor(minZ / cellSize), toZ = Math.floor(maxZ / cellSize);
     for (let x = fromX; x <= toX; x++) {
@@ -58,7 +95,14 @@ export function buildCollisionIndex(world, cellSize = 16) {
         collider.center.z - extentZ, collider.center.z + extentZ);
     }
   }
+  if (dynamic.length) {
+    for (const column of columns.values()) {
+      for (const cell of column.values()) cell.push(...dynamic);
+    }
+    for (const c of dynamic) includeEverywhere(probes,c);
+  }
   world.collisionIndex = {
+    probes, ramps:indexRamps(world.ramps || []), rampCount:world.ramps?.length || 0,
     cellSize,
     columns,
     dynamic,
@@ -67,36 +111,51 @@ export function buildCollisionIndex(world, cellSize = 16) {
   };
 }
 
+function collisionIndex(world) {
+  const index = world.collisionIndex;
+  if (index && index.colliderCount === (world.colliders?.length || 0) &&
+      index.rampCount === (world.ramps?.length || 0)) return index;
+  // Some maps add doors after the initial graph build.
+  buildCollisionIndex(world);
+  return world.collisionIndex;
+}
+
+export function nearbySolids(world, x, z) {
+  return probeAt(collisionIndex(world).probes,probeKey(x,z));
+}
+
+export function nearbyRamps(world, x, z) {
+  return probeAt(collisionIndex(world).ramps,probeKey(x,z));
+}
+
 function nearbyColliders(world, p, radius = 0) {
-  let index = world.collisionIndex;
-  // Doors arm after the waypoint graph is built. Rebuild once when a map adds
-  // a collider outside the usual construction phase.
-  if (!index || index.colliderCount !== (world.colliders?.length || 0)) {
-    buildCollisionIndex(world);
-    index = world.collisionIndex;
-  }
-  const out = index.query;
-  out.length = 0;
-  const stamp = ++collisionQueryStamp;
+  const index = collisionIndex(world);
   const cellSize = index.cellSize;
   const fromX = Math.floor((p.x - radius) / cellSize);
   const toX = Math.floor((p.x + radius) / cellSize);
   const fromZ = Math.floor((p.z - radius) / cellSize);
   const toZ = Math.floor((p.z + radius) / cellSize);
-  const addOnce = (collider) => {
-    if (collider._collisionQueryStamp === stamp) return;
-    collider._collisionQueryStamp = stamp;
-    out.push(collider);
-  };
+  if (fromX === toX && fromZ === toZ) return index.columns.get(fromX)?.get(fromZ) || index.dynamic;
+  const out = index.query;
+  if (fromX === index.x0 && fromZ === index.z0 && toX === index.x1 && toZ === index.z1) return out;
+  index.x0 = fromX; index.z0 = fromZ; index.x1 = toX; index.z1 = toZ;
+  out.length = 0;
+  const stamp = ++collisionQueryStamp;
   for (let x = fromX; x <= toX; x++) {
     const column = index.columns.get(x);
     if (!column) continue;
     for (let z = fromZ; z <= toZ; z++) {
       const cell = column.get(z);
-      if (cell) for (const collider of cell) addOnce(collider);
+      if (!cell) continue;
+      for (let i=0; i<cell.length-index.dynamic.length; i++) {
+        const c = cell[i];
+        if (c._collisionQueryStamp === stamp) continue;
+        c._collisionQueryStamp = stamp;
+        out.push(c);
+      }
     }
   }
-  for (const collider of index.dynamic) addOnce(collider);
+  for (const c of index.dynamic) out.push(c);
   return out;
 }
 
@@ -124,15 +183,15 @@ let triangleQueryStamp = 0;
 
 function nearbyTriangleEntries(collider, x, z, radius = 0) {
   if (!collider.triangleCells || !collider.triangleCellSize) return collider.triangles;
-  const out = collider._triangleQuery ||= [];
-  out.length = 0;
-  const stamp = ++triangleQueryStamp;
   const size = collider.triangleCellSize;
   const minX = Math.floor((x - radius) / size), maxX = Math.floor((x + radius) / size);
   const minZ = Math.floor((z - radius) / size), maxZ = Math.floor((z + radius) / size);
+  if (minX === maxX && minZ === maxZ) return triangleCell(collider,minX,minZ);
+  const out = collider._triangleQuery ||= [];
+  out.length = 0;
+  const stamp = ++triangleQueryStamp;
   for (let ix = minX; ix <= maxX; ix++) for (let iz = minZ; iz <= maxZ; iz++) {
-    const cell = collider.triangleCells.get(`${ix},${iz}`);
-    if (!cell) continue;
+    const cell = triangleCell(collider,ix,iz);
     for (const entry of cell) {
       if (entry._triangleQueryStamp === stamp) continue;
       entry._triangleQueryStamp = stamp;
@@ -161,6 +220,49 @@ function closestTriangleMeshPoint(pos, collider, target = _meshClosest, radius =
   return { distanceSq: bestDistanceSq, triangle: bestTriangle };
 }
 
+// Along the fixed parity ray (z - x*dz/dx, y - x*dy/dx) is constant.
+// Project each triangle once so the entire ray needs just one cell.
+const slopeZ = _meshInsideDirection.z / _meshInsideDirection.x;
+const slopeY = _meshInsideDirection.y / _meshInsideDirection.x;
+const parityCells = new WeakMap();
+const noFaces = [];
+function parityFaces(collider, p) {
+  if (collider.triangles.length <= 64) return collider.triangles;
+  const step = collider.triangleCellSize;
+  let cells = parityCells.get(collider);
+  if (collider.dynamic || !collider.triangleCells || !step || cells === null)
+    return rayTriangleCandidates(collider, p, _meshInsideDirection);
+  const size = Math.max(1, step * .5);
+  if (cells === undefined) {
+    // A cap exactly on the last grid line depends on the ray walk's exit rounding.
+    const {x,z} = collider.max;
+    if ((Number.isInteger(x/step) && collider.triangles.some(f=>f.box.min.x===x)) ||
+        (Number.isInteger(z/step) && collider.triangles.some(f=>f.box.min.z===z))) {
+      parityCells.set(collider, null);
+      return rayTriangleCandidates(collider, p, _meshInsideDirection);
+    }
+    cells = new Map();
+    for (const face of collider.triangles) {
+      const { a, b, c } = face.triangle;
+      const az = a.z-a.x*slopeZ, bz = b.z-b.x*slopeZ, cz = c.z-c.x*slopeZ;
+      const ay = a.y-a.x*slopeY, by = b.y-b.x*slopeY, cy = c.y-c.x*slopeY;
+      const z0 = Math.floor((Math.min(az,bz,cz)-1e-7)/size);
+      const z1 = Math.floor((Math.max(az,bz,cz)+1e-7)/size);
+      const y0 = Math.floor((Math.min(ay,by,cy)-1e-7)/size);
+      const y1 = Math.floor((Math.max(ay,by,cy)+1e-7)/size);
+      for (let z=z0; z<=z1; z++) for (let y=y0; y<=y1; y++) {
+        const key = z*65536+y;
+        const cell = cells.get(key);
+        if (cell) cell.push(face);
+        else cells.set(key,[face]);
+      }
+    }
+    parityCells.set(collider, cells);
+  }
+  const key = Math.floor((p.z-p.x*slopeZ)/size)*65536 + Math.floor((p.y-p.x*slopeY)/size);
+  return cells.get(key) || noFaces;
+}
+
 // A nearest-face normal is not a valid inside/outside test for a closed mesh.
 // Near a broad sloped roof, for example, a player several meters below the
 // surface can still sit behind that face's plane and be misclassified as
@@ -171,9 +273,7 @@ function pointInsideTriangleMesh(pos, collider) {
   _meshInsideRay.set(pos, _meshInsideDirection);
   _meshInsideHits.length = 0;
   // Keep the same parity ray, including for open heightfields.
-  const faces = collider.triangles.length > 64
-    ? rayTriangleCandidates(collider, pos, _meshInsideDirection)
-    : collider.triangles;
+  const faces = parityFaces(collider,pos);
   for (const entry of faces) {
     if (entry.box.max.y < pos.y || entry.box.max.x < pos.x || entry.box.max.z < pos.z) continue;
     const hit = _meshInsideRay.intersectTriangle(
@@ -658,24 +758,22 @@ export function rampSurfaceY(r, x, z) {
 // Shared 2D hazard containment. Most zones are inexpensive rectangles; maps
 // that need a natural silhouette can provide an ordered `points: [[x,z], ...]`
 // polygon and gameplay will follow the visible outline exactly.
+function containsXZ(points,x,z) {
+  let inside = false;
+  for (let i=0, j=points.length-1; i<points.length; j=i++) {
+    const a = points[i], b = points[j];
+    if ((a[1]>z) !== (b[1]>z) && x < (b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0]) inside = !inside;
+  }
+  return inside;
+}
+
 export function pointInZoneXZ(zone, x, z) {
   if (x < zone.minX || x > zone.maxX || z < zone.minZ || z > zone.maxZ) return false;
   if (!zone.points?.length) {
     return x >= zone.minX && x <= zone.maxX && z >= zone.minZ && z <= zone.maxZ;
   }
-  const inPolygon = (points) => {
-    let inside = false;
-    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
-      const [xi, zi] = points[i];
-      const [xj, zj] = points[j];
-      const crosses = (zi > z) !== (zj > z) &&
-        x < ((xj - xi) * (z - zi)) / (zj - zi) + xi;
-      if (crosses) inside = !inside;
-    }
-    return inside;
-  };
-  if (!inPolygon(zone.points)) return false;
-  for (const hole of zone.holes || []) if (inPolygon(hole)) return false;
+  if (!containsXZ(zone.points, x, z)) return false;
+  if (zone.holes) for (const hole of zone.holes) if (containsXZ(hole, x, z)) return false;
   return true;
 }
 
@@ -739,6 +837,9 @@ function rampSupportY(r, x, z, pad = 0) {
 function resolveSphere(pos, radius, colliders, out) {
   for (const c of colliders) {
     if (c.type === 'box') {
+      if (pos.y < c.min.y-radius || pos.y > c.max.y+radius ||
+          pos.x < c.min.x-radius || pos.x > c.max.x+radius ||
+          pos.z < c.min.z-radius || pos.z > c.max.z+radius) continue;
       const cx = clamp(pos.x, c.min.x, c.max.x);
       const cy = clamp(pos.y, c.min.y, c.max.y);
       const cz = clamp(pos.z, c.min.z, c.max.z);
@@ -1229,7 +1330,11 @@ function pointHitsBox(p, radius, box, world) {
 // skipRamps: LOS checks ignore ramp slabs (they're thin; treating them as
 // 2.5m-thick blockers falsely severs waypoint links along slopes).
 export function pointHitsWorld(p, radius, world, skipRamps = false) {
-  for (const c of nearbyColliders(world, p, radius)) {
+  const index = collisionIndex(world);
+  const key = probeKey(p.x,p.z);
+  const solids = radius <= PROBE_MARGIN ? probeAt(index.probes,key)
+    : nearbyColliders(world, p, radius);
+  for (const c of solids) {
     if (c.type === 'box') {
       if (pointHitsBox(p, radius, c, world)) return true;
     } else if (c.type === 'sphere') {
@@ -1242,19 +1347,13 @@ export function pointHitsWorld(p, radius, world, skipRamps = false) {
       if (sphereHitsCylinderShell(p, radius, c)) return true;
     }
   }
-  // Unlike a normal thin ramp slab, a cliff marked solidToGround blocks shots,
-  // line of sight, and navigation throughout the rock beneath its top surface.
-  for (const ramp of world.ramps) {
-    if (!ramp.solidToGround || !inRampFootprint(ramp, p.x, p.z, radius)) continue;
-    const surf = rampSurfaceY(ramp, p.x, p.z);
-    if (p.y < surf + radius && p.y > (ramp.solidBottom ?? -0.5) - radius) return true;
-  }
-  if (!skipRamps) {
-    for (const ramp of world.ramps) {
-      if (inRampFootprint(ramp, p.x, p.z)) {
-        const surf = rampSurfaceY(ramp, p.x, p.z);
-        if (p.y < surf + 0.02 && p.y > surf - 0.5) return true;
-      }
+  const ramps = radius <= PROBE_MARGIN ? probeAt(index.ramps,key) : world.ramps;
+  for (const ramp of ramps) {
+    if (ramp.solidToGround && inRampFootprint(ramp,p.x,p.z,radius) &&
+        p.y < rampSurfaceY(ramp,p.x,p.z) + radius && p.y > (ramp.solidBottom ?? -.5) - radius) return true;
+    if (!skipRamps && inRampFootprint(ramp, p.x, p.z)) {
+      const surf = rampSurfaceY(ramp, p.x, p.z);
+      if (p.y < surf + .02 && p.y > surf - .5) return true;
     }
   }
   return false;
@@ -1427,9 +1526,38 @@ export function hasRouteClearance(a, b, world, radius = 0.35) {
   return true;
 }
 
-// Auto-link waypoints into a graph, then provide BFS paths.
+// Only graphs finalized by the map builder share route trees.
+const routeCache = new WeakMap();
+function waterCandidates(world) {
+  const wps = world.waypoints, candidates = [];
+  for (const zone of world.waterZones || []) {
+    if (zone.underwaterArena) continue;
+    for (let i=0; i<wps.length; i++) {
+      const {x,z} = wps[i].pos;
+      if (zone.dynamic || pointInZoneXZ(zone,x,z)) candidates.push({i,zone});
+    }
+  }
+  return candidates;
+}
+
+// Tides move both vertically and across the deck. Keep live footing checks
+// for platforms and cache only fixed river outlines.
+export function wetWaypoints(world, supported) {
+  const wps = world.waypoints;
+  const candidates = routeCache.get(wps)?.water || waterCandidates(world);
+  let wet = null;
+  for (const {i,zone} of candidates) {
+    const {x,y,z} = wps[i].pos;
+    if (y >= zone.surfaceY+.35 || y <= (zone.bottomY ?? zone.surfaceY-4)-.6) continue;
+    if (zone.dynamic && !pointInZoneXZ(zone,x,z)) continue;
+    if (!supported(x,z,zone.surfaceY,y)) (wet ||= new Uint8Array(wps.length))[i] = 1;
+  }
+  return wet;
+}
+
 export function buildWaypointGraph(world) {
   const wps = world.waypoints;
+  routeCache.set(wps, {open:[], dry:[], wet:null, water:waterCandidates(world)});
   const maxDist = world.waypointLinkDist ?? 15;
   const maxDy = world.waypointLinkDy ?? 3.5;
   const eye = new THREE.Vector3(), eye2 = new THREE.Vector3();
@@ -1467,27 +1595,58 @@ export function buildWaypointGraph(world) {
   }
 }
 
-export function findPath(world, fromIdx, toIdx) {
+// Traverse in authored link order, including one-way drops. A branch's
+// first visit is the same shortest path as a destination-specific BFS.
+export function waypointRoutes(world, from, blocked = null) {
   const wps = world.waypoints;
-  if (fromIdx === toIdx) return [toIdx];
-  const prev = new Array(wps.length).fill(-1);
-  const q = [fromIdx];
-  prev[fromIdx] = fromIdx;
-  while (q.length) {
-    const cur = q.shift();
+  const saved = wps.length <= 512 && routeCache.get(wps);
+  let cache = saved?.open;
+  if (saved && blocked) {
+    if (!saved.wet || saved.wet.length !== blocked.length ||
+        saved.wet.some((v,i)=>v!==blocked[i])) {
+      saved.wet = Array.from(blocked);
+      saved.dry = [];
+    }
+    cache = saved.dry;
+  }
+  if (cache?.[from]) return cache[from];
+  const Index = wps.length <= 32767 ? Int16Array : Int32Array;
+  const prev = new Index(wps.length).fill(-1);
+  const hops = new Index(wps.length).fill(-1);
+  const queue = new Index(wps.length);
+  let end = 0;
+  if (wps[from]) {
+    prev[from] = from;
+    hops[from] = 0;
+    queue[end++] = from;
+  }
+  for (let i = 0; i < end; i++) {
+    const cur = queue[i];
     for (const nb of wps[cur].links) {
-      if (prev[nb] !== -1) continue;
+      if (prev[nb] !== -1 || blocked?.[nb]) continue;
       prev[nb] = cur;
-      if (nb === toIdx) {
-        const path = [toIdx];
-        let c = toIdx;
-        while (c !== fromIdx) { c = prev[c]; path.unshift(c); }
-        return path;
-      }
-      q.push(nb);
+      hops[nb] = hops[cur] + 1;
+      queue[end++] = nb;
     }
   }
-  return null;
+  const routes = { prev, hops };
+  if (cache) cache[from] = routes;
+  return routes;
+}
+
+export function waypointPath({prev, hops}, to) {
+  if (!(hops[to] >= 0)) return null;
+  const path = new Array(hops[to] + 1);
+  for (let i = path.length - 1; i >= 0; i--) {
+    path[i] = to;
+    to = prev[to];
+  }
+  return path;
+}
+
+export function findPath(world, fromIdx, toIdx) {
+  if (fromIdx === toIdx) return [toIdx];
+  return waypointPath(waypointRoutes(world, fromIdx), toIdx);
 }
 
 export function nearestWaypoint(world, pos) {

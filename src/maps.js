@@ -14,7 +14,7 @@ import { buildCircuit } from './blast-circuit.js';
 import { dressBlastCourt, blastFinish, courtShadows, roofLiner } from './blast-league.js';
 import { orbitalArt, beltStarfield, beltSky, beltBasalt, surveyHull, keplerFittings, beltSpecimens } from './kepler-outpost.js';
 import { citySky, waterfront, citySurface, arcadeFront, palmFeather } from './neon-boulevard.js';
-import { solarRelay, hullPaint, photosphere, solarArc } from './solar-relay.js';
+import { solarRelay, hullPaint, photosphere, solarArc, windowRefraction } from './solar-relay.js';
 import { skyline, roofLinks } from './neon-routes.js';
 import { arenaGate, atriumEvening, atriumFinish, conservatoryTrim, plantAtriumBeds, fluteFountain } from './atrium-conservatory.js';
 import { rangeSky, rangeSurface, rangeStorefront, rangeScrub, rangeMesa, rangePillar, rangeArch } from './red-rock-art.js';
@@ -36,8 +36,9 @@ import { glowGrove, addGroveFlora, addGroveStars, lightMushroomGills, paintGrove
 // small world-space separation and a depth bias, and keep the build-time
 // coplanar audit clean. This is a map-wide invariant, not a per-map workaround.
 import * as THREE from 'three';
+import { batchBranches } from './scenery.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { rand, pointInZoneXZ, pointHitsWorld, triangleMeshSurfaceY, sphereHitsTriangleMesh } from './engine.js';
+import { rand, nearbySolids, pointInZoneXZ, pointHitsWorld, triangleMeshSurfaceY, sphereHitsTriangleMesh } from './engine.js';
 import { advanceNetworkClock } from './network-sync.js';
 import { shuffledToadPersonalities } from './toad-effects.js';
 import { artGeometry, artMaterial, artMesh, fishSwimMaterial, addUnderstoryArt, addAmbientCritter } from './map-art.js';
@@ -725,6 +726,7 @@ function addBox(scene, world, cx, cy, cz, w, h, d, color, opts = {}) {
   }
   Object.assign(matOpts, depthBiasFor(collide, visualBox.depthLane));
   if (!material && !separate && world._geoGroups) {
+    visualBox.occludes = collide && !geometryFactory && !matOpts.transparent && !matOpts.alphaTest && !matOpts.emissive;
     const g = geometryFactory ? geometryFactory(w,h,d) : new THREE.BoxGeometry(w, h, d);
     const [rx, ry] = matOpts.repeat || [1, 1];
     if (rx !== 1 || ry !== 1) {
@@ -961,20 +963,22 @@ function triangleMeshColliderFromMesh(mesh, debugName = 'triangle-mesh', preserv
     8,
   );
   const triangleCells = new Map();
+  const triangleMinZ = Math.floor(bounds.min.z / triangleCellSize);
+  const triangleStride = Math.floor(bounds.max.z / triangleCellSize) - triangleMinZ + 1;
   for (const entry of triangles) {
     const minX = Math.floor(entry.box.min.x / triangleCellSize);
     const maxX = Math.floor(entry.box.max.x / triangleCellSize);
     const minZ = Math.floor(entry.box.min.z / triangleCellSize);
     const maxZ = Math.floor(entry.box.max.z / triangleCellSize);
     for (let ix = minX; ix <= maxX; ix++) for (let iz = minZ; iz <= maxZ; iz++) {
-      const key = `${ix},${iz}`;
+      const key = ix * triangleStride + iz;
       let cell = triangleCells.get(key);
       if (!cell) triangleCells.set(key, cell = []);
       cell.push(entry);
     }
   }
   return {
-    type: 'triangleMesh', triangles, triangleCells, triangleCellSize,
+    type: 'triangleMesh', triangles, triangleCells, triangleCellSize, triangleStride, triangleMinZ,
     min: bounds.min.clone(), max: bounds.max.clone(), debugName,
   };
 }
@@ -14479,6 +14483,7 @@ function buildTidebreaker(scene) {
   floodMesh.renderOrder = 3;
   essential.add(floodMesh);
   const floodZone = {
+    dynamic: true,
     minX: -DECK_HALF_X, maxX: DECK_HALF_X, minZ: -DECK_HALF_Z, maxZ: DECK_HALF_Z,
     surfaceY: -4.8, bottomY: -2.4,
   };
@@ -16561,9 +16566,12 @@ function buildSolarFlare(scene) {
     starPos.set([p.x, p.y, p.z], i * 3);
   }
   starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-  scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({
+  const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
     color: 0xfff4dc, size: 1.35, sizeAttenuation: false, fog: false,
-  })));
+  }));
+  const windows = [];
+  windowRefraction(stars, windows);
+  scene.add(stars);
 
   const hot = 0xff7a18;
   const cool = 0x36d8ff;
@@ -16586,6 +16594,7 @@ function buildSolarFlare(scene) {
       }),
     );
     glass.position.set(wallX, baseY + (feature.bottom + feature.top) / 2, wallZ);
+    windows.push(glass);
     scene.add(glass);
     world.colliders.push({
       type: 'box',
@@ -17806,7 +17815,7 @@ function addMyceliumFairyToads(scene, world) {
     outNormal.set(0, 1, 0);
     // Follow the exact faceted hill collider used by players so the toads'
     // feet and shadows remain planted on the polygon that is actually drawn.
-    for (const collider of world.colliders) {
+    for (const collider of nearbySolids(world, x, z)) {
       if (collider.type === 'triangleMesh') {
         const candidateY = triangleMeshSurfaceY(collider, x, z, wallNormal);
         if (candidateY == null || candidateY <= surfaceY || candidateY > 9) continue;
@@ -18104,16 +18113,20 @@ function addBouncyMushroom(scene, world, x, baseY, z, stemHeight, radius, vy, co
   return { cap, pad, topY };
 }
 
-function addMyceliumBranch(scene, start, end, radius = 0.65) {
+function myceliumBranch(start, end, radius) {
   const delta = end.clone().sub(start);
-  const branch = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 0.72, radius, delta.length(), 8, 2),
-    mat(0x938cbd, { tex: 'mycelium-painted-bark', repeat: [1, Math.max(1, delta.length() / 6)], roughness: 0.96 }),
-  );
-  branch.quaternion.setFromUnitVectors(V(0, 1, 0), delta.clone().normalize());
-  branch.position.copy(start).add(end).multiplyScalar(0.5);
-  branch.castShadow = branch.receiveShadow = true;
-  scene.add(branch);
+  const length = delta.length();
+  const g = new THREE.CylinderGeometry(radius * .72, radius, length, 8, 2);
+  const uv = g.attributes.uv, scale = Math.fround(Math.max(1, length / 6));
+  for (let i=0; i<uv.count; i++) uv.setY(i,uv.getY(i)*scale);
+  const matrix = new THREE.Matrix4().compose(
+    start.clone().add(end).multiplyScalar(.5),
+    new THREE.Quaternion().setFromUnitVectors(V(0,1,0), delta.normalize()), V(1,1,1));
+  return { geometry:g, matrixWorld:matrix };
+}
+
+function branchPaint() {
+  return mat(0x938cbd, { tex:'mycelium-painted-bark', roughness:.96 });
 }
 
 // A branch route uses a broad, shallow bark plank as the visible bridge. Short
@@ -19041,7 +19054,12 @@ function addMyceliumLog(scene, world, x, z, width, depth) {
     0.85,
     z + (alongX ? 0 : length * 0.5),
   );
-  addMyceliumBranch(scene, start, end, 1.05);
+  const { geometry, matrixWorld } = myceliumBranch(start, end, 1.05);
+  const log = new THREE.Mesh(geometry, branchPaint());
+  log.matrixAutoUpdate = false;
+  log.matrix.copy(matrixWorld);
+  log.castShadow = log.receiveShadow = true;
+  scene.add(log);
   const halfWidth = width / 2;
   const halfDepth = depth / 2;
   world.colliders.push({
@@ -19099,6 +19117,7 @@ function addMyceliumTree(scene, world, x, baseY, z, deckHeights, seed = 1, optio
     );
   }
 
+  const branches = [];
   let previousDeckRoute = null;
   deckHeights.forEach((deckY, index) => {
     const oldDeckRadius = index ? 5.2 : 6.2;
@@ -19155,14 +19174,14 @@ function addMyceliumTree(scene, world, x, baseY, z, deckHeights, seed = 1, optio
     const branchY = deckY - 0.65;
     for (let arm = 0; arm < 4; arm++) {
       const angle = arm * Math.PI / 2 + seed * 0.29 + index * 0.42;
-      addMyceliumBranch(
-        scene,
+      branches.push(myceliumBranch(
         V(x, branchY - 1.8, z),
         V(x + Math.cos(angle) * 7.5, branchY, z + Math.sin(angle) * 7.5),
         0.72 - index * 0.08,
-      );
+      ));
     }
   });
+  batchBranches(scene, branches, branchPaint());
 
   const crown = new THREE.Group();
   crown.position.set(x, baseY + trunkHeight - 0.5, z);
@@ -19268,10 +19287,7 @@ function batchMyceliumShelves(scene, world) {
     group.updateMatrixWorld(true);
     group.traverse((o) => {
       if (!o.isMesh) return;
-      const source = o.geometry.index
-        ? o.geometry.toNonIndexed()
-        : o.geometry.clone();
-      source.applyMatrix4(o.matrixWorld);
+      const source = o.geometry.clone().applyMatrix4(o.matrixWorld);
       const materials = Array.isArray(o.material) ? o.material : [o.material];
       for (const part of source.groups.length
         ? source.groups
@@ -19291,18 +19307,16 @@ function batchMyceliumShelves(scene, world) {
             material.map?.uuid,
           ].join(":");
         if (!shared.has(key)) shared.set(key, material);
+        // Cylinder caps and sides have separate vertex ranges.
+        const index = source.index?.array.slice(part.start, part.start+part.count);
+        const start = index ? Math.min(...index) : part.start;
+        const end = index ? Math.max(...index)+1 : part.start+part.count;
         const geometry = new THREE.BufferGeometry();
-        for (const [name, a] of Object.entries(source.attributes))
-          geometry.setAttribute(
-            name,
-            new THREE.BufferAttribute(
-              a.array.slice(
-                part.start * a.itemSize,
-                (part.start + part.count) * a.itemSize,
-              ),
-              a.itemSize,
-            ),
-          );
+        if (index) geometry.setIndex(new THREE.BufferAttribute(index.map(i=>i-start), 1));
+        for (const [name,a] of Object.entries(source.attributes)) {
+          const data = a.array.slice(start*a.itemSize, end*a.itemSize);
+          geometry.setAttribute(name, new THREE.BufferAttribute(data, a.itemSize));
+        }
         batch.add(geometry, shared.get(key));
       }
       source.dispose();
@@ -19881,9 +19895,7 @@ function addReefFrondCluster(scene, world, x, y, z, seed, scale = 1, tilt = 0) {
   const root = new THREE.Group();
   root.position.set(x,y,z); root.rotation.set(0,seed*2.399,tilt);
   root.scale.setScalar(scale);
-  const indexed=artGeometry('kelp');
-  const geometry=indexed.toNonIndexed();
-  indexed.dispose();
+  const geometry=artGeometry('kelp');
   const growthMesh = new THREE.Mesh(geometry,reefGrowthMaterials[Math.abs(seed)%reefGrowthMaterials.length]);
   growthMesh.castShadow = false;
   root.add(growthMesh); scene.add(root);
@@ -20129,11 +20141,6 @@ function createReefFishGeometry(kind, colors) {
     parrot: [1.3, 0.62, 0.48], angel: [0.78, 1.22, 0.25],
   }[kind] || [1.2, 0.65, 0.4];
   const paint = (geometry, color) => {
-    if (geometry.index) {
-      const nonIndexed = geometry.toNonIndexed();
-      geometry.dispose();
-      geometry = nonIndexed;
-    }
     geometry.deleteAttribute('uv');
     const c = new THREE.Color(color);
     const values = new Float32Array(geometry.attributes.position.count * 3);
@@ -20151,6 +20158,7 @@ function createReefFishGeometry(kind, colors) {
   tailGeo.setAttribute('position', new THREE.Float32BufferAttribute([
     -0.78, 0, 0, -1.45, 0.7, 0, -1.45, -0.7, 0,
   ], 3));
+  tailGeo.setIndex([0,1,2]);
   tailGeo.computeVertexNormals();
   tailGeo.translate(-0.15, 0, 0);
   geometries.push(paint(tailGeo, colors[1] ?? colors[0]));

@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { WEAPONS, buildBlaster, buildGrappleLauncher } from './weapons.js';
-import { Parts } from './toy-parts.js';
+import { Parts, indexedShape } from './toy-parts.js';
 import { keepModel } from './render-resources.js';
 
 const RESPAWN = { weapon: 18, ammo: 14, health: 16, shield: 40, star: 45, gold: 60, silver: 50, speed: 45, djump: 45, jetpack: 60, grapple: 60, 'dual-blaster': 15 };
@@ -101,8 +101,8 @@ function pickupModel(def) {
       if (parts.length < 2) continue;
       const geometry = mergeGeometries(parts.map(part => {
         part.updateMatrix();
-        const g = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry;
-        return g.applyMatrix4(part.matrix);
+        const g = new THREE.BufferGeometry().copy(part.geometry);
+        return indexedShape(g).applyMatrix4(part.matrix);
       }), false);
       model.remove(...parts);
       model.add(new THREE.Mesh(geometry, material));

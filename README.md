@@ -205,6 +205,9 @@ NERF_TEST_DELAY_MS=70 node tools/verify-multiplayer.mjs
 NERF_TEST_ARENA=canopy node tools/verify-multiplayer.mjs
 NERF_TEST_ARENA=olympus node tools/verify-multiplayer.mjs
 node tools/measure-play.mjs pinball fortress
+NERF_TEST_COMBAT=1 NERF_TEST_SECONDS=60 node tools/measure-play.mjs canopy
+REFERENCE_URL=http://127.0.0.1:3001 node tools/measure-performance.mjs arena canopy
+REFERENCE_URL=http://127.0.0.1:3001 VIEWS=32 node tools/measure-performance.mjs solar mycelium
 NERF_SEEDS=227,941,3761 NERF_CAPTURE_DIR=/tmp/arena-runs node tools/arena-traffic.mjs arena reef
 ```
 
@@ -217,6 +220,13 @@ using `node tools/traffic-summary.mjs /tmp/before /tmp/after`.
 and connection state.
 The mouse benchmark measures browser event delivery and checks camera yaw
 while alive. It excludes physical mouse and display latency.
+
+`measure-performance.mjs` replays fixed inputs on High. With a second local
+server at `REFERENCE_URL`, it alternates build order and compares graphics
+settings and match snapshots. `frameMs` includes GPU drains every 16 frames.
+`simUs` measures simulation alone. Set `VIEWS` for a separate pixel comparison
+from spawns and waypoints. In `measure-play.mjs`, `NERF_TEST_COMBAT=1` drives
+movement, jumping and firing on High and counts live frame gaps over 50 ms.
 
 | Files | Purpose |
 |---|---|

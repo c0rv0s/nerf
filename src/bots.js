@@ -6,8 +6,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   moveCharacter, moveCharacterUp, cardinal, prismUp, cylinderShellSurfaceY, ellipsoidSurfaceY, hasLOS,
-  hasRouteClearance, findPath, nearestWaypoint, rand, pick, clamp, pointInZoneXZ,
-  inRampFootprint, rampSurfaceY, triangleMeshSurfaceY,
+  hasRouteClearance, findPath, waypointRoutes, waypointPath, wetWaypoints, nearestWaypoint, rand, pick, clamp, pointInZoneXZ,
+  inRampFootprint, rampSurfaceY, triangleMeshSurfaceY, nearbySolids, nearbyRamps,
 } from './engine.js';
 import { WEAPONS, WEAPON_ORDER } from './weapons.js';
 import { buildRunner } from './runner.js';
@@ -25,6 +25,7 @@ import {
 } from './grapple.js';
 
 const UPY = new THREE.Vector3(0,1,0);
+const _sightGoal = new THREE.Vector3();
 const _combatRouteProbe = new THREE.Vector3();
 const WEAPON_PICKUP_AMMO = Object.fromEntries(
   Object.entries(WEAPONS).map(([id, weapon]) => [id, weapon.pickupAmmo]),
@@ -123,6 +124,28 @@ export function buildBotMesh(color, mounted = false, name) {
   }
   g.add(jetpack);
   return { group: g, jetpack, horse, horseLegs };
+}
+
+// Stable best-K selection. Keep the graph's original order on distance ties.
+function nearestCandidates(wps, pos, limit, floorPenalty = null) {
+  const count = Math.min(limit, wps.length);
+  const ids = new Int32Array(count);
+  const scores = new Float64Array(count).fill(Infinity);
+  for (let i = 0; i < wps.length; i++) {
+    const p = wps[i].pos;
+    const d = floorPenalty === null ? p.distanceToSquared(pos)
+      : p.distanceTo(pos) + (floorPenalty && Math.abs(p.y-pos.y)>2.6 ? 60 : 0);
+    if (d >= scores[count-1]) continue;
+    let k = count-1;
+    while (k > 0 && scores[k-1] > d) {
+      scores[k] = scores[k-1];
+      ids[k] = ids[k-1];
+      k--;
+    }
+    scores[k] = d;
+    ids[k] = i;
+  }
+  return ids;
 }
 
 export class Bot {
@@ -341,18 +364,16 @@ export class Bot {
   reachableNearest() {
     const wps = this.world.waypoints;
     const swimming = this._waterZone()?.underwaterArena;
-    const ranked = wps.map((w, i) =>
-      [w.pos.distanceTo(this.pos) + (!swimming && Math.abs(w.pos.y - this.pos.y) > 2.6 ? 60 : 0), i])
-      .sort((a, b) => a[0] - b[0]);
+    const ranked = nearestCandidates(wps, this.pos, 20, !swimming);
     const eye = this.eye();
-    for (let k = 0; k < Math.min(20, ranked.length); k++) {
-      const w = wps[ranked[k][1]].pos;
-      const visible = hasLOS(eye, new THREE.Vector3(w.x, w.y + 1.5, w.z), this.world);
-      const clear = !this.world.waypointLinkClearance ||
-        hasRouteClearance(this.pos, w, this.world, this.world.waypointLinkClearance);
-      if (visible && clear && !this.world.crossesRiver?.(this.pos,w)) return ranked[k][1];
+    for (const id of ranked) {
+      const w = wps[id].pos;
+      if (!hasLOS(eye, _sightGoal.set(w.x, w.y+1.5, w.z), this.world)) continue;
+      if (this.world.waypointLinkClearance &&
+          !hasRouteClearance(this.pos, w, this.world, this.world.waypointLinkClearance)) continue;
+      if (!this.world.crossesRiver?.(this.pos,w)) return id;
     }
-    return ranked[0][1];
+    return ranked[0];
   }
 
   // A kill just dropped point orbs — beeline for them before someone steals them.
@@ -583,11 +604,10 @@ export class Bot {
   // is actually connected to the bot's current component.
   _pathTowardPosition(from, pos) {
     const wps = this.world.waypoints || [];
-    const ranked = wps.map((w, i) => [w.pos.distanceToSquared(pos), i]).sort((a, b) => a[0] - b[0]);
-    for (const [, to] of ranked.slice(0, Math.min(28, ranked.length))) {
-      const path = this._findPath(from, to, { avoidWater: true });
-      if (!path || (path.length === 1 && to === from && this.pos.distanceTo(pos) > 5)) continue;
-      return path;
+    const routes = waypointRoutes(this.world, from);
+    for (const to of nearestCandidates(wps, pos, 28)) {
+      if (routes.hops[to] < 0 || (to === from && this.pos.distanceTo(pos) > 5)) continue;
+      return this._findPath(from, to, { avoidWater:true });
     }
     return null;
   }
@@ -634,16 +654,29 @@ export class Bot {
       target.pos.y + 1.5 * (this.world.characterVisualScale?.(target) || 1),
       target.pos.z,
     );
+    const wet = this._wetWaypoints();
+    const all = waypointRoutes(this.world, from);
+    const dry = wet ? waypointRoutes(this.world, from, wet) : all;
+    const scores = new Float64Array(wps.length).fill(-Infinity);
     let best = from, bestScore = -Infinity;
     for (let i = 0; i < wps.length; i++) {
-      if (this._pointInAnyWater(wps[i].pos)) continue;
-      const path = this._findPath(from, i, { avoidWater: true });
-      if (!path || path.length > 9) continue;
-      const enemyD = wps[i].pos.distanceTo(target.pos);
-      const travelD = wps[i].pos.distanceTo(this.pos);
-      const covered = !hasLOS(targetEye, new THREE.Vector3(wps[i].pos.x, wps[i].pos.y + 1.4, wps[i].pos.z), this.world);
-      const score = enemyD * 1.25 - travelD * 0.25 + (covered ? 18 : 0);
+      if (wet?.[i]) continue;
+      const hops = dry.hops[i] >= 0 ? dry.hops[i] : all.hops[i];
+      if (hops < 0 || hops > 8) continue;
+      const p = wps[i].pos;
+      const score = p.distanceTo(target.pos) * 1.25 - p.distanceTo(this.pos) * .25;
+      scores[i] = score;
       if (score > bestScore) { bestScore = score; best = i; }
+    }
+    // Even with cover, some routes can't beat the best exposed position.
+    for (let i = 0; i < wps.length; i++) {
+      const score = scores[i] + 18;
+      if (score < bestScore || (score === bestScore && i >= best) || score === -Infinity) continue;
+      const p = wps[i].pos;
+      if (!hasLOS(targetEye, _sightGoal.set(p.x, p.y+1.4, p.z), this.world)) {
+        best = i;
+        bestScore = score;
+      }
     }
     return best;
   }
@@ -652,9 +685,9 @@ export class Bot {
     const wps = this.world.waypoints || [];
     if (!wps.length) return 0;
     const fromPos = wps[from]?.pos || this.pos;
-    const dry = [];
+    const dry = [], wet = this._wetWaypoints();
     for (let i = 0; i < wps.length; i++) {
-      if (!this._pointInAnyWater(wps[i].pos)) dry.push(i);
+      if (!wet?.[i]) dry.push(i);
     }
     const pool = dry.length ? dry : wps.map((_, i) => i);
     let best = pool[Math.floor(Math.random() * pool.length)];
@@ -671,8 +704,13 @@ export class Bot {
 
   _findPath(fromIdx, toIdx, opts = {}) {
     if (!opts.avoidWater) return findPath(this.world, fromIdx, toIdx);
-    const dryPath = this._findDryPath(fromIdx, toIdx);
-    return dryPath || findPath(this.world, fromIdx, toIdx);
+    if (fromIdx === toIdx) return [toIdx];
+    const wet = this._wetWaypoints();
+    if (wet && !wet[toIdx]) {
+      const dry = waypointPath(waypointRoutes(this.world, fromIdx, wet), toIdx);
+      if (dry) return dry;
+    }
+    return findPath(this.world, fromIdx, toIdx);
   }
 
   _routeTowardPosition(pos) {
@@ -681,31 +719,8 @@ export class Bot {
     this.pathIdx = 0;
   }
 
-  _findDryPath(fromIdx, toIdx) {
-    const wps = this.world.waypoints || [];
-    if (!wps.length || fromIdx == null || toIdx == null || !wps[fromIdx] || !wps[toIdx]) return null;
-    const targetInWater = this._pointInAnyWater(wps[toIdx]?.pos);
-    if (targetInWater) return null;
-    if (fromIdx === toIdx) return [toIdx];
-    const prev = new Array(wps.length).fill(-1);
-    const q = [fromIdx];
-    prev[fromIdx] = fromIdx;
-    while (q.length) {
-      const cur = q.shift();
-      for (const nb of wps[cur].links) {
-        if (prev[nb] !== -1) continue;
-        if (nb !== toIdx && this._pointInAnyWater(wps[nb].pos)) continue;
-        prev[nb] = cur;
-        if (nb === toIdx) {
-          const path = [toIdx];
-          let c = toIdx;
-          while (c !== fromIdx) { c = prev[c]; path.unshift(c); }
-          return path;
-        }
-        q.push(nb);
-      }
-    }
-    return null;
+  _wetWaypoints() {
+    return wetWaypoints(this.world, (x,z,surface,y) => this._hasDrySupportOverWater(x,z,surface,y));
   }
 
   // Outward cardinal normal of the nearest surface (which way is "up" here),
@@ -826,7 +841,7 @@ export class Bot {
     if (mv.lengthSq() < 0.25) return;
     const probe = this.pos.clone().addScaledVector(mv, this.radius + 0.5).addScaledVector(this.up, 0.7);
     let solid = false;
-    for (const c of this.world.colliders) {
+    for (const c of nearbySolids(this.world, probe.x, probe.z)) {
       if (c.type !== 'box') continue;
       if (probe.x > c.min.x && probe.x < c.max.x && probe.y > c.min.y && probe.y < c.max.y &&
           probe.z > c.min.z && probe.z < c.max.z) { solid = true; break; }
@@ -1515,9 +1530,8 @@ export class Bot {
   }
 
   _pointInWater(pos, zone) {
-    return pointInZoneXZ(zone, pos.x, pos.z) &&
-      pos.y < zone.surfaceY + 0.35 &&
-      pos.y > (zone.bottomY ?? zone.surfaceY - 4) - 0.6;
+    return pos.y < zone.surfaceY + 0.35 &&
+      pos.y > (zone.bottomY ?? zone.surfaceY - 4) - 0.6 && pointInZoneXZ(zone, pos.x, pos.z);
   }
 
   _pointInAnyWater(pos) {
@@ -1551,7 +1565,7 @@ export class Bot {
   }
 
   _hasDrySupportOverWater(x, z, surfaceY, refY = this.pos.y) {
-    for (const c of this.world.colliders || []) {
+    for (const c of nearbySolids(this.world, x, z)) {
       if (c.type !== 'box') continue;
       if (x < c.min.x || x > c.max.x || z < c.min.z || z > c.max.z) continue;
       const top = c.max.y;
@@ -1581,7 +1595,7 @@ export class Bot {
   }
 
   _hasWalkableSupportAt(x, z, refY = this.pos.y) {
-    for (const c of this.world.colliders || []) {
+    for (const c of nearbySolids(this.world, x, z)) {
       if (c.type === 'box') {
         if (x < c.min.x || x > c.max.x || z < c.min.z || z > c.max.z) continue;
         const top = c.max.y;
@@ -1602,7 +1616,7 @@ export class Bot {
         if (top != null && top > refY - 2.8 && top < refY + 1.4) return true;
       }
     }
-    for (const r of this.world.ramps || []) {
+    for (const r of nearbyRamps(this.world, x, z)) {
       if (!inRampFootprint(r, x, z)) continue;
       const surf = rampSurfaceY(r, x, z);
       if (surf > refY - 2.8 && surf < refY + 1.4) return true;

@@ -1,6 +1,7 @@
 // Authored environment geometry. Repeated details are baked into material
 // batches; collision is built from the same closed surfaces by the map builder.
 import * as THREE from "three";
+import { indexedShape } from "./toy-parts.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -11,14 +12,9 @@ export class EnvironmentBatch {
   }
   add(geometry, material, matrix = null) {
     if (matrix) geometry.applyMatrix4(matrix);
-    if (geometry.index) {
-      const indexed = geometry;
-      geometry = geometry.toNonIndexed();
-      indexed.dispose();
-    }
     let group = this.groups.get(material);
     if (!group) this.groups.set(material, (group = []));
-    group.push(geometry);
+    group.push(indexedShape(geometry));
   }
   beam(a, b, radius, material, sides = 6) {
     const delta = b.clone().sub(a);
@@ -37,7 +33,9 @@ export class EnvironmentBatch {
   }
   flush(name) {
     for (const [material, geometries] of this.groups) {
-      const mesh = new THREE.Mesh(mergeGeometries(geometries, false), material);
+      const geometry = mergeGeometries(geometries, false);
+      // Keep the original interpolation on layered translucent atlas panels.
+      const mesh = new THREE.Mesh(material.transparent ? geometry.toNonIndexed() : geometry, material);
       mesh.name = name;
       mesh.castShadow = mesh.receiveShadow = true;
       this.scene.add(mesh);
@@ -242,19 +240,19 @@ export function batchReefGrowth(scene, clusters, anim) {
     let bucket = groups.get(key);
     if (!bucket)
       groups.set(key, (bucket = { material: source.material, geometries: [] }));
-    const geometry = source.geometry.clone().applyMatrix4(source.matrixWorld);
+    const geometry = source.geometry.applyMatrix4(source.matrixWorld);
     const count = geometry.attributes.position.count;
     const pivots = new Float32Array(count * 3),
       motion = new Float32Array(count * 2);
     for (let i = 0; i < count; i++) {
-      pivots.set(root.position.toArray(), i * 3);
-      motion.set([phase, sway], i * 2);
+      root.position.toArray(pivots, i * 3);
+      motion[i*2] = phase;
+      motion[i*2+1] = sway;
     }
     geometry.setAttribute("reefPivot", new THREE.BufferAttribute(pivots, 3));
     geometry.setAttribute("reefMotion", new THREE.BufferAttribute(motion, 2));
     bucket.geometries.push(geometry);
     scene.remove(root);
-    source.geometry.dispose();
   }
   for (const { material, geometries } of groups.values()) {
     const geometry = mergeGeometries(geometries, false);

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   rayBoundsInterval,
+  triangleCell,
   rayTriangleCandidates,
 } from "../src/triangle-ray-grid.js";
 const v = (x, y, z) => ({ x, y, z });
@@ -82,4 +83,19 @@ test("unindexed triangle meshes retain the full-scan fallback", () => {
     rayTriangleCandidates({ ...box, triangles }, v(0, 0, 0), v(1, 0, 0)),
     triangles,
   );
+});
+
+test("numeric cells cannot wrap to a neighboring row outside the mesh", () => {
+  const collider = grid();
+  const { triangles } = collider;
+  collider.triangleMinZ = -2;
+  collider.triangleStride = 5;
+  collider.triangleCells.clear();
+  for (const face of triangles) {
+    const [x,z] = face.id.split(",").map(Number);
+    collider.triangleCells.set(x*5+z,[face]);
+    assert.equal(triangleCell(collider,x,z)[0],face);
+  }
+  assert.deepEqual(triangleCell(collider,-1,3),[]);
+  assert.deepEqual(triangleCell(collider,1,-3),[]);
 });

@@ -163,6 +163,39 @@ export function solarRelay(scene,w,hubY,hubZ) {
   };
 }
 
+// Only the part of the full-resolution refraction buffer visible through
+// the station windows can affect the image. Stars start the opaque pass.
+export function windowRefraction(stars, windows) {
+  const view = new THREE.Matrix4(), frustum = new THREE.Frustum();
+  const area = new THREE.Box3(), pane = new THREE.Box3(), rect = new THREE.Vector4();
+  stars.onBeforeRender = (renderer, scene, camera) => {
+    const target = renderer.getRenderTarget();
+    if (!target?.samples || !target.texture.generateMipmaps || target.scissorTest ||
+        renderer.xr.isPresenting || !camera.isPerspectiveCamera || camera.isArrayCamera) return;
+    view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(view);
+    area.makeEmpty();
+    for (const glass of windows) {
+      if (!glass.visible || !glass.layers.test(camera.layers)) continue;
+      // Both surfaces refract. Leave room for their rays and mip footprints.
+      pane.setFromObject(glass).expandByScalar(.4);
+      if (!frustum.intersectsBox(pane)) continue;
+      if (pane.intersectsPlane(frustum.planes[5])) return;
+      area.union(pane.applyMatrix4(view));
+    }
+    if (area.isEmpty()) return;
+    const {width,height} = target;
+    const x = Math.max(0,Math.floor((area.min.x+1)*.5*width)-48);
+    const y = Math.max(0,Math.floor((area.min.y+1)*.5*height)-48);
+    const right = Math.min(width,Math.ceil((area.max.x+1)*.5*width)+48);
+    const top = Math.min(height,Math.ceil((area.max.y+1)*.5*height)+48);
+    if (right <= x || top <= y) return;
+    // Three restores the next render target's scissor state at the pass boundary.
+    renderer.state.scissor(rect.set(x,y,right-x,top-y));
+    renderer.state.setScissorTest(true);
+  };
+}
+
 // World-aligned seams keep the pattern continuous across split bulkheads.
 export function hullPaint(material) {
   material.roughness=.54;

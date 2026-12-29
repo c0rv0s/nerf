@@ -188,6 +188,11 @@ export function ventGarden(scene,world,seabed,time) {
   bubbles.frustumCulled=false;
   bubbles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   const drift=vents.map(()=>0);
+  const sprayShape=Array.from({length:spray},(_,i)=>({
+    speed:1+.18*Math.cos(i), radius:.6+2.6*Math.abs(Math.sin(i*2.4)),
+    size:.07+.075*Math.cos(i*1.1)**2,
+  }));
+  const matrices=bubbles.instanceMatrix.array;
   function update(dt,t,characters) {
     vents.forEach((vent,v)=>{
       const {x,y,z,radius,color}=vent;
@@ -195,19 +200,24 @@ export function ventGarden(scene,world,seabed,time) {
         (c.pos.x-x)**2+(c.pos.z-z)**2<radius*radius && c.vel?.y>2);
       vent.flow=THREE.MathUtils.damp(vent.flow,+active,active?9:3,dt);
       drift[v]+=dt*(.075+.21*vent.flow);
+      tint.set(color);
+      const red=tint.r,green=tint.g,blue=tint.b;
       for(let i=0;i<perVent;i++){
         const lum=1.3+.53*Math.sin(t*3+i*.52)+vent.flow*2;
-        mouths.setColorAt(v*perVent+i,tint.set(color).multiplyScalar(lum));
+        mouths.setColorAt(v*perVent+i,tint.setRGB(red*lum,green*lum,blue*lum));
       }
       if(!dt) tint.set(color).lerp(new THREE.Color(0xffffff),.43);
       for(let i=0;i<spray;i++){
-        const h=(i*.618+drift[v]*(1+.18*Math.cos(i)))%1;
-        const r=.6+2.6*Math.abs(Math.sin(i*2.4))+.22*Math.sin(i+5*t);
+        const shape=sprayShape[i];
+        const h=(i*.618+drift[v]*shape.speed)%1;
+        const r=shape.radius+.22*Math.sin(i+5*t);
         const a=2.4*i+.65*Math.cos(11*h+i);
-        obj.position.set(x+Math.cos(a)*r,y+h*(zone.surfaceY-y),z+Math.sin(a)*r);
-        obj.scale.setScalar((.07+.075*Math.cos(i*1.1)**2+.07*vent.flow)*Math.min(1,(1-h)*7));
-        obj.updateMatrix();
-        bubbles.setMatrixAt(v*spray+i,obj.matrix);
+        // These instances only translate and scale. The other entries stay at identity.
+        const k=(v*spray+i)*16;
+        matrices[k]=matrices[k+5]=matrices[k+10]=(shape.size+.07*vent.flow)*Math.min(1,(1-h)*7);
+        matrices[k+12]=x+Math.cos(a)*r;
+        matrices[k+13]=y+h*(zone.surfaceY-y);
+        matrices[k+14]=z+Math.sin(a)*r;
         if(!dt) bubbles.setColorAt(v*spray+i,tint);
       }
     });

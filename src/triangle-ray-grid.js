@@ -4,6 +4,14 @@
 let queryStamp = 0;
 const EMPTY = Object.freeze([]);
 
+export function triangleCell(collider, x, z) {
+  const { triangleStride, triangleMinZ } = collider;
+  // A wide query can cross a row boundary outside the mesh.
+  if (triangleStride && (z < triangleMinZ || z >= triangleMinZ + triangleStride)) return EMPTY;
+  const key = triangleStride ? x * triangleStride + z : `${x},${z}`;
+  return collider.triangleCells.get(key) || EMPTY;
+}
+
 export function rayBoundsInterval(
   origin,
   direction,
@@ -42,7 +50,7 @@ export function rayTriangleCandidates(
   result.length = 0;
   const stamp = ++queryStamp;
   const addCell = (x, z) => {
-    for (const entry of collider.triangleCells.get(`${x},${z}`) || EMPTY) {
+    for (const entry of triangleCell(collider, x, z)) {
       if (entry._triangleRayStamp === stamp) continue;
       entry._triangleRayStamp = stamp;
       result.push(entry);

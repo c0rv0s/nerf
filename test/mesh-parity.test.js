@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { sphereHitsTriangleMesh } from '../src/engine.js';
 import { rayTriangleCandidates } from '../src/triangle-ray-grid.js';
 
-function gridFor(geometry) {
+function gridFor(geometry, size = 1) {
   const points = geometry.attributes.position;
   const triangles = [], triangleCells = new Map();
   const bounds = new THREE.Box3();
@@ -15,16 +15,27 @@ function gridFor(geometry) {
     const entry = { triangle, box, normal: triangle.getNormal(new THREE.Vector3()) };
     triangles.push(entry);
     bounds.union(box);
-    for (let x = Math.floor(box.min.x); x <= box.max.x; x++) {
-      for (let z = Math.floor(box.min.z); z <= box.max.z; z++) {
+    for (let x = Math.floor(box.min.x / size); x <= box.max.x / size; x++) {
+      for (let z = Math.floor(box.min.z / size); z <= box.max.z / size; z++) {
         const key = x + ',' + z;
         if (!triangleCells.has(key)) triangleCells.set(key, []);
         triangleCells.get(key).push(entry);
       }
     }
   }
-  return { triangles, triangleCells, triangleCellSize: 1, min: bounds.min, max: bounds.max };
+  return { triangles, triangleCells, triangleCellSize: size, min: bounds.min, max: bounds.max };
 }
+
+test('a face on the last grid line keeps the original Canopy sightline', () => {
+  // Match the fallen log's end at x = -20 and the oblique ray from a bot's sight check.
+  const box = new THREE.BoxGeometry(14,4,3.7,3,3,3).translate(-27,1.45,-24);
+  const mesh = gridFor(box.toNonIndexed(), 2);
+  const origin = new THREE.Vector3(-25.242430165110868,1.55,-25.574009355375395);
+  const dir = new THREE.Vector3(.917,.281,.284).normalize();
+  const faces = rayTriangleCandidates(mesh, origin, dir);
+  const original = { ...mesh, triangles:faces, triangleCells:null };
+  assert.equal(sphereHitsTriangleMesh(origin,.05,mesh), sphereHitsTriangleMesh(origin,.05,original));
+});
 
 test('indexed inside tests agree with all faces near and inside a closed mesh', () => {
   const mesh = gridFor(new THREE.IcosahedronGeometry(5, 5));

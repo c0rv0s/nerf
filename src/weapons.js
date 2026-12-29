@@ -1,6 +1,6 @@
 import { RoundRack, aimRound } from './foam.js';
 import { keepModel, keepResource } from './render-resources.js';
-import { fitBlaster } from './toy-parts.js';
+import { fitBlaster, indexedShape } from './toy-parts.js';
 // Weapon definitions + shared projectile system (used by player and bots).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -14,6 +14,8 @@ import { HORSE_HEIGHT_DELTA } from './mount.js';
 import { MAX_PROJECTILE_ADVANCE_SECONDS } from './network-sync.js';
 
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
+// Maximum distance from the rider's feet to the horse head, including its radius.
+const HORSE_REACH = 1.58 + HORSE_HEIGHT_DELTA + 1.42 + .48;
 const BEAM_SAMPLE_HEIGHTS = [0.35, 0.55, 0.8];
 const LIGHTNING_ARC_POINTS = 9;
 const LIGHTNING_ARC_PREALLOCATE = 12;
@@ -322,10 +324,10 @@ function createBlasterModel(id) {
 
   const { body, energy } = blasterMats(w.color, w.texture);
   const g = new THREE.Group();
-  const shellMesh = new THREE.Mesh(mergeGeometries(geos.map(x => x.index ? x.toNonIndexed() : x), false), body);
+  const shellMesh = new THREE.Mesh(mergeGeometries(geos.map(indexedShape), false), body);
   shellMesh.castShadow = true;
   g.add(shellMesh);
-  if (glow.length) g.add(new THREE.Mesh(mergeGeometries(glow.map(x => x.index ? x.toNonIndexed() : x), false), energy));
+  if (glow.length) g.add(new THREE.Mesh(mergeGeometries(glow.map(indexedShape), false), energy));
   if (id === 'whomper') {
     const core = new THREE.Mesh(
       new THREE.SphereGeometry(1, 14, 10),
@@ -477,6 +479,7 @@ export class ProjectileSystem {
     this.nextBeamId = 1;
     this.rounds = new RoundRack();
     this.beamMats = {};
+    this.beamShapes = new Map();
     this._beamDirection = new THREE.Vector3();
     this._beamStart = new THREE.Vector3();
     this._homingDesired = new THREE.Vector3();
@@ -557,16 +560,28 @@ export class ProjectileSystem {
     return best;
   }
 
+  beamShape(radius, sides) {
+    const key = `${sides}:${radius}`;
+    if (!this.beamShapes.has(key)) {
+      this.beamShapes.set(key, new THREE.CylinderGeometry(radius, radius, 1, sides));
+    }
+    return this.beamShapes.get(key);
+  }
+
+  beamModel(color, options = {}) {
+    const widthScale = options.widthScale || 1, displayScale = options.displayScale || 1;
+    const coreRadius = options.coreRadius || .055, glowRadius = options.glowRadius || .16;
+    const g = new THREE.Group();
+    const core = new THREE.Mesh(this.beamShape(coreRadius * widthScale * displayScale, 10), this.beamMatFor(color, .9));
+    const glow = new THREE.Mesh(this.beamShape(glowRadius * widthScale * displayScale, 12), this.beamMatFor(color, .2));
+    g.add(glow, core);
+    return g;
+  }
+
   makeBeamSegment(start, end, color, options = {}) {
     const len = start.distanceTo(end);
-    const widthScale = options.widthScale || 1;
     const displayScale = options.displayScale || 1;
-    const coreRadius = (options.coreRadius || 0.055) * widthScale * displayScale;
-    const glowRadius = (options.glowRadius || 0.16) * widthScale * displayScale;
-    const g = new THREE.Group();
-    const core = new THREE.Mesh(new THREE.CylinderGeometry(coreRadius, coreRadius, 1, 10), this.beamMatFor(color, 0.9));
-    const glow = new THREE.Mesh(new THREE.CylinderGeometry(glowRadius, glowRadius, 1, 12), this.beamMatFor(color, 0.2));
-    g.add(glow, core);
+    const g = this.beamModel(color, options);
     this.scene.add(g);
     const seg = {
       group: g,
@@ -1010,6 +1025,10 @@ export class ProjectileSystem {
     const visualScale = this.world.characterVisualScale?.(ch) || 1;
     const scaledRadius = (ch.radius || 0.45) * visualScale;
     const projectileRadius = (p.projectileSize || p.weapon.size || 0.12) * 0.6;
+    // Reject distant rounds before constructing the oriented rider and mount capsules.
+    const reach = Math.max(ch.height * visualScale + 2*scaledRadius,
+      this.world.mounted ? HORSE_REACH * visualScale : 0) + projectileRadius + .35;
+    if (p.pos.distanceToSquared(ch.pos) > reach * reach) return null;
     const foot = this._bodyFoot.copy(ch.pos).addScaledVector(up, scaledRadius);
     const headHeight = Math.max(
       (ch.height - (ch.radius || 0.45)) * visualScale,
@@ -1126,10 +1145,7 @@ export class ProjectileSystem {
       for (const [ch, t] of b.hitCooldowns) b.hitCooldowns.set(ch, Math.max(0, t - dt));
       if (!b.visualOnly) this.evaluateBeamHits(b, characters);
       if (b.age >= b.life) {
-        for (const seg of b.segments) {
-          this.scene.remove(seg.group);
-          for (const child of seg.group.children) child.geometry?.dispose();
-        }
+        for (const seg of b.segments) this.scene.remove(seg.group);
         this.beams.splice(bi, 1);
       }
     }
@@ -1391,11 +1407,10 @@ export class ProjectileSystem {
     for (const p of this.projectiles) this.scene.remove(p.mesh);
     this.projectiles.length = 0;
     for (const b of this.beams) {
-      for (const seg of b.segments) {
-        this.scene.remove(seg.group);
-        for (const child of seg.group.children) child.geometry?.dispose();
-      }
+      for (const seg of b.segments) this.scene.remove(seg.group);
     }
+    for (const geometry of this.beamShapes.values()) geometry.dispose();
+    this.beamShapes.clear();
     this.beams.length = 0;
     for (const arc of this.lightningArcPool) {
       this.scene.remove(arc.group);

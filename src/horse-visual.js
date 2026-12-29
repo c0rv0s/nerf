@@ -14,12 +14,7 @@ let mold;
 function horseGeometry() {
   const m = new Parts(), batches = [];
   function bind(index) {
-    const g = m.geometry(), n = g.attributes.position.count;
-    const ids = new Uint16Array(n*4), weights = new Float32Array(n*4);
-    for (let i=0; i<n*4; i+=4) { ids[i]=index; weights[i]=1; }
-    g.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(ids,4));
-    g.setAttribute('skinWeight',new THREE.Float32BufferAttribute(weights,4));
-    batches.push(g);
+    batches.push(m.rigid(index));
   }
   const h = shoulder;
   m.oval(coat,0,h,0,.425,.447,1.021,12);

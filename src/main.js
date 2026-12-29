@@ -10,6 +10,8 @@ import { catchGrind } from './grind.js';
 import { FrameBudget, RenderQueue, pixelRatio } from './frame-budget.js';
 import { createSkaterPass, poseRunner, setKitColor, setRunnerDesign } from './runner.js';
 import { localLighting, releaseModels } from './render-resources.js';
+import { cullInteriors } from './occlusion.js';
+import { batchSceneryShadows } from './scenery.js';
 import { advanceJackpot, packJackpot, restoreJackpot, JACKPOT_BONUS } from './pinball.js';
 import * as THREE from 'three';
 import { createArenaGlow } from './arena-glow.js';
@@ -1650,6 +1652,7 @@ async function startMatchProgressively(mapDef, mode, loadingToken, network = nul
   scene.environment = envTexture;
   scene.environmentIntensity = .62;
   const world = mapDef.build(scene);
+  const scenery = scene.children.slice();
   if (network) world.shuffleMyceliumToads?.(multiplayer.phaseEndsAt);
   if (!await stage(48, 'Arena geometry built')) {
     world.dispose?.();
@@ -1832,6 +1835,8 @@ async function startMatchProgressively(mapDef, mode, loadingToken, network = nul
 
   player.update(0, () => {});      // camera on the spawn point before the first tick
   prepareArenaLights();
+  if (renderer.shadowMap.enabled && !world.recursiveVisual) batchSceneryShadows(scene, scenery);
+  cullInteriors(scene, world, [...scenery, ...G.pickups.items.map(item => item.mesh)]);
   if (!await stage(88, 'Warming arena effects')) return false;
   if (mapDef.id === 'olympus') await warmOlympusImpactAudio();
   await prewarmMatchVisualsAsync(scene, player, characters, projectiles, fxPool);
@@ -1843,6 +1848,9 @@ async function startMatchProgressively(mapDef, mode, loadingToken, network = nul
   await prewarmSceneTexturesAsync(scene, loadingToken);
   if (!await stage(94, 'Preparing graphics buffers')) return false;
   await prewarmPostProcessingAsync(loadingToken);
+  // Three defers uniform and attribute discovery until the first visible draw.
+  // Resolve offscreen programs before any combat frames are queued on the GPU.
+  for (const program of renderer.info.programs) program.getUniforms();
   if (!await stage(98, 'Rendering the first arena frame')) return false;
 
   hud.clearAwards();
@@ -5947,7 +5955,6 @@ function prepareMatchVisualPrewarm(scene, player, characters, projectiles, fxPoo
   const probes = new THREE.Group();
   probes.position.set(0, 0, -2);
   probes.scale.setScalar(0.01);
-  const probeGeometries = [];
   // Warm the shell, sleeve and drum together before the first pickup.
   for (const [index, kind] of ['gold', 'silver'].entries()) {
     const skinProbe = buildBlaster('blaster');
@@ -5956,13 +5963,8 @@ function prepareMatchVisualPrewarm(scene, player, characters, projectiles, fxPoo
     probes.add(skinProbe);
   }
   for (const weapon of Object.values(WEAPONS)) {
-    if (!weapon.beam) probes.add(new THREE.Mesh(projectiles.rounds.geometry(weapon), projectiles.rounds.material));
-  }
-  for (const weapon of Object.values(WEAPONS).filter(def => def.beam)) {
-    const beamGeo = new THREE.CylinderGeometry(0.08, 0.08, 1, 10);
-    probeGeometries.push(beamGeo);
-    probes.add(new THREE.Mesh(beamGeo, projectiles.beamMatFor(weapon.color, 0.9)));
-    probes.add(new THREE.Mesh(beamGeo, projectiles.beamMatFor(weapon.color, 0.2)));
+    if (weapon.beam) probes.add(projectiles.beamModel(weapon.color));
+    else probes.add(new THREE.Mesh(projectiles.rounds.geometry(weapon), projectiles.rounds.material));
   }
   camera.add(probes);
   unCull(probes);
@@ -5977,7 +5979,6 @@ function prepareMatchVisualPrewarm(scene, player, characters, projectiles, fxPoo
     fxPool.clear();
     cleanupDropPrewarm();
     camera.remove(probes);
-    for (const geometry of probeGeometries) geometry.dispose();
     for (const [object, visible] of visibility) object.visible = visible;
     for (const [object, culled] of culling) object.frustumCulled = culled;
     if (markerProbe && markerProbeState) {

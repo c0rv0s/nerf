@@ -284,6 +284,7 @@ async function checkGrapple() {
     const crown = p.world.grappleFoliageTargets.find(t => t.center.x === 0 && t.center.z === 0);
     p.yaw = Math.atan2(start.x, start.z);
     p.pitch = Math.atan2(crown.center.y - start.y - p.eyeHeight, Math.hypot(start.x, start.z));
+    p.onMouseMove(0, 0); // Sync the camera before right-clicking between frames.
     p.weapons.scatter = true;
     p.ammo.scatter = 4;
     const fire = projectiles.fire.bind(projectiles);

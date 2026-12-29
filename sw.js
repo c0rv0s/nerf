@@ -73,6 +73,8 @@ const CORE_ASSETS = [
   './src/red-rock-art.js',
   './src/range-trails.js',
   './src/render-resources.js',
+  './src/occlusion.js',
+  './src/scenery.js',
   './src/runner.js',
   './src/mascots.js',
   './src/skater-picker.js',
