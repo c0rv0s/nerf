@@ -11,6 +11,7 @@ import {
 } from './engine.js';
 import { WEAPONS, WEAPON_ORDER } from './weapons.js';
 import { buildRunner } from './runner.js';
+import { jumpFromRail } from './grind.js';
 import { HORSE_HEIGHT_DELTA } from './mount.js';
 import { sfx, startWhomperWarmup } from './audio.js';
 import { stepJetpack } from './jetpack.js';
@@ -259,6 +260,9 @@ export class Bot {
   }
 
   spawn(pos) {
+    this.grind = null;
+    this.grinding = false;
+    this.grindLock = this.trainBump = 0;
     this.cancelWeaponWarmup();
     this.detachGrapple();
     this.pos.copy(pos);
@@ -1081,6 +1085,7 @@ export class Bot {
     }
     this._updateJetpack(dt, wpTarget, vine, water);
     this._updateGrapple(dt, wpTarget, vine, water);
+    if (this.grind?.age > 2.2 && this.grind.rail.loop) jumpFromRail(this,moveX,moveZ);
     const wasAirborne = !this.grounded;
     this.grounded = moveCharacter(this, this.world, dt);
     if (this.grounded) this._lowGravHop = this._canalLaunch = false;

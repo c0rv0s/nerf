@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createSkaterRig, poseSkater, WHEEL_CENTERS, WHEEL_RADIUS } from './skating.js';
+import { createGrindPass } from './grind-visual.js';
 import { Parts } from './toy-parts.js';
 import { keepResource } from './render-resources.js';
 import { WEAPONS, applyBlasterSkin, blasterSkin, buildBlaster, buildGrappleLauncher, updateWeaponWarmupVisual } from './weapons.js';
@@ -242,7 +243,7 @@ export function poseRunner(ch, dt, group = ch.mesh, gun = ch._gun, offHand = ch.
   // The runner faces local +Z. Its right hand is at -X.
   const main = ch.grapple ? 1 : 0;
   poseSkater(rig, dt, group.quaternion, ch.snapshotVel || ch.vel, ch.grounded, pitch,
-    main, !!offHand, kick);
+    main, !!offHand, kick, !!(ch.grind || ch.grinding));
   fitHelmetBand(group, rig, ch.powerup?.kind);
   grip(gun, arms[main], body.position.y);
   grip(offHand, arms[1-main], body.position.y);
@@ -250,6 +251,7 @@ export function poseRunner(ch, dt, group = ch.mesh, gun = ch._gun, offHand = ch.
 
 // A single soft contact pass stays readable on unlit floors and low quality.
 export function createSkaterPass(scene, world) {
+  const grindPass = createGrindPass(scene,world);
   const plane = new THREE.PlaneGeometry(1.3,1.3,12,12).rotateX(-Math.PI/2);
   const p = plane.attributes.position;
   const colors = new Float32Array(p.count*4);
@@ -269,6 +271,7 @@ export function createSkaterPass(scene, world) {
   const matrix = new THREE.Matrix4(), orient = new THREE.Quaternion();
   const up = new THREE.Vector3(0,1,0), scale = new THREE.Vector3(), position = new THREE.Vector3();
   return (characters,dt) => {
+    grindPass?.(characters);
     let n=0;
     for (const ch of characters) {
       const root = ch.mesh, rig = root?.runner;
@@ -276,7 +279,10 @@ export function createSkaterPass(scene, world) {
       const normal = rig.slope.copy(up).applyQuaternion(root.quaternion);
       const {x,y,z} = root.position;
       const grounded = ch.grounded ?? Math.abs(ch.snapshotVel?.y || 0)<.6;
-      if (grounded && !world.escher) {
+      if (ch.grind || ch.grinding) {
+        const v = ch.snapshotVel || ch.vel;
+        if (v.x || v.z) normal.set(-v.x*v.y,v.x*v.x+v.z*v.z,-v.z*v.y).normalize();
+      } else if (grounded && !world.escher) {
         for (const r of world.ramps) {
           if (!inRampFootprint(r,x,z) || Math.abs(rampSurfaceY(r,x,z)-y)>.11) continue;
           const incline = (r.h1-r.h0)/(r.oriented ? r.length :
@@ -291,7 +297,7 @@ export function createSkaterPass(scene, world) {
       if (ch.grappleAttached && ch._grappleMuzzle) {
         updateGrappleVisual(ch.grappleVisual, ch._grappleMuzzle.getWorldPosition(position), ch.grappleAnchor);
       }
-      if (!grounded || n>=shadow.instanceMatrix.count) continue;
+      if (!grounded || ch.grind || ch.grinding || n>=shadow.instanceMatrix.count) continue;
       orient.setFromUnitVectors(up,normal);
       position.copy(root.position).addScaledVector(normal,.018);
       scale.setScalar(rig.mounted ? 1.64 : 1);

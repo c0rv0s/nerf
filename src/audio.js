@@ -382,7 +382,7 @@ export function flyBy(p) {
 
 export function audioStats() {
   return { state: ctx?.state, arena, activeSamples, activeSpatial,
-    jetpack: motors.has('motor'), winch: motors.has('winch'),
+    jetpack: motors.has('motor'), winch: motors.has('winch'), rail: motors.has('rail'),
     effects: sampleBuffers.has(SPRITE), calls: sampleBuffers.has(ANNOUNCER),
     ambience: !!bed, waterfalls:falls.length, underwater, cutoff: mixer?.surface.frequency.value,
     compression: mixer?.limiter.reduction || 0, musicRouted: !!mixer?.track,
@@ -491,6 +491,21 @@ function snap(freq, vol, delay = 0) {
 }
 
 const SFX = {
+  railLock: () => {
+    snap(2170,.15); snap(1060,.14,.038);
+    blip({freq:196,end:610,dur:.13,vol:.08,type:'triangle'});
+  },
+  railRelease: () => { snap(1370,.1); snap(2050,.07,.04); },
+  railWarning: () => {
+    for (const delay of [0,.18]) {
+      blip({freq:470,end:440,dur:.135,vol:.16,type:'triangle',delay});
+      blip({freq:701,end:660,dur:.12,vol:.07,type:'triangle',delay});
+    }
+  },
+  railHit: () => {
+    snap(760,.21); snap(2380,.12,.053);
+    blip({freq:320,end:64,dur:.26,vol:.16,type:'triangle'});
+  },
   hookFire: () => { snap(1640, .18); blip({ freq: 1120, end: 350, dur: .15, vol: .13, type: 'triangle' }); },
   hookLatch: () => { snap(2780, .17, .062); snap(810, .15, .074); },
   hookRelease: () => { snap(1960, .14); snap(930, .13, .044); },
@@ -682,11 +697,45 @@ function drive(name, active) {
   if (jet) sfx('ignition');
 }
 
-export function setEquipmentAudio(thrust = false, reeling = false) {
+// Low electric whir with a pulse at each pair of rail joints.
+function railMotor(speed) {
+  const now = ctx.currentTime;
+  let motor = motors.get('rail');
+  if (!speed) {
+    if (!motor) return;
+    motor.level.setTargetAtTime(0,now,.025);
+    motor.source.stop(now+.15);
+    motor.pulse.stop(now+.15);
+    motors.delete('rail');
+    return;
+  }
+  if (!motor) {
+    const source = ctx.createOscillator(), pulse = ctx.createOscillator();
+    const gain = ctx.createGain(), depth = ctx.createGain(), envelope = ctx.createGain();
+    source.type = 'triangle';
+    gain.gain.value = .052;
+    depth.gain.value = .023;
+    envelope.gain.value = 0;
+    pulse.connect(depth).connect(gain.gain);
+    source.connect(gain).connect(envelope).connect(bus());
+    source.onended = () => envelope.disconnect();
+    envelope.gain.setTargetAtTime(1,now,.042);
+    source.start(); pulse.start();
+    motor = { source,pulse,level:envelope.gain,speed:0 };
+    motors.set('rail',motor);
+  }
+  if (Math.abs(motor.speed-speed)<.15) return;
+  motor.speed = speed;
+  motor.source.frequency.setTargetAtTime(58+speed*5,now,.09);
+  motor.pulse.frequency.setTargetAtTime(speed/1.8,now,.09);
+}
+
+export function setEquipmentAudio(thrust = false, reeling = false, grindSpeed = 0) {
   if (!mixer) return;
   const audible = !quiet && ctx.state === 'running' && masterVolume > 0 && effectsVolume > 0;
   drive('motor', audible && thrust);
   drive('winch', audible && reeling);
+  railMotor(audible ? grindSpeed : 0);
 }
 
 // The Whomper's ratchet speeds up as the spring loads.

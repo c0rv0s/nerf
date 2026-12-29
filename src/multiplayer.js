@@ -241,6 +241,7 @@ class MultiplayerClient extends EventTarget {
       pos: { x: player.pos.x, y: player.pos.y, z: player.pos.z },
       vel: motionVelocity(player),
       grounded: player.grounded,
+      grinding: !!player.grind,
       alive: player.alive !== false,
     };
     const compact = packInput(payload);

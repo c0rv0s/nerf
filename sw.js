@@ -67,6 +67,8 @@ const CORE_ASSETS = [
   './src/render-resources.js',
   './src/runner.js',
   './src/skating.js',
+  './src/grind.js',
+  './src/grind-visual.js',
   './src/reef-garden.js',
   './src/secret-maps.js',
   './src/spawn-visual.js',

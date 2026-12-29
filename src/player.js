@@ -9,6 +9,7 @@ import { WEAPONS, WEAPON_FEEL, WEAPON_ORDER, buildBlaster, buildGrappleLauncher,
 import { sfx, startWhomperWarmup, stepSound } from './audio.js';
 import { stepJetpack } from './jetpack.js';
 import { skateRate } from './skating.js';
+import { jumpFromRail } from './grind.js';
 import {
   clearDrowningState, waterSpeedMultiplier, waterVerticalInput,
 } from './water-movement.js';
@@ -188,6 +189,8 @@ export class Player {
   }
 
   spawn(pos) {
+    this.grind = null;
+    this.grindLock = this.trainBump = 0;
     this._canalLaunch = false;
     this.dash.reset();
     this.grounded = this.wantJump = false;
@@ -457,6 +460,8 @@ export class Player {
     }
 
     const wasGrounded = this.grounded;
+    const wasGrinding = !!this.grind;
+    const trainWarning = this.grind?.warning;
     const fallSpeed = this.vel.y;
 
     if (this.speedTime > 0) { // speed powerup wearing off
@@ -537,7 +542,7 @@ export class Player {
     const moving = (this.grounded || inWater) ? (this._speedRatio || 0) : 0;
     const skating = !this.world.mounted && !inWater;
     const previousFoot = this.skatePhase < .5;
-    if (skating && this.grounded) this.skatePhase = (this.skatePhase+dt*skateRate(this.vel.length()))%1;
+    if (skating && this.grounded && !this.grind) this.skatePhase = (this.skatePhase+dt*skateRate(this.vel.length()))%1;
     const wave = (this.skatePhase-.14)*Math.PI*2;
     const bobY = (skating ? Math.cos(wave*2)*.004 : Math.sin(now*.012)*.012)*moving - this.dash.remaining*.42;
     const bobX = (skating ? Math.cos(wave)*.014 : Math.cos(now*.006)*.008)*moving;
@@ -572,7 +577,10 @@ export class Player {
     this.leftMuzzleFlash.scale.set(leftFlashScale * 1.35, leftFlashScale, 1);
     this.leftMuzzleFlash.material.rotation = -now * 0.018;
 
-    if (this.grounded && !wasGrounded && fallSpeed < -4.5) sfx('land');
+    if (this.grind && !wasGrinding) sfx('railLock');
+    else if (!this.grind && wasGrinding) sfx(this.trainBump ? 'railHit' : 'railRelease');
+    else if (this.grounded && !wasGrounded && fallSpeed < -4.5) sfx('land');
+    if (this.grind?.warning && !trainWarning) sfx('railWarning');
     const canStep = this.grounded && (!inWater || wading);
     if (canStep && skating) {
       if (moving > .16 && previousFoot !== (this.skatePhase < .5)) stepSound(false);
@@ -711,7 +719,8 @@ export class Player {
       this.wantJump = false;
       this.coyote = 0.04;
     } else if (this.jumpBuffer > 0 && this.coyote > 0) {
-      this.vel.y = this.world.jumpVel;
+      if (this.grind) jumpFromRail(this,wx,wz);
+      else this.vel.y = this.world.jumpVel;
       this.jumpBuffer = 0; this.coyote = 0; sfx('jump');
     } else if (this.jumpBuffer > 0 && !this.grounded && this.djumpTime > 0 && !this._airJumped) {
       this.vel.y = this.world.jumpVel * 1.5;

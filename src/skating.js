@@ -35,7 +35,7 @@ export function createSkaterRig(mounted) {
   }
   hips.updateMatrixWorld(true);
   return { bones, hips, chest, head, arms, legs, mounted, phase:0, pace:0, air:0,
-    steer:0, direction:1, reverse:false, bank:0, landing:0,
+    steer:0, direction:1, reverse:false, bank:0, landing:0, slide:0, stance:1,
     slope:up.clone(), travel:new THREE.Vector3() };
 }
 
@@ -57,16 +57,21 @@ export function skateRate(speed) {
   return Math.min(1.36,.62+.05*speed) * Math.min(1,speed/3.5);
 }
 
-function skate(rig, dt, facing, grounded, speed) {
-  const { hips, legs, pace, air } = rig;
-  if (grounded) rig.phase = (rig.phase + dt*skateRate(speed)) % 1;
-  const drive = pace * (1-air);
+function skate(rig, dt, facing, grounded, speed, grinding) {
+  const { hips, legs, pace, air, slide } = rig;
+  if (grounded && !grinding) rig.phase = (rig.phase + dt*skateRate(speed)) % 1;
+  const drive = pace * (1-air)*(1-slide);
   const side = local.x/Math.max(1,speed), forward = local.z/Math.max(1,speed);
   // Hysteresis keeps the hips from flipping when the player aims across a strafe.
   if (forward < -.47) rig.reverse = true;
   if (forward > .47 || speed < .4) rig.reverse = false;
   const sign = rig.reverse ? -1 : 1;
-  const heading = speed > .4 ? clamp(Math.atan2(side*sign,forward*sign),-1.16,1.16) : 0;
+  let heading = speed > .4 ? clamp(Math.atan2(side*sign,forward*sign),-1.16,1.16) : 0;
+  if (grinding) {
+    // Stand across the rail, with the upper body free to aim down either side.
+    if (side*rig.stance<-.38) rig.stance *= -1;
+    heading = clamp(Math.atan2(-forward*rig.stance,side*rig.stance),-1.5,1.5);
+  }
   rig.steer += clamp(damp(rig.steer,heading,12,dt)-rig.steer,-6*dt,6*dt);
   rig.direction = damp(rig.direction,sign,10,dt);
   if (dt > 0) {
@@ -81,7 +86,7 @@ function skate(rig, dt, facing, grounded, speed) {
   const wave = (rig.phase-.14)*Math.PI*2;
   const weight = -Math.cos(wave)*drive*reachScale;
   const shift = weight*.135 + rig.bank*.21*rig.direction;
-  hips.position.set(shift,.795-.136*drive+.014*Math.cos(2*wave)*drive-.052*rig.landing,0)
+  hips.position.set(shift,.795-.136*drive+.014*Math.cos(2*wave)*drive-.052*rig.landing-.187*slide,0)
     .applyAxisAngle(up,rig.steer);
   hips.rotation.y = rig.steer-weight*.145;
   const back = (1-rig.direction)*.5;
@@ -93,16 +98,16 @@ function skate(rig, dt, facing, grounded, speed) {
     const out = push-smoothstep(t,.615,.978);
     // Backwards C-cuts sweep the heel out and keep the wheels down.
     const lift = Math.sin(Math.PI*smoothstep(t,.56,1))*stride*(1-back);
-    const x = s*(.155 + stride*(.314*out*(1-.27*back)-.035) + air*.046);
+    const x = s*(.155 + stride*(.314*out*(1-.27*back)-.035) + air*.046 + slide*.106);
     const along = .121-.365*(push-smoothstep(t,.69,1));
     const z = stride*(along*(1-back)+back*(.239*out-.103))+air*s*.197;
-    const edge = s*.33*out*stride-rig.bank*.54*rig.direction;
+    const edge = s*.33*out*stride-rig.bank*.54*rig.direction+slide*.18;
     const y = .145 + Math.abs(edge)*.026 + .138*lift + air*(.184+s*.034);
     leg.ankle.set(x,y,z).applyAxisAngle(up,rig.steer).applyQuaternion(floor);
     leg.yaw = rig.steer + s*(.09-.066*drive+.29*out*stride*rig.direction);
     toe.set(.47*lift+air*(.3-s*.23),leg.yaw,edge);
     leg.foot.quaternion.setFromEuler(toe).premultiply(floor);
-    leg.spin = grounded && lift < .01 ? speed*rig.direction/WHEEL_RADIUS : leg.spin*Math.exp(-1.35*dt);
+    leg.spin = grounded && lift < .01 && !grinding ? speed*rig.direction/WHEEL_RADIUS : leg.spin*Math.exp(-1.35*dt);
     leg.roll = (leg.roll+leg.spin*dt)%(2*Math.PI);
     for (const wheel of leg.wheels) wheel.rotation.x = leg.roll;
     // Drop the pelvis on slopes before the downhill skate loses contact.
@@ -114,7 +119,7 @@ function skate(rig, dt, facing, grounded, speed) {
   return weight;
 }
 
-export function poseSkater(rig, dt, facing, velocity, grounded, pitch, main, offHand, kick) {
+export function poseSkater(rig, dt, facing, velocity, grounded, pitch, main, offHand, kick, grinding=false) {
   const { hips, chest, head, arms, mounted } = rig;
   inverse.copy(facing).invert();
   if (velocity) local.copy(velocity).applyQuaternion(inverse);
@@ -125,6 +130,7 @@ export function poseSkater(rig, dt, facing, velocity, grounded, pitch, main, off
   rig.pace = damp(rig.pace,Math.min(1,speed/7),10,dt);
   rig.landing = damp(rig.landing,grounded ? rig.air : 0,grounded ? 17 : 9,dt);
   rig.air = damp(rig.air,grounded ? 0 : 1,15,dt);
+  rig.slide = damp(rig.slide,grinding ? 1 : 0,23,dt);
   let weight = 0;
   if (mounted) {
     hips.position.y = .683-.018*rig.pace;
@@ -135,7 +141,7 @@ export function poseSkater(rig, dt, facing, velocity, grounded, pitch, main, off
       leg.foot.rotation.x = -.38;
     }
   } else {
-    weight = skate(rig,dt,facing,grounded,speed);
+    weight = skate(rig,dt,facing,grounded,speed,grinding);
   }
   const drive = rig.pace*(1-rig.air);
   const lean = mounted ? .14*drive : .31*drive+.16*rig.air+.1*rig.landing;
@@ -150,7 +156,7 @@ export function poseSkater(rig, dt, facing, velocity, grounded, pitch, main, off
       arms[i].rotation.set(-pitch-recoil,0,s*.038,'XYZ');
       arms[i].quaternion.premultiply(inverse);
     } else {
-      arms[i].rotation.set(.49+weight*s*.73,-s*.21+weight*.37,s*(.1+.23*drive+.48*rig.air),'ZXY');
+      arms[i].rotation.set(.49+weight*s*.73,-s*.21+weight*.37,s*(.1+.23*drive+.48*rig.air+.82*rig.slide),'ZXY');
     }
   }
   hips.updateMatrixWorld(true);

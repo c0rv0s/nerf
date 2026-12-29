@@ -39,6 +39,7 @@ import { EnvironmentBatch, asteroidBodyGeometry, livingLimbGeometry, roundedDeck
 import { bloomScale, bloomCrossing, bloomRayBoundary } from './bloom-seams.js';
 import { buildOrrery } from './orrery-map.js';
 import { createTransitSchedule, NEON_TRANSIT_CONTROLS, NEON_TRANSIT_STATIONS } from './neon-transit.js';
+import { addGrindRail } from './grind.js';
 import { RED_ROCK_RANGE_BOUNDS, SANCTUM_PORTALS, SHARED_STARTS, mapMatchTime } from './map-rules.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -2805,8 +2806,22 @@ function addMonorailTrain(scene, world, schedule) {
     for (let i = -5; i <= 5; i++)
       body.box(i * .5, .008, side * 2, .21, .016, .18, skirt, .48 * side);
   }
-  addPart(-7.85, 1.42, 0, 0.34, 2.55, 4.8, bodyMat);
-  addPart(7.85, 1.42, 0, 0.34, 2.55, 4.8, bodyMat);
+  for (const end of [-1,1]) {
+    addPart(end*7.85,1.42,0,.34,2.55,4.8,bodyMat);
+    const lamp = end>0 ? edge : trimMat;
+    body.box(end*7.87,2.81,0,.42,.25,4.78,skirt);
+    body.box(end*7.87,.02,0,.46,.39,4.75,skirt);
+    body.box(end*8.05,1.98,0,.09,1.3,4.44,skirt);
+    body.box(end*8.06,.53,0,.11,.38,4.8,skirt);
+    body.box(end*8.13,.55,0,.04,.14,4.8,trimMat);
+    for (const sign of [-1,1]) {
+      body.box(end*8.1,1.99,sign*1.08,.035,1.04,1.98,glassMat);
+      body.box(end*8.12,2.42,sign*1.08,.024,.046,1.98,edge);
+      body.box(end*8.06,1.02,sign*1.57,.13,.42,1.27,skirt);
+      for (let i=0;i<3;i++) body.box(end*8.14,1.02,sign*(1.2+i*.37),.07,.24,.29,lamp);
+    }
+    for (let i=0;i<3;i++) body.box(end*8.05,.91+i*.11,0,.07,.065,1.32,skirt);
+  }
   body.flush("neon-train");
 
   const local = V(),
@@ -2830,7 +2845,8 @@ function addMonorailTrain(scene, world, schedule) {
     for (const ch of characters) {
       if (!ch.alive) continue;
       local.copy(ch.pos).applyMatrix4(inverse);
-      if (Math.abs(local.x) < 7.9 && Math.abs(local.z) < 2.6 && local.y > -0.5 && local.y < 3.4)
+      if (!ch.grind && !ch.grinding && !ch.trainBump &&
+          Math.abs(local.x) < 7.9 && Math.abs(local.z) < 2.6 && local.y > -0.5 && local.y < 3.4)
         ch.pos.copy(local).applyMatrix4(group.matrixWorld);
     }
     onboardPowerup.pos.set(0, 0.25, 0).applyMatrix4(group.matrixWorld);
@@ -4859,6 +4875,9 @@ function buildFortress(scene) {
   // battlement. They are real colliders, not a decorative shell.
   addBox(scene, world, 35.75, 8.22, 30.15, 47.5, 0.9, 0.3, fortress.gold);
   addBox(scene, world, 35.75, 8.22, 33.85, 47.5, 0.9, 0.3, fortress.gold);
+  addGrindRail(world, [[-1.85,8.82,-37.95],[-1.85,8.82,12.95]]);
+  addGrindRail(world, [[1.85,8.82,-11.7],[1.85,8.82,12.95]]);
+  for (const z of [30.15,33.85]) addGrindRail(world, [[12.05,8.69,z],[59.45,8.69,z]]);
 
   // Arcade walls just inside the battlements: the walkway above becomes the
   // roof of a covered perimeter corridor (gaps = doorways; also gaps at ramps)
@@ -6633,6 +6652,7 @@ function addNeonTransit(scene, world) {
   });
   const railPoint = (t) => V(...points[Math.min(count, Math.round(t * count))]);
   const schedule = createTransitSchedule(points, NEON_TRANSIT_STATIONS.map(s=>s.controlIndex*24), 22, 5);
+  addGrindRail(world, points.map(([x,y,z])=>[x,y-.50,z]), { width:1.02, loop:true, train:true });
   const batch = new EnvironmentBatch(scene);
   const concrete = mat(0x3f4868, { roughness: 0.8 });
   const pink = new THREE.MeshBasicMaterial({
@@ -13720,12 +13740,14 @@ function buildTidebreaker(scene) {
   // Rail runs have actual posts and two rails, but share the merged static
   // steel material. Openings line up with ramps rather than being decorative.
   const addRailRun = (axis, fixed, y, start, end, openings = []) => {
+    const powered = axis === 'x' && Math.abs(fixed) === 38.65;
+    const height = powered ? 1.39 : 2.1;
     const openAt = u => openings.some(([a, b]) => u >= a && u <= b);
     for (let u = start; u <= end + 0.01; u += 4) {
       if (openAt(u)) continue;
       const x = axis === 'x' ? u : fixed;
       const z = axis === 'x' ? fixed : u;
-      addBox(scene, world, x, y + 1.05, z, 0.16, 2.1, 0.16, railSteel, {
+      addBox(scene, world, x, y + height/2, z, 0.16, height, 0.16, railSteel, {
         roughness: 0.42, metalness: 0.62, debugName: 'rail post',
       });
     }
@@ -13734,7 +13756,8 @@ function buildTidebreaker(scene) {
     for (const [a, b] of [...segments, [end, end]]) {
       const stop = Math.min(end, a);
       const len = stop - runStart;
-      if (len > 0.3) for (const h of [0.72, 1.65]) {
+      if (powered && len>12) addGrindRail(world, [[runStart,y+1.41,fixed],[stop,y+1.41,fixed]]);
+      if (len > 0.3) for (const h of [0.72, powered ? 1.32 : 1.65]) {
         addBox(scene, world,
           axis === 'x' ? (runStart + stop) / 2 : fixed,
           y + h,
@@ -15227,6 +15250,7 @@ function buildOlympusMons(scene) {
   // jump apex; both short ends stay open for deliberate drops and lift play.
   for (const side of [-1, 1]) {
     const railX = side * 8.35;
+    addGrindRail(world, [[railX,61.72,-14.45],[railX,61.72,14.45]]);
     for (const [y, h] of [[60.96, 0.2], [61.56, 0.24]]) {
       addBox(scene, world, railX, y, 0, 0.34, h, 29, 0xb88748, {
         tex: 'olympus-palace', repeat: [1, 7],

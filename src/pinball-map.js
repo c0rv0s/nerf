@@ -1,4 +1,5 @@
 import { Parts } from './toy-parts.js';
+import { addGrindRail } from './grind.js';
 import { sequence } from './horizon.js';
 import * as THREE from 'three';
 import { EnvironmentBatch } from './environment-design.js';
@@ -431,6 +432,19 @@ export function buildPinball(scene, { newWorld, triangleMeshColliderFromMesh, ba
       batch.box(s * 31.3, 8.4, u * 10, 4.7, .22, 2.32, strip);
     }
     ramp(s * 15, 0, s * 14, 0, 8.6, 6.5, strip);
+    // Bank up, carve across the upper deck and return to the floor.
+    const endLine = [[-13.28,.16,s*16]];
+    const sideLine = [[s*15,.16,-4.08]];
+    for (let j=0;j<=20;j++) {
+      const a = j*Math.PI/20;
+      sideLine.push([s*(29+4.08*Math.sin(a)),6.66,-4.08*Math.cos(a)]);
+      if (j<=10) endLine.push([-10.18-3.1*Math.cos(a),4.16,s*(28+3.1*Math.sin(a))]);
+      if (j>=10) endLine.push([10.18-3.1*Math.cos(a),4.16,s*(28+3.1*Math.sin(a))]);
+    }
+    endLine.push([13.28,.16,s*16]);
+    sideLine.push([s*15,.16,4.08]);
+    addGrindRail(world,endLine);
+    addGrindRail(world,sideLine);
     bumper(0, s * 22.5, 0, s * 8.55, 17);
     // Banked cover on the starting platform, with an open central runway.
     for (const u of [-1, 1]) {

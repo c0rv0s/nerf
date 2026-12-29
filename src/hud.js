@@ -143,6 +143,11 @@ export class HUD {
       setStyle(e.jetpack, 'display', 'block');
       setClass(e.jetpack, 'panel drowning');
       setText(e.jetpack, "YOU'RE DROWNING · RETURN TO THE SURFACE");
+    } else if (player.alive && player.grind) {
+      const { warning, speed } = player.grind;
+      setStyle(e.jetpack, 'display', 'block');
+      setClass(e.jetpack, warning ? 'panel cooling' : 'panel active');
+      setText(e.jetpack, warning ? 'TRAIN · JUMP CLEAR' : `GRIND · ${Math.round(speed*3.6)} KM/H`);
     } else if (world?.mounted) {
       const stamina = Math.max(0, player.gallopStamina || 0);
       setStyle(e.jetpack, 'display', 'block');

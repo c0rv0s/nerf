@@ -3,6 +3,7 @@
 // walkable ramps (heightfield strips).
 import * as THREE from 'three';
 import { rayTriangleCandidates } from './triangle-ray-grid.js';
+import { catchGrind, moveGrind } from './grind.js';
 
 export const rand = (a, b) => a + Math.random() * (b - a);
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -791,13 +792,24 @@ const _moveHit = { hit: false, ny: 0, nx: 0, nz: 0 };
 // that a capsule cannot jump completely through a thin floor between checks.
 // char: {pos, vel, radius, height}; world: {colliders, ramps, gravity}
 export function moveCharacter(char, world, dt) {
+  const rails = world.grindIndex && char.isPlayer != null && !world.mounted;
+  if (rails) {
+    const riding = moveGrind(char,world,dt);
+    if (riding != null) return riding;
+  }
   const gravity = world.gravityAt?.(char.pos, char) ?? world.gravity;
   const dash = char.dash?.active ? char.dash.velocity.length() : 0;
   const estimatedTravel = (char.vel.length() + dash) * dt + gravity * dt * dt * 0.5;
   const steps = Math.min(dash ? 12 : 4, Math.max(1, Math.ceil(estimatedTravel / (dash ? .37 : .5))));
   const stepDt = dt / steps;
   let grounded = false;
-  for (let i = 0; i < steps; i++) grounded = moveCharacterStep(char, world, stepDt);
+  const landing = rails && !char.grounded && !char.grindLock && !dash &&
+    !char.grappleAttached && !char.jetpack?.active && !(char.paralyzeT>0);
+  for (let i = 0; i < steps; i++) {
+    const before = char.pos.y;
+    grounded = moveCharacterStep(char, world, stepDt);
+    if (landing && char.vel.y<=.01 && char.pos.y<=before+.08 && catchGrind(char,world,before)) return true;
+  }
   const wind = world.updraft;
   if (wind && (Math.abs(char.pos.x) > wind.x || Math.abs(char.pos.z) > wind.z)) {
     // The current above a forest cliff carries a jumper back over the treetops.

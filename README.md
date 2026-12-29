@@ -164,6 +164,10 @@ Shift also dashes unless it controls a grapple or a horse. Picking up a
 grapple moves your blaster to the left hand. Left-click fires the blaster.
 Right-click attaches or releases the right-hand grapple.
 
+Land on a yellow-striped rail to grind. Steer as you jump to launch off it.
+Electric skates pull uphill and pick up speed downhill. Watch for the train
+on Neon Heights. It can knock you off the track.
+
 On touch, drag the left half to move and swipe the right half to aim.
 Hold Fire to shoot, hold Jump to jump, swim or use a jetpack, and tap
 Swap to cycle loaded weapons. The Dash button becomes Gallop on horseback.

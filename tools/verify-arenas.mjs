@@ -120,9 +120,53 @@ try {
         for (const i of reached) for (const j of nodes[i].links) reached.add(j);
         if (reached.size !== nodes.length) throw Error('Detached fortress waypoints');
       }
+      const jumps = {
+        pinball: [[13.28,.02,10.4],[13.28,16]],
+        fortress: [[.84,7.82,-5],[-1.85,-5]],
+        olympus: [[11.15,60.52,0],[8.35,0]],
+        tidebreaker: [[-24,8.02,36.3],[-24,38.65]],
+      };
+      function grind(start,[x,z]) {
+        p.spawn(p.pos.clone().fromArray(start));
+        p.yaw = Math.atan2(start[0]-x,start[2]-z);
+        const advance = () => p.update(1/60,()=>{});
+        for (let i=0;i<10;i++) advance();
+        p.wantJump = p.keys.KeyW = true;
+        for (let i=0;i<65 && !p.grind;i++) advance();
+        p.keys.KeyW = false;
+        if (!p.grind) throw Error('Missed rail from '+start);
+        const before = p.pos.clone();
+        for (let i=0;i<15;i++) advance();
+        if (!p.grind || before.distanceTo(p.pos)<3) throw Error('Rail stalled');
+        p.wantJump = p.keys.KeyD = true;
+        advance();
+        p.keys.KeyD = false;
+        if (p.grind || p.grounded || p.vel.y<5) throw Error('Cannot jump off rail');
+      }
+      if (jumps[g.mapDef.id]) grind(...jumps[g.mapDef.id]);
+      if (g.world.mounted && g.world.grindRails) throw Error('Mounted arena has skate rails');
       if (g.mapDef.id === 'city') {
         const { transit:rail } = g.world, dt = 1/60;
         const local = point => rail.group.worldToLocal(point.clone());
+        for (const {x,y,z,yaw} of g.world.transitStations) {
+          rail.update(0,y===10 ? 12 : 0,[]);
+          for (const s of [-5.3,5.3]) grind([x+Math.sin(yaw)*s,y+.025,z+Math.cos(yaw)*s],[x,z]);
+        }
+        for (const sign of [-1,1]) {
+          rail.update(0,6,[]);
+          const point = rail.schedule.atDistance(rail.pose.distance+(sign>0 ? 10 : 17));
+          p.spawn(p.pos.clone().fromArray(point.position));
+          p.yaw = Math.atan2(-point.tangent[0]*sign,-point.tangent[2]*sign);
+          p.pos.y -= .4;
+          p.update(dt,()=>{});
+          if (!p.grind) throw Error('Failed to catch rail near moving train');
+          let i=0;
+          const advance = () => { rail.update(dt,6+(++i)*dt,[p]); p.update(dt,()=>{}); };
+          while (i<90 && p.grind) advance();
+          if (!p.trainBump || p.grind) throw Error('Train failed to knock off skater');
+          for (let j=0;j<22;j++) advance();
+          if (Math.abs(local(p.pos).z)<2.85) throw Error('Skater stuck to moving train');
+        }
         for (const t of [6, 9.45, 11.2, rail.schedule.cycle-2]) for (const side of [-1,1]) {
           rail.update(0, t, []);
           if (rail.pose.station >= 0) throw Error('Expected a moving train');

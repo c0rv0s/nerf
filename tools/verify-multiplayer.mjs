@@ -196,7 +196,26 @@ try {
     await fallback.keyboard.down('w');
     await seePose(true, true);
     await fallback.keyboard.up('w');
-    console.log('Relay skater pushes, tucks and lands on both viewers');
+    await fallback.evaluate(() => {
+      const { player:p,world:w } = __game();
+      const { schedule,pose } = w.transit;
+      const rail = schedule.atDistance(pose.distance+60);
+      p.pos.fromArray(rail.position);
+      p.vel.set(0,-1,0);
+      p.grounded = false;
+      p.yaw = Math.atan2(-rail.tangent[0],-rail.tangent[2]);
+    });
+    await wait(fallback, () => __game().player.grind && __audio().rail);
+    const seeGrind = active => Promise.all([host,guest].map(page =>
+      page.waitForFunction(({ id,active }) => {
+        const c = __game().characters.find(ch => ch.id === id);
+        return c?.grinding === active && (active ? c.mesh.runner.slide>.8 : c.mesh.runner.slide<.1);
+      },{ id,active })));
+    await seeGrind(true);
+    await fallback.keyboard.press('Space');
+    await wait(fallback, () => !__game().player.grind && !__audio().rail);
+    await seeGrind(false);
+    console.log('Both viewers see relay strides, jumps, grinds and release');
   }
   if (arena === 'olympus') {
     for (const kind of ['gold', 'silver', 'jetpack']) {

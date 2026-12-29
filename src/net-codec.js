@@ -49,6 +49,7 @@ export function packInput(msg) {
   if (msg.motionEpoch) out.me = msg.motionEpoch;
   if (msg.jetpackActive) out.jp = 1;
   if (typeof msg.grounded === 'boolean') out.g = +msg.grounded;
+  if (msg.grinding) out.rg = 1;
   if (msg.grappleAnchor) out.ga = packVec3(msg.grappleAnchor, 100);
   if (msg.alive === false) out.al = 0;
   if (Array.isArray(msg.shots) && msg.shots.length) {
@@ -92,6 +93,7 @@ export function unpackInput(pkt) {
     weapon: pkt.w || 'blaster',
     jetpackActive: !!pkt.jp,
     grounded: pkt.g == null ? undefined : pkt.g === 1,
+    grinding: pkt.rg === 1,
     grappleAnchor: pkt.ga ? unpackVec3(pkt.ga) : null,
     sampledAt: Number(pkt.s) || 0,
     alive: pkt.al !== 0,
@@ -123,6 +125,7 @@ function quantizePlayer(p) {
     pos: { x: q(p.pos?.x, 100), y: q(p.pos?.y, 100), z: q(p.pos?.z, 100) },
     vel: { x: q(p.vel?.x, 100), y: q(p.vel?.y, 100), z: q(p.vel?.z, 100) },
     grounded: p.grounded,
+    grinding: !!p.grinding,
     yaw: q(p.yaw, 1000),
     pitch: q(p.pitch, 1000),
     up: { x: q(p.up?.x ?? 0, 1000), y: q(p.up?.y ?? 1, 1000), z: q(p.up?.z ?? 0, 1000) },
@@ -187,6 +190,7 @@ function packPlayerFull(p) {
   if (Number.isFinite(p.warmup) && p.warmup >= 0) out.wu = q(p.warmup, 100);
   if (p.jetpack) out.jp = p.jetpackActive ? 2 : 1;
   if (typeof p.grounded === 'boolean') out.g = +p.grounded;
+  if (p.grinding) out.rg = 1;
   if (p.grapple) out.gr = 1;
   if (p.dualBlaster) out.db = 1;
   if (p.grappleAnchor) out.ga = packVec3(p.grappleAnchor, 100);
@@ -203,6 +207,7 @@ function unpackPlayerFull(cp) {
     pos: unpackVec3(cp.p),
     vel: unpackVec3(cp.v),
     grounded: cp.g == null ? undefined : cp.g === 1,
+    grinding: cp.rg === 1,
     yaw: Number(cp.y) || 0,
     pitch: Number(cp.pi) || 0,
     up: cp.u ? unpackVec3(cp.u, { x: 0, y: 1, z: 0 }) : { x: 0, y: 1, z: 0 },
@@ -244,6 +249,7 @@ function diffPlayer(base, cur) {
   setIf('p', base.pos, cur.pos, packVec3(cur.pos, 100));
   setIf('v', base.vel, cur.vel, packVec3(cur.vel, 100));
   setIf('g', base.grounded, cur.grounded, cur.grounded == null ? null : +cur.grounded);
+  setIf('rg', base.grinding, cur.grinding, +cur.grinding);
   setIf('y', base.yaw, cur.yaw, cur.yaw);
   setIf('pi', base.pitch, cur.pitch, cur.pitch);
   setIf('u', base.up, cur.up, packVec3(cur.up, 1000));
@@ -293,6 +299,7 @@ function applyPlayerDiff(base, d) {
   if ('p' in d) out.pos = unpackVec3(d.p);
   if ('v' in d) out.vel = unpackVec3(d.v);
   if ('g' in d) out.grounded = d.g == null ? undefined : d.g === 1;
+  if ('rg' in d) out.grinding = d.rg === 1;
   if ('y' in d) out.yaw = Number(d.y) || 0;
   if ('pi' in d) out.pitch = Number(d.pi) || 0;
   if ('u' in d) out.up = unpackVec3(d.u, { x: 0, y: 1, z: 0 });

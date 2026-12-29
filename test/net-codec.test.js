@@ -95,6 +95,7 @@ test('packInput / unpackInput round-trips compact input with shots and shrinks w
   assert.equal(unpacked.weapon, 'hyper');
   assert.equal(unpacked.grounded, false);
   assert.equal(unpackInput(packInput({ ...raw, grounded:true })).grounded, true);
+  assert.equal(unpackInput(packInput({ ...raw, grounded:true, grinding:true })).grinding, true);
   assert.equal(unpackInput(packInput({ ...raw, grounded:undefined })).grounded, undefined);
   assert.equal(unpacked.firing, true);
   assert.ok(Math.abs(unpacked.pos.x - 12.35) < 0.011);
@@ -145,12 +146,14 @@ test('SnapshotDeltaEncoder / SnapshotDeltaDecoder handles keyframes, deltas, and
   };
 
   baseSnap.players[1].grounded = true;
+  baseSnap.players[1].grinding = true;
   const kf = enc.encode(baseSnap);
   assert.equal(kf.t, 'sk');
   const decodedKf = dec.decode(kf);
   assert.equal(decodedKf.players.length, 2);
   assert.equal(decodedKf.players[1].pos.x, 10);
   assert.equal(decodedKf.players[1].grounded, true);
+  assert.equal(decodedKf.players[1].grinding, true);
 
   // Delta frame 2 (simulate packet loss by NOT decoding it!)
   const snap2 = {
@@ -175,12 +178,13 @@ test('SnapshotDeltaEncoder / SnapshotDeltaDecoder handles keyframes, deltas, and
     worldTime: 1.55,
     players: [
       baseSnap.players[0],
-      { ...baseSnap.players[1], pos: { x: 11.0, y: 0.1, z: 10 }, hp: 88, grounded:false },
+      { ...baseSnap.players[1], pos: { x: 11.0, y: 0.1, z: 10 }, hp: 88, grounded:false, grinding:false },
     ],
   };
   const d3 = enc.encode(snap3);
   const decoded3 = dec.decode(d3);
   assert.equal(decoded3.players[1].grounded, false);
+  assert.equal(decoded3.players[1].grinding, false);
   assert.equal(decoded3.seq, 3);
   assert.equal(decoded3.players[1].pos.x, 11);
   assert.equal(decoded3.players[1].hp, 88);

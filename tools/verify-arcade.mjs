@@ -70,7 +70,7 @@ async function checkInputs(touch) {
       });
     }
     const [x, y] = await angle();
-    const rad = .0022 * amount * (touch ? 2.4 : 1);
+    const rad = .0022 * amount * (touch ? 2.4 : .8);
     assert.ok(Math.abs(yaw - x - rad * 60) < .0001, name + ' yaw ' + (yaw - x));
     assert.ok(Math.abs(pitch - y - rad * 20) < .0001, name + ' pitch ' + (pitch - y));
   };
@@ -98,7 +98,7 @@ async function checkInputs(touch) {
       document.dispatchEvent(new MouseEvent('mousemove', motion));
       return [p.yaw-yaw, p.pitch-pitch, p.yaw-p.camera.rotation.y, p.pitch-p.camera.rotation.x];
     });
-    assert.deepEqual(change.map(v=>Math.round(v*1000)), [-55,33,0,0]);
+    assert.deepEqual(change.map(v=>Math.round(v*10000)), [-440,264,0,0]);
   }
   console.log(name + ' sensitivity, persistence, reset, dash and resume OK');
   await page.route('**/api/leaderboard?score=*', route =>

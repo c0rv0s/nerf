@@ -4,6 +4,7 @@ import { podium } from './toy-parts.js';
 import { finishRound, nextArena, recordFor } from './arcade-records.js';
 import { aimRound, FXPool } from './foam.js';
 import { motionVelocity } from './dash.js';
+import { catchGrind } from './grind.js';
 import { FrameBudget, RenderQueue, pixelRatio } from './frame-budget.js';
 import { createSkaterPass, poseRunner, setKitColor } from './runner.js';
 import { localLighting, releaseModels } from './render-resources.js';
@@ -1955,6 +1956,8 @@ function applyHostHandoffSnapshot(snap) {
     if (state.up && ch.up) ch.up.set(state.up.x || 0, state.up.y ?? 1, state.up.z || 0).normalize();
     ch.shotAck = state.shotAck || 0;
     ch._bloomRecursionLevel = state.motionEpoch || 0;
+    if (ch.remoteHuman) ch.grinding = !!state.grinding;
+    else if (!ch.isPlayer && state.grinding && G.world.grindIndex) catchGrind(ch,G.world,ch.pos.y);
     ch.hp = state.hp;
     ch.alive = state.alive !== false;
     ch.score = state.score || 0;
@@ -2106,6 +2109,7 @@ function updateRemoteHumanMotion(ch, input, dt) {
     const rawPos = new THREE.Vector3(input.pos.x, input.pos.y, input.pos.z);
     ch._bloomRecursionLevel = input.motionEpoch || 0;
     ch.grounded = input.grounded;
+    ch.grinding = !!input.grinding;
     if (input.vel) net.velocity.set(input.vel.x || 0, input.vel.y || 0, input.vel.z || 0);
     else net.velocity.copy(rawPos).sub(net.lastInputPos).multiplyScalar(1 / Math.max(.001,(receivedAt-net.lastInputAt)/1000));
     if (net.velocity.lengthSq() > 120*120) net.velocity.setLength(120);
@@ -2500,6 +2504,7 @@ function applyMultiplayerSnapshot(snap) {
     remote.grapple = state.grapple === true;
     remote.targetYaw = state.yaw || 0;
     remote.grounded = state.grounded;
+    remote.grinding = !!state.grinding;
     if (state.up) remote.up.set(state.up.x || 0, state.up.y ?? 1, state.up.z || 0).normalize();
     setRemoteGrappleState(remote, state.grappleAnchor);
     setNameTag(remote, remote.name, remote.color);
@@ -4633,7 +4638,7 @@ for (const source of Object.keys(lookSpeed)) {
   const slider = byId(source + 'look');
   const key = 'nerf-arena-look-' + source;
   const apply = () => {
-    lookSpeed[source] = slider.valueAsNumber / 100;
+    lookSpeed[source] = slider.valueAsNumber / 100 * (source === 'mouse' ? .8 : 1);
     const percent = slider.value + '%';
     setText(byId(source + 'percent'), percent);
     slider.setAttribute('aria-valuetext', percent);
@@ -4993,7 +4998,10 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
   }
   if (e.code === 'KeyF' && !e.repeat) { enterFullscreen(); e.preventDefault(); }
-  if (e.code === 'Space') { G.player.wantJump = true; e.preventDefault(); }
+  if (e.code === 'Space') {
+    if (!e.repeat || !G.player.grind) G.player.wantJump = true;
+    e.preventDefault();
+  }
   if (e.code === 'Tab') { G.showBoard = true; e.preventDefault(); }
   const slot = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9'].indexOf(e.code);
   const mapWeapons = G.world?.availableWeapons || WEAPON_ORDER;
@@ -5305,6 +5313,12 @@ function updateMatchAudio(dt) {
     if (ch === player) continue;
     if (ch.score >= player.score) lead = false;
     if (!ch.alive || ch.grounded === false || ch.pos.distanceToSquared(player.pos) > 18 * 18) continue;
+    if (ch.grind || ch.grinding) {
+      if (!ch.onRail) sfx('railLock',ch.pos);
+      ch.onRail = true;
+      continue;
+    }
+    ch.onRail = false;
     const rig = ch.mesh?.runner;
     if (rig && !rig.mounted) {
       const foot = rig.phase < .5;
@@ -5373,7 +5387,8 @@ function tick(_presentationTime, xrFrame) {
     step(dt);
   }
   const local = !G.paused && !G.over && G.player.alive && !mobilePauseOpen && !vr.paused ? G.player : null;
-  setEquipmentAudio(!!local?.jetpack?.active, !!local?.grappleAttached && local.grappleRopeLength > GRAPPLE_MIN_LENGTH);
+  setEquipmentAudio(!!local?.jetpack?.active, !!local?.grappleAttached && local.grappleRopeLength > GRAPPLE_MIN_LENGTH,
+    local?.grind?.speed || 0);
   if (!vr.active) updateDeathCamera(dt);
   updateUnderwaterFx(dt);
   updateFoliageFx(dt);
@@ -6720,6 +6735,7 @@ function serializeCharacter(ch, i) {
     pos: { x: ch.pos.x, y: ch.pos.y, z: ch.pos.z },
     vel: motionVelocity(ch),
     grounded: ch.grounded,
+    grinding: !!(ch.grind || ch.grinding),
     yaw: ch.yaw ?? ch.aimYaw ?? 0,
     pitch: ch.pitch ?? 0,
     up: ch.up ? { x: ch.up.x, y: ch.up.y, z: ch.up.z } : { x: 0, y: 1, z: 0 },
