@@ -54,6 +54,10 @@ function temporaryPickupMesh(def) {
 
 function placePickupMesh(mesh, def, t = 0, phase = 0) {
   const up = pickupUp(def);
+  if (def.up && def.kind !== 'points') {
+    mesh.quaternion.setFromUnitVectors(WORLD_UP, up);
+    mesh.rotateY(t * 2);
+  }
   const height = pickupFloatHeight(def) + Math.sin(t * 2 + phase) * 0.18;
   mesh.position.copy(def.pos).addScaledVector(up, height);
 }
@@ -403,7 +407,7 @@ export class PickupManager {
         }
         continue;
       }
-      if (it.def.kind !== 'points') it.mesh.rotation.y += dt * 2;
+      if (!it.def.up && it.def.kind !== 'points') it.mesh.rotation.y += dt * 2;
       placePickupMesh(it.mesh, it.def, this.t, it.phase);
       for (const L of it.lights) L.position.copy(it.mesh.position);
       if (it.hostMirror) continue;

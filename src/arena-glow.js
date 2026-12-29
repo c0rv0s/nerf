@@ -29,8 +29,41 @@ const filter = `
 const composite = `
   varying vec2 vUv;
   uniform sampler2D source, nearGlow, midGlow, farGlow;
+  #ifdef CONTACT
+    uniform sampler2D depthMap;
+    uniform vec4 frustum;
+    float viewDistance(vec2 uv) {
+      float d = texture2D(depthMap, uv).x;
+      return frustum.z / (frustum.w - d);
+    }
+    // Opposite samples cancel on a flat surface, including inclined ramps.
+    float pocket(vec2 axis, vec3 eye, float radius) {
+      vec2 offset = radius * axis / (eye.z * frustum.xy);
+      vec2 a = vUv - offset, b = vUv + offset;
+      vec3 left  = vec3((a - .5) * frustum.xy, 1.) * viewDistance(a) - eye;
+      vec3 right = vec3((b - .5) * frustum.xy, 1.) * viewDistance(b) - eye;
+      vec2 len = vec2(length(left), length(right));
+      float weight = 1. - smoothstep(.6, 1.65, max(len.x,len.y));
+      float cavity = -left.z / max(len.x,.003) - right.z / max(len.y,.003);
+      return weight * clamp(cavity-.047, 0., 1.);
+    }
+    float occlusion() {
+      float z = viewDistance(vUv);
+      vec3 eye = vec3((vUv - .5) * frustum.xy, 1.) * z;
+      float r = min(.62, z * .042);
+      float shade = pocket(vec2(1.,0.),eye,r) + pocket(vec2(0.,1.),eye,r)
+                  + pocket(vec2(.707,.707),eye,r) + pocket(vec2(.707,-.707),eye,r);
+      r *= .34;
+      shade += pocket(vec2(.924,.383),eye,r) + pocket(vec2(-.383,.924),eye,r)
+             + pocket(vec2(.383,.924),eye,r) + pocket(vec2(.924,-.383),eye,r);
+      return shade * .118 * smoothstep(.58,1.4,z) * (1. - smoothstep(29.,72.,z));
+    }
+  #endif
   void main() {
     vec3 c = texture2D(source, vUv).rgb;
+    #ifdef CONTACT
+      c *= 1. - vec3(.78, .72, .62) * occlusion();
+    #endif
     c += .11 * texture2D(nearGlow, vUv).rgb
        + .12 * texture2D(midGlow, vUv).rgb
        + .15 * texture2D(farGlow, vUv).rgb;
@@ -56,7 +89,8 @@ export function createArenaGlow(renderer, samples) {
   }));
   materials.push(new THREE.ShaderMaterial({
     vertexShader, fragmentShader: composite, depthTest: false, depthWrite: false,
-    uniforms: { source: texture(0), nearGlow: texture(1), midGlow: texture(2), farGlow: texture(3) },
+    uniforms: { depthMap: { value: null }, frustum: { value: new THREE.Vector4() },
+      source: texture(0), nearGlow: texture(1), midGlow: texture(2), farGlow: texture(3) },
   }));
   const quad = new THREE.Mesh(geometry, materials[0]);
   quad.frustumCulled = false;
@@ -71,7 +105,23 @@ export function createArenaGlow(renderer, samples) {
       materials[i - 1].uniforms.pixel.value.set(step / targets[i - 1].width, step / targets[i - 1].height);
     }
   }
+  const compositePass = materials.at(-1);
+  function contacts(enabled) {
+    const target = targets[0];
+    if (enabled === !!target.depthTexture) return;
+    target.dispose();
+    target.depthTexture = enabled ? new THREE.DepthTexture(target.width, target.height) : null;
+    target.resolveDepthBuffer = enabled;
+    compositePass.defines = enabled ? { CONTACT: 1 } : {};
+    compositePass.uniforms.depthMap.value = target.depthTexture;
+    compositePass.needsUpdate = true;
+  }
   function render(scene, eye) {
+    if (targets[0].depthTexture) {
+      const { near, far, projectionMatrix: { elements: m } } = eye;
+      const f = far / (far - near);
+      compositePass.uniforms.frustum.value.set(2/m[0],2/m[5],near*f,f);
+    }
     const autoClear = renderer.autoClear;
     renderer.autoClear = true;
     renderer.setRenderTarget(targets[0]);
@@ -84,5 +134,5 @@ export function createArenaGlow(renderer, samples) {
     }
     renderer.autoClear = autoClear;
   }
-  return { resize, render, targets, materials, sceneTarget: targets[0] };
+  return { resize, render, contacts, targets, materials, sceneTarget: targets[0] };
 }

@@ -147,6 +147,8 @@ test('SnapshotDeltaEncoder / SnapshotDeltaDecoder handles keyframes, deltas, and
 
   baseSnap.players[1].grounded = true;
   baseSnap.players[1].grinding = true;
+  baseSnap.players[1].diveTime = 25.7;
+  baseSnap.tideSeed = 0;
   const kf = enc.encode(baseSnap);
   assert.equal(kf.t, 'sk');
   const decodedKf = dec.decode(kf);
@@ -154,6 +156,8 @@ test('SnapshotDeltaEncoder / SnapshotDeltaDecoder handles keyframes, deltas, and
   assert.equal(decodedKf.players[1].pos.x, 10);
   assert.equal(decodedKf.players[1].grounded, true);
   assert.equal(decodedKf.players[1].grinding, true);
+  assert.equal(decodedKf.players[1].diveTime, 25.7);
+  assert.equal(decodedKf.tideSeed, 0);
 
   // Delta frame 2 (simulate packet loss by NOT decoding it!)
   const snap2 = {
@@ -178,13 +182,15 @@ test('SnapshotDeltaEncoder / SnapshotDeltaDecoder handles keyframes, deltas, and
     worldTime: 1.55,
     players: [
       baseSnap.players[0],
-      { ...baseSnap.players[1], pos: { x: 11.0, y: 0.1, z: 10 }, hp: 88, grounded:false, grinding:false },
+      { ...baseSnap.players[1], pos: { x: 11.0, y: 0.1, z: 10 }, hp: 88, grounded:false, grinding:false, diveTime:0 },
     ],
   };
   const d3 = enc.encode(snap3);
   const decoded3 = dec.decode(d3);
   assert.equal(decoded3.players[1].grounded, false);
   assert.equal(decoded3.players[1].grinding, false);
+  assert.equal(decoded3.players[1].diveTime, 0);
+  assert.equal(decoded3.tideSeed, 0);
   assert.equal(decoded3.seq, 3);
   assert.equal(decoded3.players[1].pos.x, 11);
   assert.equal(decoded3.players[1].hp, 88);

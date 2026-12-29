@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 // A continuous lane with enamel shoulders and a repeating electric joint.
-function railFinish() {
+function railFinish(uniforms) {
   const canvas = document.createElement('canvas');
   canvas.width = 512; canvas.height = 64;
   const ctx = canvas.getContext('2d');
@@ -27,7 +27,28 @@ function railFinish() {
   map.wrapS = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 4;
-  return new THREE.MeshBasicMaterial({ map, side:THREE.DoubleSide, toneMapped:false });
+  const paint = new THREE.MeshBasicMaterial({ map, side:THREE.DoubleSide, toneMapped:false });
+  paint.onBeforeCompile = s => {
+    Object.assign(s.uniforms, uniforms);
+    s.vertexShader = 'varying vec3 lanePoint;\n' + s.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nlanePoint=position;');
+    s.fragmentShader = `varying vec3 lanePoint;
+      uniform vec3 skates[16];
+      uniform int riders;
+      uniform float tick;
+      ` + s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+        float nearFoot=64.;
+        for (int i=0; i<16; i++) {
+          if(i>=riders) break;
+          vec3 d=skates[i]-lanePoint;
+          nearFoot=min(nearFoot,dot(d,d));
+        }
+        float heat=1.-smoothstep(0.,64.,nearFoot);
+        float dash=.5+.5*cos(nearFoot*.5-tick*16.);
+        diffuseColor.rgb=mix(diffuseColor.rgb,
+          vec3(.04,1.4,2.5)*(dash+.38+diffuseColor.g)+.4*diffuseColor.rgb,heat);`);
+  };
+  return paint;
 }
 
 function markRails(scene, rails) {
@@ -53,14 +74,19 @@ function markRails(scene, rails) {
   geometry.setAttribute('position',new THREE.Float32BufferAttribute(xyz,3));
   geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
   geometry.setIndex(indices);
-  const mesh = new THREE.Mesh(geometry,railFinish());
+  const uniforms = {
+    skates:{value:Array.from({length:16},()=>new THREE.Vector3())},
+    riders:{value:0}, tick:{value:0},
+  };
+  const mesh = new THREE.Mesh(geometry,railFinish(uniforms));
   mesh.name = 'Powered rails';
   scene.add(mesh);
+  return uniforms;
 }
 
 export function createGrindPass(scene, world) {
   if (!world.grindRails) return null;
-  markRails(scene,world.grindRails);
+  const lamps = markRails(scene,world.grindRails);
   const geometry = new THREE.BufferGeometry();
   const xyz = new THREE.BufferAttribute(new Float32Array(16*12*9),3).setUsage(THREE.DynamicDrawUsage);
   const color = new THREE.BufferAttribute(new Float32Array(xyz.array.length),3);
@@ -79,9 +105,13 @@ export function createGrindPass(scene, world) {
   scene.add(sparks);
   return characters => {
     let n = 0;
+    lamps.tick.value = world._t || 0;
+    lamps.riders.value = 0;
     for (const ch of characters) {
       if (!ch.alive || !(ch.grind || ch.grinding)) continue;
       const v = ch.snapshotVel || ch.vel, pos = ch.mesh?.position || ch.pos;
+      if (lamps.riders.value < lamps.skates.value.length) lamps.skates.value[lamps.riders.value++].copy(pos);
+      if (!v) continue;
       const speed = Math.max(1,Math.hypot(v.x,v.z));
       const nx = v.z/speed, nz = -v.x/speed;
       for (let i=0;i<12 && n<xyz.count;i++) {

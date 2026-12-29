@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  clearDrowningState, DROWNING_GRACE_SECONDS, waterSpeedMultiplier, waterVerticalInput,
+  clearDrowningState, DROWNING_GRACE_SECONDS, waterSpeedMultiplier, waterVerticalInput, liftCurrent, needsAir,
 } from '../src/water-movement.js';
 
 const characterAt = (y) => ({
@@ -66,4 +66,21 @@ test('clearing drowning state resets breath, damage, and active flags', () => {
     _drownDamageT: 0,
     _drowning: false,
   });
+});
+
+test('a reef vent only assists an ascent below the surface', () => {
+  const zone = { surfaceY:18, vents:[{x:3,z:4,y:-38,radius:3.65}] };
+  const pos = {x:3,y:-33,z:4};
+  assert.equal(liftCurrent(zone, pos, 9), 21);
+  assert.equal(liftCurrent(zone, pos, -7), -7);
+  assert.equal(liftCurrent(zone, pos, .15), .15);
+  assert.equal(liftCurrent(zone, {...pos,x:7}, 9), 9);
+  assert.equal(liftCurrent(zone, {...pos,y:15}, 9), 9);
+  assert.equal(liftCurrent(water, pos, 9), 9);
+});
+
+test('a deep swim requires an earlier ascent', () => {
+  assert.equal(needsAir(23, 56, 9.84), true);
+  assert.equal(needsAir(23, 10, 9.84), false);
+  assert.equal(needsAir(28, 10, 9.84), true);
 });

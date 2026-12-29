@@ -1576,6 +1576,7 @@ function sanitizeHostSnapshot(snapshot, lobby, snapshotSeq) {
       ammo,
       damageMult: powerup?.kind === 'gold' ? 3 : powerup?.kind === 'silver' ? 2 : 1,
       powerup,
+      diveTime: lobby.map.id === 'reef' ? Math.max(0, Math.min(300, finite(p.diveTime, 0))) : undefined,
       warmup: weapon === 'whomper' ? Math.max(-1, Math.min(1, finite(p.warmup, -1))) : -1,
       jetpack: p.jetpack === true,
       jetpackActive: p.jetpack === true && p.jetpackActive === true,
@@ -1629,6 +1630,7 @@ function sanitizeHostSnapshot(snapshot, lobby, snapshotSeq) {
   if (jackpot) restoreJackpot(jackpot, snapshot.jackpot);
   return {
     ...(jackpot && { jackpot: packJackpot(jackpot) }),
+    ...(lobby.map.id === 'tidebreaker' && Number.isInteger(snapshot.tideSeed) && { tideSeed: snapshot.tideSeed >>> 0 }),
     tick: receivedAt,
     sampledAt,
     authorityEpoch: lobby.authorityEpoch,

@@ -1,17 +1,26 @@
+import { olympusFire } from './olympus-fire.js';
+import { rangeTrails, mineGallery } from './range-trails.js';
+import { prismShell, prismAxisColor, prismBeam, prismFinish, bloomFloor, bloomPanel, petalTrim } from './secret-finishes.js';
 import { cascade } from './waterfall.js';
+import { canopyLodges } from './canopy-lodges.js';
 import { woodline, hollowTree } from './woodline.js';
 import { crownFortress, outerWalks } from './crown.js';
 import { lightLabyrinth } from './temple.js';
 import { buildPinball } from './pinball-map.js';
 import { atlasTexture, canopyStandards, hallMosaics, olympusFrescoes, sanctumCarvings, solarInstruments } from './atlas-finishes.js';
 import { rescueSky, rescueFittings, rescueLandingMat, rescueDeck, rescuePaint, boatPaint } from './tidebreaker-rescue.js';
-import { dressBlastCourt, blastFinish, roofLiner } from './blast-league.js';
-import { orbitalArt, beltStarfield, beltBasalt, surveyHull, keplerFittings, beltSpecimens } from './kepler-outpost.js';
+import { fitTrainingRooms } from './blast-hardware.js';
+import { buildCircuit } from './blast-circuit.js';
+import { dressBlastCourt, blastFinish, courtShadows, roofLiner } from './blast-league.js';
+import { orbitalArt, beltStarfield, beltSky, beltBasalt, surveyHull, keplerFittings, beltSpecimens } from './kepler-outpost.js';
 import { citySky, waterfront, citySurface, arcadeFront, palmFeather } from './neon-boulevard.js';
+import { solarRelay, hullPaint, photosphere, solarArc } from './solar-relay.js';
+import { skyline, roofLinks } from './neon-routes.js';
 import { arenaGate, atriumEvening, atriumFinish, conservatoryTrim, plantAtriumBeds, fluteFountain } from './atrium-conservatory.js';
 import { rangeSky, rangeSurface, rangeStorefront, rangeScrub, rangeMesa, rangePillar, rangeArch } from './red-rock-art.js';
+import { markCurrents, reefCurrents, ventGarden } from './reef-currents.js';
 import { reefGarden, reefMaterial, reefHeadGeometry, reefCeiling } from './reef-garden.js';
-import { addGroveFlora, addGroveStars, lightMushroomGills, paintGroveStone, drawGroveVine, addPondRipples } from './mycelium-night.js';
+import { glowGrove, addGroveFlora, addGroveStars, lightMushroomGills, paintGroveStone, drawGroveVine, addPondRipples } from './mycelium-night.js';
 // Map construction. Each map returns a `world` object:
 // { colliders, ramps, waypoints, spawns:{blue,red,ffa}, spawnsAll, pickups,
 //   jumpPads, manualLinks, gravity, jumpVel, killY, playerSpeed,
@@ -668,7 +677,10 @@ function mat(color, opts = {}) {
     }
   }
   if (emissive) { params.emissive = new THREE.Color(emissive); params.emissiveIntensity = opts.emissiveIntensity ?? 0.8; }
-  return new THREE.MeshStandardMaterial(params);
+  const material=new THREE.MeshStandardMaterial(params);
+  if(tex==='mycelium-painted-bark')material.userData.fungal='bark';
+  if(tex==='olympus-rock') material.userData.basalt=true;
+  return material;
 }
 
 /* ---------------- geometry helpers ---------------- */
@@ -3226,12 +3238,10 @@ function addBlastComplexPresentation(scene, world) {
 
   // Each perimeter sign owns a clear wall bay. These positions are registered
   // with the map audit below alongside posters, lamps, and light bands.
-  registerWallFeature(world, 'north', 'BLAST COMPLEX mural', 0, 20.18, 47.5, 6.9);
-  addArenaSign(essential, 'TRAINING DECK', -76.96, 13.5, 5, 17, 4.25, Math.PI / 2, '#ffd04b');
-  registerWallFeature(world, 'west', 'TRAINING DECK sign', 5, 13.5, 17, 4.25);
+
+
   addArenaSign(essential, 'COOLANT RUN', 76.96, 11.5, -5, 17, 4.25, -Math.PI / 2, '#38d6ff');
   registerWallFeature(world, 'east', 'COOLANT RUN sign', -5, 11.5, 17, 4.25);
-  addArenaSign(essential, 'TOWER 01', 2, 7, 4.51, 7, 2.2, 0, '#ffd04b');
 
   const wallPlane = (x, y, z, w, h, yaw = 0) => {
     const geometry = new THREE.PlaneGeometry(w, h);
@@ -3241,7 +3251,7 @@ function addBlastComplexPresentation(scene, world) {
   };
   surfaceBatch(essential, 0xff742d, [
     wallPlane(-18.5, 3.3, -27.25 + SURFACE_LAYER_EPS, 12.6, 0.28),
-    wallPlane(4, 6.5, -27.25 + SURFACE_LAYER_EPS, 15.6, 0.28),
+    wallPlane(4, 7.69, -27.25 + SURFACE_LAYER_EPS, 15.6, 0.28),
     wallPlane(25, 6.5, -27.25 + SURFACE_LAYER_EPS, 9.6, 0.28),
     wallPlane(-18.5, 3.3, 27.25 - SURFACE_LAYER_EPS, 12.6, 0.28, Math.PI),
     wallPlane(4, 6.5, 27.25 - SURFACE_LAYER_EPS, 15.6, 0.28, Math.PI),
@@ -3469,8 +3479,48 @@ function addBlastArchitecture(scene, world) {
   delete world._blastArchitecture;
 }
 
+// A straight line between two banks can look clear while crossing open water.
+function riverRoutes(world, y) {
+  for(const zone of world.waterZones)zone.surfaceMargin=0;
+  const decks = world.colliders.filter(c => c.type === 'box' && c.max.y >= y-.3 && c.max.y <= y+.45);
+  const channel = (x,z) => world.waterZones.some(zone => pointInZoneXZ(zone,x,z));
+  const wet = (x,z) => channel(x,z) &&
+    !decks.some(c => x>=c.min.x && x<=c.max.x && z>=c.min.z && z<=c.max.z);
+  world.crossesRiver = (a,b) => {
+    if(Math.abs(a.y-y)>.5 || Math.abs(b.y-y)>.5 || wet(a.x,a.z) || wet(b.x,b.z)) return false;
+    const steps = Math.ceil(a.distanceTo(b)/1.25);
+    for(let i=1; i<steps; i++) {
+      const t=i/steps;
+      if(wet(a.x+(b.x-a.x)*t,a.z+(b.z-a.z)*t))return true;
+    }
+    return false;
+  };
+  // Clear an overhanging bridge before trying to climb onto the bank.
+  world.riverExit = pos => {
+    const target=V(0,0,0);
+    let best=null, distance=18;
+    for(let j=0;j<16;j++) {
+      const u=Math.cos(j*Math.PI/8),v=Math.sin(j*Math.PI/8);
+      let gap=0;
+      for(let d=.5;d<distance;d+=.75) {
+        const x=pos.x+u*d, z=pos.z+v*d;
+        if(channel(x,z)){
+          gap=wet(x,z) ? gap+1 : 0;
+          continue;
+        }
+        if((gap<2 && d>2) || channel(x+u*2,z+v*2))break;
+        if(pointHitsWorld(target.set(x,y+.85,z),.51,world) ||
+          pointHitsWorld(target.set(x+u*2,y+.85,z+v*2),.51,world))break;
+        best=V(target.x,y,target.z);
+        distance=d;
+      }
+    }
+    return best;
+  };
+}
+
 function buildArena(scene) {
-  const world = newWorld({ killY: -20, waypointLinkDist: 22, waypointLinkDy: 4.6 });
+  const world = newWorld({ killY: -20, waypointLinkDist: 22, waypointLinkDy: 4.6, waypointLinkClearance: .38 });
   world.podiumAnchor = V(-15, .09, 11);
   const arenaColor = {
     floor: 0x2e74bd,
@@ -3489,7 +3539,8 @@ function buildArena(scene) {
   scene.background = new THREE.Color(0x100b2c);
   scene.fog = new THREE.Fog(0x19143d, 82, 245);
   const key = baseLighting(scene, 0xc3d6ef, 0x77695c, [42,105,34], 110);
-  key.intensity = 1.85;
+  key.intensity = 1.42;
+  scene.children.find(l=>l.isHemisphereLight).intensity=1.84;
   scene.environmentIntensity = .23;
   const lavaRoomPits = [[-12, 50], [22, 36], [-12, -50], [22, -36]];
 
@@ -3504,8 +3555,11 @@ function buildArena(scene) {
     [-75.5, 0, 7, 9],
     [-37.25, 0, 41.5, 9],
     // Atrium center floor, split around the north subway ramp opening.
-    [0.25, -28.25, 15.5, 65.5],
-    [0.25, 41.5, 15.5, 39],
+    // Crossline ramps surface along the inside edges of both halls.
+    [0.25, -54.5, 15.5, 13], [0.25, 54.5, 15.5, 13],
+    [-6.75, -40, 1.5, 16], [-6.75, 40, 1.5, 16],
+    [4.5, -40, 7, 16], [4.5, 40, 7, 16],
+    [0.25, -13.75, 15.5, 36.5], [0.25, 27, 15.5, 10],
     [-2.75, 13.25, 9.5, 17.5],
     [-12, -57.75, 9, 6.5],
     [-12, -36.25, 9, 18.5],
@@ -3610,7 +3664,8 @@ function buildArena(scene) {
     [0, -56.8, 150, 0.3, 'north', 150], [0, 56.8, 150, 0.3, 'south', 150],
     [-76.8, 0, 0.3, 112, 'west', 112], [76.8, 0, 0.3, 112, 'east', 112],
   ]) {
-    addBox(scene, world, x, 7, z, w, 0.9, d, arenaColor.orange, { collide: false, shadow: false, emissive: arenaColor.orange, emissiveIntensity: 0.72 });
+    const band = x>0 ? 0x16ddff : x<0 ? 0xff31ae : z>0 ? 0xb67dff : 0xff5913;
+    addBox(scene, world, x, 7, z, w, .21, d, band, { collide:false,shadow:false,emissive:band,emissiveIntensity:1.55 });
     registerWallFeature(world, wall, `${wall} light band`, 0, 7, span, 0.9);
   }
   // lamps sit 0.1 proud of the wall face — flush placement z-fights with the wall
@@ -3628,13 +3683,11 @@ function buildArena(scene) {
   registerWallFeature(world, 'north', 'target poster', 50, 13.5, 9, 9);
   addDecal(scene, 'hazard', 0, 12.2, 56.9, 12, Math.PI, 6);
   registerWallFeature(world, 'south', 'hazard poster', 0, 12.2, 12, 6);
-  addDecal(scene, 'poster1', -76.9, 13.5, 30, 9, Math.PI / 2);
-  registerWallFeature(world, 'west', 'Rumble poster', 30, 13.5, 9, 9);
+
   addScoreTarget(scene, world, 76.9, 13.5, -30, 9, -Math.PI / 2);
   registerWallFeature(world, 'east', 'target poster', -30, 13.5, 9, 9);
-  // ground variety: an arcade-carpet lounge in the west wing
-  addBox(scene, world, -55, 0.031, -30, 34, 0.06, 40, arenaColor.magenta, { tex: 'arcade', repeat: [7, 8], roughness: 0.96 });
-  addBox(scene, world, -35, 0.031, -38, 6, 0.06, 24, arenaColor.magenta, { tex: 'arcade', repeat: [1, 5], roughness: 0.96 });
+
+
   addBox(scene, world, -52, 0.031, 30, 36, 0.06, 36, arenaColor.green, { tex: 'arena-floor', repeat: [7, 7], roughness: 0.92 });
   // floating platform over the east basement + pad up
   addBox(scene, world, 54, 6.7, 30, 10, 0.6, 8, 0x7a4fc0, { tex: 'panel' });
@@ -3650,7 +3703,10 @@ function buildArena(scene) {
 
   // WEST DIVIDER (x −25): doors at z ±26, upper cutout at z 36..44 for the
   // mezzanine — and a low secret crawlway at z −49..−45 behind the maze crates
-  addBox(scene, world, -25, 5, -37.5, 1.5, 10, 15, wallC, { tex: 'arena-wall' });
+  // A fast firing lane beside the concealed crawlway.
+  addBox(scene, world, -25, 5, -31.5, 1.5, 10, 3, wallC, {tex:'arena-wall'});
+  addBox(scene, world, -25, 8, -37, 1.5, 4, 8, wallC, {tex:'arena-wall'});
+  addBox(scene, world, -25, 5, -43, 1.5, 10, 4, wallC, {tex:'arena-wall'});
   addBox(scene, world, -25, 5, -53, 1.5, 10, 8, wallC, { tex: 'arena-wall' });
   addBox(scene, world, -25, 6.1, -47, 1.5, 7.8, 4, wallC, { tex: 'arena-wall' });
   addBox(scene, world, -25, 5, 0, 1.5, 10, 44, wallC, { tex: 'arena-wall' });
@@ -3664,7 +3720,9 @@ function buildArena(scene) {
   addBox(scene, world, 30, 5, 13, 1.5, 10, 18, eastWallC, { tex: 'arena-wall' });
 
   // WEST WING mid divider (z 0), door at x −54..−46
-  addBox(scene, world, -65.5, 5, 0, 23, 10, 1.5, arenaColor.green, { tex: 'arena-wall' });
+  // Leave headroom above the west subway climb.
+  addBox(scene, world, -67.5, 6.75, 0, 19, 6.5, 1.5, arenaColor.green, { tex: 'arena-wall' });
+  addBox(scene, world, -56, 5, 0, 4, 10, 1.5, arenaColor.green, { tex: 'arena-wall' });
   addBox(scene, world, -35.5, 5, 0, 21, 10, 1.5, arenaColor.green, { tex: 'arena-wall' });
 
   // --- NW room: mezzanine (second floor) ---
@@ -3679,7 +3737,8 @@ function buildArena(scene) {
   const crate = (x, y, z, s = 2.4, accent = arenaColor.orange) =>
     addBlastBarrier(scene, world, x, y, z, s, s, s, accent);
   addBlastBarrier(scene, world, -60.4, 0, -15, 21.6, 2.4, 2.4, arenaColor.orange);
-  addBlastBarrier(scene, world, -45.4, 0, -28, 21.6, 2.4, 2.4, arenaColor.yellow);
+  for(const x of [-52.8,-38]) addBlastBarrier(scene,world,x,0,-28,6.8,2.4,2.4,arenaColor.yellow);
+  addBlastBarrier(scene,world,-45.4,0,-28,8,1.05,2.4,arenaColor.yellow);
   addBlastBarrier(scene, world, -60.4, 0, -41, 21.6, 2.4, 2.4, arenaColor.orange);
   crate(-32, 0, -50); crate(-32, 0, -47.5); crate(-45, 0, -50);
   crate(-70, 0, -28, 2.4, arenaColor.yellow);
@@ -3694,12 +3753,14 @@ function buildArena(scene) {
   addBox(scene, world, 25, 4, 28, 10, 8, 1.5, northHallC, { tex: 'arena-wall' });
   // south wall
   addBox(scene, world, -18.5, 4, -28, 13, 8, 1.5, southHallC, { tex: 'arena-wall' });
-  addBox(scene, world, 4, 4, -28, 16, 8, 1.5, southHallC, { tex: 'arena-wall' });
+  addBox(scene, world, 4, 1.7, -28, 16, 3.4, 1.5, southHallC, { tex: 'arena-wall' });
+  for (const x of [-2,10]) addBox(scene, world, x, 5.45, -28, 4, 4.1, 1.5, southHallC, {tex:'arena-wall'});
+  addBox(scene, world, 4, 7.75, -28, 16, .5, 1.5, southHallC, {tex:'arena-wall'});
+  addRamp(scene,world,{axis:'z',minX:.55,maxX:7.45,minZ:-27.25,maxZ:-19.5,h0:3.4,h1:0,
+    supportPad0:.26,crestBlend0:.4,color:arenaColor.floor,tex:'arena-floor'});
+  addBox(scene,world,4,3.12,-31.55,8,.56,5.6,arenaColor.floor,{tex:'arena-floor'});
+  addBox(scene,world,-2.5,-.21,-33.94,7,.42,3.88,arenaColor.floor,{tex:'arena-floor'});
   addBox(scene, world, 25, 4, -28, 10, 8, 1.5, southHallC, { tex: 'arena-wall' });
-  // hall ceilings — proper indoor corridors
-  // ceilings overlap the wall tops by 0.02 (flush faces shimmer)
-  addBox(scene, world, 2.5, 8.38, 42.5, 55, 0.8, 29, arenaColor.ceiling, { tex: 'arena-wall' });
-  addBox(scene, world, 2.5, 8.38, -42.5, 55, 0.8, 29, arenaColor.ceiling, { tex: 'arena-wall' });
   for (const [lx, lz] of [[2, 42], [2, -42]]) { // one light per hall — point lights are pricey
     const hl = new THREE.PointLight(0x7fd0ff, 40, 34);
     hl.position.set(lx, 6, lz);
@@ -3816,7 +3877,7 @@ function buildArena(scene) {
   }
   addBox(scene, world, 60, -0.95, 0, 22, 0.7, 28, 0x3a3358, { tex: 'panel' });
   addRamp(scene, world, { axis: 'z', minX: 47, maxX: 53, minZ: -51, maxZ: -39, h0: 0, h1: -5, color: arenaColor.cyan, tex: 'arena-floor' });
-  addRamp(scene, world, { axis: 'z', minX: 59, maxX: 65, minZ: 42, maxZ: 54, h0: -5, h1: 0, color: arenaColor.cyan, tex: 'arena-floor' });
+  addRamp(scene, world, { axis: 'z', minX: 59, maxX: 65, minZ: 42, maxZ: 51, h0: -5, h1: 0, color: arenaColor.cyan, tex: 'arena-floor' });
   const addRiverTrim = (x, z, w, d) => addBox(scene, world, x, -4.72, z, w, 0.32, d, 0x30e0ff,
     { collide: false, shadow: false, emissive: 0x30e0ff, emissiveIntensity: 1.0 });
   for (let i = 0; i < riverBounds.length; i++) {
@@ -3845,6 +3906,9 @@ function buildArena(scene) {
   // Subway-style under-map tunnel. It begins at the lower east retaining-wall
   // doorway, then runs west beneath the main floor with ramp exits back up.
   addBox(scene, world, -13.75, -5.5, 0, 88.5, 1, 8, 0x2f3542, { tex: 'panel', repeat: [12, 1] });
+  for(const [x,z] of [[5,4.25],[-32,-4.25]]) {
+    addBox(scene,world,x,-5.5,z,6,1,.5,arenaColor.yellow,{tex:'panel'});
+  }
   addRamp(scene, world, { axis: 'x', minX: -72, maxX: -58, minZ: -4, maxZ: 4, h0: 0, h1: -5, color: arenaColor.ceiling, tex: 'arena-floor', visualInset: 0.25 });
   addRamp(scene, world, { axis: 'z', minX: 2, maxX: 8, minZ: 4.5, maxZ: 22, h0: -5, h1: 0, color: arenaColor.ceiling, tex: 'arena-floor', visualInset: 0.25 });
   addRamp(scene, world, { axis: 'z', minX: -35, maxX: -29, minZ: -22, maxZ: -4.5, h0: 0, h1: -5, color: arenaColor.ceiling, tex: 'arena-floor', visualInset: 0.25 });
@@ -3852,10 +3916,21 @@ function buildArena(scene) {
   addBox(scene, world, -72, 0.035, 0, 0.65, 0.07, 8.4, 0x202638, { collide: false, shadow: false, tex: 'panel', repeat: [1, 1] });
   addBox(scene, world, 5, 0.035, 22, 6.4, 0.07, 0.65, 0x202638, { collide: false, shadow: false, tex: 'panel', repeat: [1, 1] });
   addBox(scene, world, -32, 0.035, -22, 6.4, 0.07, 0.65, 0x202638, { collide: false, shadow: false, tex: 'panel', repeat: [1, 1] });
-  addBox(scene, world, -28, -2.85, 4.5, 60, 4.3, 0.8, 0x262b38, { tex: 'panel', repeat: [8, 1] });
+  for (const s of [-1,1]) {
+    const side = s>0 ? arenaColor.purple : arenaColor.orange;
+    addBox(scene, world, -2.5, -5.5, 18*s, 7, 1, 28, 0x2f3542, {tex:'panel',repeat:[1,4]});
+    addRamp(scene, world, {axis:'z',minX:-6,maxX:1,minZ:s>0?32:-48,maxZ:s>0?48:-32,
+      h0:s>0?-5:0,h1:s>0?0:-5,color:side,tex:'arena-floor',visualInset:.16});
+    addBox(scene, world, -6.4, -2.85, 26.45*s, .8, 4.3, 43.1, side, {tex:'panel',repeat:[6,1]});
+    const start = s>0 ? 22 : 4.9;
+    addBox(scene, world, 1.4,-2.85,(48+start)*s/2,.8,4.3,48-start,side,{tex:'panel',repeat:[5,1]});
+  }
+  addBox(scene, world, 1.5, -2.85, 4.5, 1, 4.3, .8, 0x262b38, {tex:'panel'});
+  addBox(scene, world, -32, -2.85, 4.5, 52, 4.3, 0.8, 0x262b38, { tex: 'panel', repeat: [8, 1] });
   addBox(scene, world, 18.3, -2.85, 4.5, 20.6, 4.3, 0.8, 0x262b38, { tex: 'panel', repeat: [3, 1] });
   addBox(scene, world, -46.5, -2.85, -4.5, 23, 4.3, 0.8, 0x262b38, { tex: 'panel', repeat: [3, 1] });
-  addBox(scene, world, -0.2, -2.85, -4.5, 57.6, 4.3, 0.8, 0x262b38, { tex: 'panel', repeat: [8, 1] });
+  addBox(scene, world, -17.5, -2.85, -4.5, 23, 4.3, .8, 0x262b38, {tex:'panel',repeat:[3,1]});
+  addBox(scene, world, 14.8, -2.85, -4.5, 27.6, 4.3, 0.8, 0x262b38, { tex: 'panel', repeat: [8, 1] });
   addBox(scene, world, -65, -2.85, 4.5, 14, 4.3, 0.8, 0x262b38, { tex: 'panel', repeat: [2, 1] });
   addBox(scene, world, -65, -2.85, -4.5, 14, 4.3, 0.8, 0x262b38, { tex: 'panel', repeat: [2, 1] });
   addBox(scene, world, 1.5, -2.85, 13.25, 0.7, 4.3, 17.5, 0x262b38, { tex: 'panel', repeat: [1, 2] });
@@ -3898,15 +3973,17 @@ function buildArena(scene) {
   }
   world.spawns.red.push(V(72, 0.1, 6), V(72, 0.1, -6), V(70, -4.9, 30), V(65, -4.9, -30), V(50, -4.9, 0));
   for (const [x, y, z] of SHARED_STARTS.arena) world.spawns.ffa.push(V(x, y, z));
+  world.spawns.blue.push(V(-53,.1,-50),V(-15,.1,34));
+  world.spawns.red.push(V(12.5,.1,-52),V(10,.1,53));
 
   // Pickups
-  pk(world, 'shield', -4, 4.2, 0);                       // atrium base tier
+  pk(world, 'shield', -16, -4.75, 0);                    // subway line
   pk(world, 'speed', 20, 0.2, -20);                      // crate maze lane
   pk(world, 'speed', 26, -4.8, 0);                       // tunnel east entrance
   pk(world, 'speed', -64, -2.2, 0);                      // tunnel far exit ramp
   pk(world, 'djump', -52, 0.2, 30);                      // west-wing turf
   pk(world, 'gold', 2, 15, -7);                          // floating top platform
-  pk(world, 'silver', -62, 0.2, -28);                    // deep in the crate maze
+  pk(world, 'silver', 4, 3.6, -32);                      // Furnace overlook
   pk(world, 'weapon', 72, -4.8, -45, { weapon: 'zooka' });   // basement south corner
   pk(world, 'weapon', -21.5, 5.2, -24, { weapon: 'hyper' }); // balcony south end
   pk(world, 'weapon', -60, 5.2, 45, { weapon: 'pulsar' });   // mezzanine
@@ -3915,10 +3992,10 @@ function buildArena(scene) {
   pk(world, 'weapon', 20, 0.2, 50, { weapon: 'scatter' });   // north hall
   pk(world, 'weapon', 45, -4.8, 0, { weapon: 'whomper' });   // basement mid lane, clear of the red spawn
   pk(world, 'weapon', -15, 0.2, -12, { weapon: 'sidewinder' });
-  pk(world, 'weapon', 6, 9.2, 6, { weapon: 'parasite' });        // mid tower upper deck
+  pk(world, 'weapon', 5, 9.2, 2.5, { weapon: 'parasite' });        // mid tower upper deck
   pk(world, 'ammo', 55, -4.8, 8, { weapon: 'whomper' });
   pk(world, 'ammo', -15, 0.2, -20, { weapon: 'sidewinder' });
-  pk(world, 'ammo', -4, 9.2, 6, { weapon: 'parasite' });
+  pk(world, 'ammo', -4, 4.2, 6, { weapon: 'parasite' });
   pk(world, 'ammo', 60, -4.8, 0, { weapon: 'zooka' });
   pk(world, 'ammo', 75, 0.2, -10, { weapon: 'hyper' });
   pk(world, 'ammo', -35, 0.2, 10, { weapon: 'pulsar' });
@@ -3930,7 +4007,7 @@ function buildArena(scene) {
   pk(world, 'health', -15, 0.2, 12);
   pk(world, 'health', 25, 0.2, 0);
   pk(world, 'health', 50, -4.8, -26);
-  pk(world, 'health', 2, 9.2, 3.5);
+  pk(world, 'health', 11, 0.25, -47);
   pk(world, 'star', -2, 9.4, 2, { hidden: true });       // mid tower, tucked away from the upper spawn
   pk(world, 'star', 75, 0.2, 10, { hidden: true });      // east ledge end
   pk(world, 'star', -60, 2.6, -41, { hidden: true });    // atop a maze crate row
@@ -3946,25 +4023,28 @@ function buildArena(scene) {
     // SW room (maze)
     [-60, 0, -8], [-35, 0, -8], [-62, 0, -22], [-45, 0, -22], [-60, 0, -34],
     [-40, 0, -45], [-65, 0, -50], [-32, 0, -35],
+    [-44, 0, -36.5], [-54, 0, -36.5], [-25, 0, -37], [-17, 0, -37],
     [-74, 0, -48], [-74, 0, -30], [-74, 0, -12],   // west corridor past the maze rows
     [-28, 0, -47], [-22, 0, -47],                  // secret crawlway maze ↔ south hall
     // atrium floor + pads
     [-12, 0, -20], [-12, 0, 20],
     [25, 0, -12], [25, 0, 12],
-    [2, 0, -24], [2, 0, 24], [2, 0, -14], [2, 0, 14], [14, 0, -14], [14, 0, 14],
+    [-2, 0, -24], [2, 0, 24], [2, 0, -14], [2, 0, 14], [14, 0, -14], [14, 0, 14],
+    [4,0,-19.5], [4,1.7,-23.375], [4,3.4,-28],
+    [-9,0,-34], [4,0,-34], [13,0,-34],
     // east gallery + ramp mids
     [25, 3.1, 0], [25, 3.1, -15], [25, 3.1, 15], [25, 1.5, 23.5], [25, 1.5, -23.5],
     // halls (enclosed corridors) + their doors + basement drop points
     [-15, 0, 42], [5, 0, 42], [20, 0, 42], [-15, 0, -42], [5, 0, -42], [20, 0, -42],
     [-8, 0, 28], [16, 0, 28], [-8, 0, -28], [16, 0, -28],
-    [27, 0, 42], [27, 0, -42], [34, -5, 42], [34, -5, -42],
-    [50, 0, -51], [50, -2.5, -45], [62, 0, 51], [62, -2.5, 45],
+    [27, 0, 42], [27, 0, -42], [34, -5, 42], [34, 0, -42],
+    [42, -5, -43], [60, -5, -34], [72, -5, 38],
     [-50, 0, 30],
     // tower: ramp mids, base ledge (corners route around the mid block), mid, top
     [-11.5, 2, 0], [15.5, 2, 0],
     [2, 4, 6.5], [2, 4, -6], [-4, 4, 0], [8, 4, 0],
     [8.5, 4, 6.5], [8.5, 4, -6.5], [-4.5, 4, 6.5], [-4.5, 4, -6.5],
-    [2, 9, 3], [2, 14.4, -7],
+    [2, 9, 3], [2, 14.4, -7], [-15,0,-12],
     // balcony (runs into the ledge above the north hall)
     [-21.5, 5, -22], [-21.5, 5, 0], [-21.5, 5, 20], [-21.5, 5, 40],
     // east doors + bridge + ledge
@@ -3972,7 +4052,7 @@ function buildArena(scene) {
     [40, 0, 0], [55, 0, 0], [66, 0, 0], [73, 0, 8], [73, 0, -8],
     // under-map subway tunnel: lower doorway, buried run, ramp exits
     [32, -5, 0], [24, -5, 0], [5, -5, 0], [-14, -5, 0], [-32, -5, 0], [-52, -5, 0],
-    [-62, -3, 0], [-70, 0, 0], [5, -2.5, 12], [5, 0, 22], [-32, -2.5, -12], [-32, 0, -22],
+    [-62, -3.57, 0], [-73.5, 0, 0], [-74, 0, 6], [-74, 0, -8], [5, -2.5, 12], [5, 0, 22], [-32, -2.5, -12], [-32, 0, -22],
     // basement
     [37, -2.5, -26], [37, -2.5, 26],
     [50, -5, -45], [50, -5, -36], [62, -5, -25], [72, -5, -14], [72, -5, -4],
@@ -3985,21 +4065,26 @@ function buildArena(scene) {
     [-12, 0, 20, -21.5, 5, 20, true],
     [2, 4, 6.5, 2, 9, 3, true],           // pad → mid tower
     [2, 9, 3, 2, 14.4, -7, true],         // pad → top platform
-    [2, 14.4, -7, 2, 4, -6, true],        // step off the top to descend
+    [2, 14.4, -7, -15, 0, -12, 'drop'],
+    [2, 14.4, -7, 8.5, 4, 6.5, 'drop'],
     [-21.5, 5, -22, -12, 0, -20, true],   // hop down from balcony
     [-21.5, 5, 40, -15, 0, 42, true],     // ledge → north hall floor
     [27, 0, 42, 34, -5, 42, true],        // hall drop-doors → basement
-    [27, 0, -42, 34, -5, -42, true],
+    [34, 0, -42, 37, -5, -34, true],      // furnace bridge → lower bed
     [5, -5, 0, 5, 0, 22],                 // subway-tunnel side ramp
     [-32, -5, 0, -32, 0, -22],
-    [-52, -5, 0, -70, 0, 0],              // far ramp out
+    [-52, -5, 0, -73.5, 0, 0],              // far ramp out
   );
+  buildCircuit(scene, world, {addBox,addJumpPad,pk,wp});
+  riverRoutes(world,-5);
   addBlastArchitecture(scene, world);
   addBlastComplexPresentation(scene, world);
   dressBlastCourt(scene);
+  fitTrainingRooms(scene,world,addScoreTarget);
+  const contacts = courtShadows(world);
   mergeStatic(scene, world, {
-    'arena-wall': o => blastFinish('wall',o),
-    'arena-floor': o => blastFinish('floor',o),
+    'arena-wall': o => blastFinish('wall',o,contacts),
+    'arena-floor': o => blastFinish('floor',o,contacts),
   });
   return world;
 }
@@ -4235,7 +4320,7 @@ function addOldWestArch(scene, world, x, z) {
   });
 }
 
-function addOldWestCliff(scene, world) {
+function addOldWestCliff(scene, world, tracks) {
   const centerX = 50, centerZ = -40;
   const length = 120, width = 66;
   const lowY = 0, highY = 28;
@@ -4249,14 +4334,10 @@ function addOldWestCliff(scene, world) {
     y,
     centerZ + along * sin + cross * cos,
   );
-  const sections = [
-    [-60, 56], [-46, 61], [-31, 64], [-15, 67],
-    [0, 66], [16, 69], [31, 65], [46, 62], [60, 58],
-  ].map(([along, sectionWidth]) => ({
-    along,
-    width: sectionWidth,
-    y: lowY + (highY - lowY) * (along / length + 0.5),
-  }));
+  const mineStart=8, mineEnd=22, roof=8.6;
+  const height=along=>lowY+(highY-lowY)*(along/length+.5);
+  const sections=[-60,-46,-31,-15,0,mineStart,mineEnd,31,46,60]
+    .map(along=>({along,width,y:height(along)}));
   const positions = [];
   const colors = [];
   const palette = [0x8d3524, 0xa84428, 0xb65331, 0x963823, 0xc15e35];
@@ -4276,10 +4357,11 @@ function addOldWestCliff(scene, world) {
     const ar = toWorld(a.along, a.y, a.width / 2);
     const bl = toWorld(b.along, b.y, -b.width / 2);
     const br = toWorld(b.along, b.y, b.width / 2);
-    const abl = toWorld(a.along, -0.45, -a.width / 2);
-    const abr = toWorld(a.along, -0.45, a.width / 2);
-    const bbl = toWorld(b.along, -0.45, -b.width / 2);
-    const bbr = toWorld(b.along, -0.45, b.width / 2);
+    const bottom=a.along===mineStart ? roof : -.45;
+    const abl = toWorld(a.along, bottom, -a.width / 2);
+    const abr = toWorld(a.along, bottom, a.width / 2);
+    const bbl = toWorld(b.along, bottom, -b.width / 2);
+    const bbr = toWorld(b.along, bottom, b.width / 2);
     pushTri(al, bl, br, palette[(i + 2) % palette.length]);
     pushTri(al, br, ar, palette[(i + 2) % palette.length]);
     pushTri(abl, bbl, bl, palette[i % palette.length]);
@@ -4329,7 +4411,7 @@ function addOldWestCliff(scene, world) {
   }
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.computeVertexNormals();
-  const cliff = new THREE.Mesh(geometry, rangeSurface('cliff',0xffffff));
+  const cliff = new THREE.Mesh(geometry, rangeSurface('cliff',0xffffff,tracks));
   cliff.castShadow = cliff.receiveShadow = true;
   scene.add(cliff);
 
@@ -4341,8 +4423,17 @@ function addOldWestCliff(scene, world) {
     minX: centerX - extentX, maxX: centerX + extentX,
     minZ: centerZ - extentZ, maxZ: centerZ + extentZ,
   };
-  world.ramps.push(ramp);
+  // Three solid slices share one rideable slope. The middle starts at the mine roof.
+  for(const [start,end,bottom] of [[-60,mineStart,-.45],[mineStart,mineEnd,roof],[mineEnd,60,-.45]]){
+    const c=toWorld((start+end)/2,0,0);
+    const dx=(Math.abs(cos)*(end-start)+Math.abs(sin)*width)/2;
+    const dz=(Math.abs(sin)*(end-start)+Math.abs(cos)*width)/2;
+    world.ramps.push({...ramp,centerX:c.x,centerZ:c.z,length:end-start,
+      minX:c.x-dx,maxX:c.x+dx,minZ:c.z-dz,maxZ:c.z+dz,
+      h0:height(start),h1:height(end),solidBottom:bottom});
+  }
   world.oldWestCliffRamp = ramp;
+  mineGallery(scene,world,toWorld,yaw,(mineStart+mineEnd)/2,mineEnd-mineStart,width,roof,wp,pk);
 
   // Embedded crags roughen the high half of the formation. They sit inside
   // the main mass, so there are no detached or floating decorative strips.
@@ -4459,17 +4550,18 @@ function buildOldWest(scene) {
   rangeSky(scene);
   rangeScrub(scene,seededRandom(216431));
 
+  const tracks=rangeTrails(scene,world,{addBox,pk,wp,triangleMeshColliderFromMesh});
   // One uninterrupted ground mesh runs beneath both the arena and its distant
   // horizon. The horse's invisible ride boundary controls play space without
   // introducing a second material, UV island, overlap, or visible join.
   addBox(scene, world, 0, -0.65, 0, 1600, 1.3, 1600, 0xc77b45, {
-    material:rangeSurface('sand',0xd88c55), debugName: 'old-west-continuous-desert',
+    material:rangeSurface('sand',0xd88c55,tracks), debugName: 'old-west-continuous-desert',
   });
   addOldWestHill(scene, world, -140, 112, 58, 9, 42, 0xb75b31);
   addOldWestHill(scene, world, 132, 108, 52, 7.5, 58, 0xc46d3b);
   addOldWestHill(scene, world, -55, -78, 42, 6.5, 36, 0xb85a32);
   addOldWestArch(scene, world, -145, -45);
-  addOldWestCliff(scene, world);
+  addOldWestCliff(scene, world, tracks);
   addOldWestRailroad(scene, world);
   addOldWestRideBoundary(world);
 
@@ -4509,12 +4601,10 @@ function buildOldWest(scene) {
   for (const spec of cactusSpecs) addOldWestCactus(scene, world, ...spec);
   addOldWestCactusContactDamage(world);
 
-  world.spawns.blue = [V(-190, 0.1, -108), V(-190, 0.1, 0), V(-190, 0.1, 108), V(-142, 0.1, -30)];
-  world.spawns.red = [V(190, 0.1, 108), V(190, 0.1, 0), V(190, 0.1, -108), V(175, 0.1, -45)];
-  world.spawns.ffa = [
-    V(-190,0.1,-108), V(190,0.1,108), V(-190,0.1,108), V(190,0.1,-108),
-    V(0,0.1,-152), V(0,0.1,152), V(-172,0.1,0), V(172,0.1,0),
-  ];
+  // Stage riders on the approaches to town. Respawns still reach the mesas.
+  world.spawns.blue = [V(-97,.1,-53), V(-78,.1,85), V(-50,.1,0), V(-32,.1,30)];
+  world.spawns.red = [V(113,.1,-66), V(47,.1,102), V(58,.1,5), V(50,.1,50)];
+  world.spawns.ffa = SHARED_STARTS.oldwest.map(p=>V(...p));
   // The enlarged range needs a broad open-ground graph; otherwise bots would
   // only navigate inside the original central footprint. Exclude authored
   // hills, the frontier buildings, and the cliff, then link their dedicated
@@ -4534,15 +4624,15 @@ function buildOldWest(scene) {
     if (!inWestHill && !inEastHill && !inSouthwestHill && !inTown && !inCliff) wp(world, x, 0, z);
   }
   for (const [x, y, z] of [
-    [-205,0,0],[-170,0,-92],[-140,7,112],[-105,0,0],[-55,6,-78],[-62,0,132],
+    [-205,0,0],[-170,0,-92],[-140,9,112],[-105,0,0],[-55,6.5,-78],[-67,0,132],
     [0,0,-152],[0,0,-82],[0,0,10],[-60,.8,45.5],[-30,.8,45.5],[0,.8,45.5],[0,0,142],[68,0,58],
-    [132,6,108],[170,0,142],[102,0,-70],[76,7,-55],[50,14,-40],[24,21,-25],[-2,28,-10],[205,0,-85],
+    [132,7.5,108],[170,0,142],[102,0,-70],[76,7,-55],[50,14,-40],[24,21,-25],[-2,28,-10],[205,0,-85],
   ]) wp(world, x, y, z);
   world.manualLinks.push(
-    [132,6,108,170,0,142], [102,0,-70,76,7,-55], [76,7,-55,50,14,-40],
+    [132,7.5,108,170,0,142], [102,0,-70,76,7,-55], [76,7,-55,50,14,-40],
     [50,14,-40,24,21,-25], [24,21,-25,-2,28,-10], [102,0,-70,150,0,-100],
-    [-140,7,112,-105,0,0], [-140,7,112,-62,0,132],
-    [-55,6,-78,-100,0,-100], [-55,6,-78,0,0,-50],
+    [-140,9,112,-105,0,0], [-140,9,112,-67,0,132],
+    [-55,6.5,-78,-100,0,-100], [-55,6.5,-78,0,0,-50],
   );
   for (const [kind, x, y, z, extra] of [
     ['weapon', -118, 0.7, -64, { weapon: 'scatter', amount: 8 }],
@@ -4567,11 +4657,11 @@ function buildOldWest(scene) {
     ['ammo', 205, 0.7, 55, { weapon: 'parasite' }],
     ['ammo', -205, 0.7, 60, { weapon: 'whomper' }],
     ['ammo', -75, 0.7, 150, { weapon: 'whomper' }],
-    ['health', -42, 0.7, 46, {}],
+    ['health', -42, 1, 46, {}],
     ['health', 50, 14.2, -40, {}],       // halfway up the cliff ramp
     ['health', -210, 0.7, 158, {}],      // far corner opposite the cliff
     ['shield', 18, 0.7, 82, {}],
-    ['speed', -155, 0.7, 92, {}],
+    ['speed', -155, 6.4, 92, {}],
   ]) pk(world, kind, x, y, z, extra);
 
   // Secret Shot is granted on spawn; every other regular loadout slot must be
@@ -4652,7 +4742,7 @@ function buildFortress(scene) {
   addBox(scene, world, 0, -2.1, 7.55, 146, 3.8, 0.9, fortress.sandstone, { tex: 'fortress-stone', repeat: [20, 1] });   // tops 0.2 below ground level
   addBox(scene, world, 0, -2.1, -7.55, 146, 3.8, 0.9, fortress.sandstone, { tex: 'fortress-stone', repeat: [20, 1] });
 
-  outerWalks(scene, world, fortress, { addBox, wp, pk });
+  outerWalks(scene, world, fortress, { addBox, addRamp, wp, pk });
 
   // Trench end ramps — run all the way to the end walls so there's no
   // 4-deep dead pocket you can drop into and never climb out of
@@ -4921,12 +5011,11 @@ function buildFortress(scene) {
   addArenaBarrier(scene, world, -23.5, 0, -10.5, 4.5, 3, 2, fortress.gold);
   addArenaBarrier(scene, world, 26, 0, 11, 9, 2.4, 1.8, 0xff6438);
 
-  // Spawns
-  for (const dz of [-30, -20, 14, 24, 34]) {
-    world.spawns.blue.push(V(-72, 0.1, dz));
-    world.spawns.red.push(V(72, 0.1, dz));
-  }
-  world.spawns.ffa.push(...SHARED_STARTS.fortress.map(p => V(...p)));
+  // Split the opening between the river approaches, towers and mills.
+  const fortStarts = SHARED_STARTS.fortress.map(p => V(...p));
+  world.spawns.blue.push(...[0,4,6,12,16].map(i => fortStarts[i]));
+  world.spawns.red.push(...[1,5,7,13,17].map(i => fortStarts[i]));
+  world.spawns.ffa.push(...fortStarts);
   world.startHeading = p => p.y > 10 && Math.abs(p.x) === 40
     ? (p.x > 0 ? Math.PI/2 : -Math.PI/2) - .42 : undefined;
 
@@ -4946,7 +5035,7 @@ function buildFortress(scene) {
   pk(world, 'ammo', 64, 8, 35, { weapon: 'hyper' });
   pk(world, 'ammo', -64, 8, -35, { weapon: 'pulsar' });
   pk(world, 'ammo', 34, -3.8, 0, { weapon: 'zooka' });
-  pk(world, 'ammo', -28, 0.2, -14, { weapon: 'scatter' });
+  pk(world, 'ammo', -28, 0.2, -16, { weapon: 'scatter' });
   pk(world, 'ammo', 28, 0.2, 14, { weapon: 'pulsar' });
   pk(world, 'ammo', -71, -0.2, 0, { weapon: 'hyper' });       // top of the west canal ramp
   pk(world, 'health', 0, 0.2, -34);
@@ -4990,9 +5079,9 @@ function buildFortress(scene) {
     [28, -4, -4.85], [-28, -4, 4.85],
     [-71, -0.5, 0], [-61, -2.5, 0], [-50, -4, 0], [-28, -4, 0], [-12, -4, 0],
     [0, -4, 0], [12, -4, 0], [28, -4, 0], [50, -4, 0], [61, -2.5, 0], [71, -0.5, 0],
-    [-58, -4, 7], [-58, 0, 11], [-28, -4, -7], [-28, 0, -11],
-    [-10, -4, 7], [-10, 0, 11], [18, -4, -7], [18, 0, -11],
-    [46, -4, 7], [46, 0, 11], [60, -4, -7], [60, 0, -11],
+    [-58, -3.3, 6.3], [-58, 0, 11], [-28, -4, -6.3], [-28, 0, -11],
+    [-10, -4, 6.3], [-10, 0, 11], [18, -4, -6.3], [18, 0, -11],
+    [46, -4, 6.3], [47.4, 0, 11], [60, -2.83, -6.3], [60, 0, -11],
     // keep: ground room, tall second room, exterior ramps, and upper roof
     [0, 0, 11], [0, 0, 26], [0, 0, 35], [0, 0, 39.5],
     [0, 5, 41.75], [0, 6.4, 40.375], [0, 7.8, 39],
@@ -5015,7 +5104,7 @@ function buildFortress(scene) {
     [-33, 2.5, -35], [43, 2.5, -35],
     // covered arcade corridors (under the battlements) + their doorways
     [-60, 0, 43.5], [-40, 0, 43.5], [-20, 0, 43.5], [0, 0, 43.5], [20, 0, 43.5], [40, 0, 43.5],
-    [-51, 0, 39.5], [-16, 0, 39.5], [19, 0, 39.5], [49, 0, 39.5],
+    [-51, 0, 39.5], [-16, 0, 39.5], [19, 0, 39.5], [44, 0, 39.5],
     [-45, 0, -43.5], [-25, 0, -43.5], [-5, 0, -43.5], [15, 0, -43.5], [35, 0, -43.5], [55, 0, -43.5], [65, 0, -43.5],
     [-46, 0, -39.5], [-16, 0, -39.5], [16, 0, -39.5], [54, 0, -39.5],
     // courtyard cross-wall doorways
@@ -5068,7 +5157,7 @@ function addSpaceSign(scene, batch, backing, trim, bolts, ...args) {
 
 function addRockPlatform(scene, world, x, y, z, w, d, color = 0x8a7f72) {
   const batch = (world._asteroidBatch ||= new EnvironmentBatch(scene));
-  const material = (world._asteroidMaterial ||= beltBasalt(true));
+  const material = (world._asteroidMaterial ||= beltBasalt(world.oreWave,true));
   const geometry = asteroidBodyGeometry(w, d, x * 0.17 + z * 0.31);
   geometry.translate(x, y, z);
   const tint = new THREE.Color(color).lerp(new THREE.Color(0xffedcf), .57);
@@ -5247,6 +5336,7 @@ function buildAsteroids(scene) {
     },
   });
   scene.background = beltStarfield(seededRandom(0x4b45504c));
+  beltSky(scene,world,seededRandom(0x4e424c41));
   scene.fog = null; // open space — don't inherit fog from the previous map
   scene.environmentIntensity = .19;
   scene.add(new THREE.HemisphereLight(0x889abc, 0x382f41, 1.45));
@@ -5338,7 +5428,7 @@ function buildAsteroids(scene) {
   const outline=[[-7,0],[-7.3,2],[-5.75,4.5],[5.75,4.5],[7.3,2],[7,0],[4.4,0],[4.4,1.7],[3.4,3],[0,3.3],[-3.4,3],[-4.4,1.7],[-4.4,0]];
   outline.forEach(([x,y],i)=>i?arch.lineTo(x,y):arch.moveTo(x,y));arch.closePath();
   const vaultGeometry=new THREE.ExtrudeGeometry(arch,{depth:11,bevelEnabled:false,steps:1});vaultGeometry.translate(0,12,-49.5);
-  const vault=new THREE.Mesh(vaultGeometry,beltBasalt());
+  const vault=new THREE.Mesh(vaultGeometry,beltBasalt(world.oreWave));
   vault.castShadow=vault.receiveShadow=true;scene.add(vault);
   world.colliders.push(triangleMeshColliderFromMesh(vault,'asteroid-cave-vault',true));
   const caveLight = new THREE.PointLight(0xffb060, 20, 14);
@@ -5419,7 +5509,7 @@ function buildAsteroids(scene) {
     const angle=-t*Math.PI*2,c=Math.cos(angle),sn=Math.sin(angle),r=8.2+.35*Math.sin(angle*5);
     return {left:[40+c*r,5.1+.12*Math.sin(angle*3),60+sn*r],right:[40+c*2.85,5.1,60+sn*2.85]};
   },40,1.1);
-  const crater=new THREE.Mesh(craterGeometry,beltBasalt());scene.add(crater);
+  const crater=new THREE.Mesh(craterGeometry,beltBasalt(world.oreWave));scene.add(crater);
   world.colliders.push(triangleMeshColliderFromMesh(crater,'asteroid-crater-rim',true));
   addLava(scene, world, 40, 60, 4, 4, 3.95);
   pk(world, 'star', 40, 5.5, 60, { hidden: true });    // hovers over the melt — jump the crater
@@ -5453,7 +5543,7 @@ function buildAsteroids(scene) {
     [-5.5, 2, 44, 0, -3, 44],         // canyon rims ↔ under-deck
     [5.5, 2, 44, 0, -3, 44],
   );
-  beltSpecimens(scene, world.asteroidLandings);
+  beltSpecimens(scene, world);
   world._asteroidBatch.flush('asteroid-rock-bodies');
   mergeStatic(scene, world);
   return world;
@@ -5968,8 +6058,14 @@ function buildCanopy(scene) {
   }
   for(const x of [-54,54]) addBox(scene,world,x,-5.3,0,16,1,164,0x465849,{tex:'rock',repeat:[2,16]});
   addCanopyRiverbanks(scene, world);
-  addWater(scene, world, -54, -0.55, 0, 15.8, 162, 5.4);
-  addWater(scene, world, 54, -0.55, 0, 15.8, 162, 5.4);
+  for (const center of [-54,54]) {
+    addWater(scene,world,center,-.55,0,15.8,162,5.4);
+    const bank = s => Array.from({length:83},(_,i)=>{
+      const z = -82+2*i;
+      return [center+canopyRiverOffset(z,center)+s*4,z];
+    });
+    world.waterZones.at(-1).points = [...bank(-1),...bank(1).reverse()];
+  }
   // Small decorative schools patrol beneath the open portions of both rivers.
   // They intentionally have no collision or gameplay state.
   addMinnowSchool(scene, world, -54, -50, 15, 0.2);
@@ -6008,8 +6104,12 @@ function buildCanopy(scene) {
   // Rounded mouths continue the buried cross-channel into each river.
   addCanopyCreekVault(scene,world,-49,64,10,'x');
   addCanopyCreekVault(scene,world,49,64,10,'x');
-  addBox(scene, world, -54, 0.14, -40, 10, 0.28, 3, 0x8a6a40, { tex: 'crate', repeat: [3, 1] }); // plank bridge
-  addBox(scene, world, 54, 0.14, -40, 10, 0.28, 3, 0x8a6a40, { tex: 'crate', repeat: [3, 1] });
+  for(const s of [-1,1])for(const k of [-1,1]) {
+    const z=k*39;
+    addBox(scene,world,s*54,-.02,z,14,.28,4.8,0x8a6a40,{tex:'crate',repeat:[5,2]});
+    for(const x of [47,54,61])wp(world,s*x,.12,z);
+    addBox(scene,world,s*59,-.015,k*44.4,4,.24,6,0x8a6a40,{tex:'crate',repeat:[2,2]});
+  }
   addRamp(scene, world, { axis: 'x', minX: -56.5, maxX: -50, minZ: 28, maxZ: 32, h0: -4.8, h1: 0, color: 0x4a7a52 });
   addRamp(scene, world, { axis: 'x', minX: -58, maxX: -51.5, minZ: -52, maxZ: -48, h0: 0, h1: -4.8, color: 0x4a7a52 });
   addRamp(scene, world, { axis: 'x', minX: 50, maxX: 56.5, minZ: 28, maxZ: 32, h0: 0, h1: -4.8, color: 0x4a7a52 });
@@ -6084,8 +6184,16 @@ function buildCanopy(scene) {
   addBox(scene, world, -43.1, 21.5, -41.6, 1.8, 3, 1.2, TR, { tex: 'canopy-bark' });
   addBox(scene, world, -45, 9.7, -47.5, 5, 0.6, 1.6, 0x8a6a40, { tex: 'crate' });   // mid ledge
   addBox(scene, world, -45, 19.7, -44.45, 5.6, 0.6, 2.9, 0x8a6a40, { tex: 'crate' }); // attic (open shaft column at back)
-  addJumpPad(scene, world, -45, 0, -43.5, 26, 0, -4.2, 0xffd23c);  // floor → mid ledge (clears its lip)
-  addJumpPad(scene, world, -45, 10, -47.4, 24, 0, 1.5, 0xffd23c);  // ledge → attic
+  // Aim from the actual takeoff point so both pads clear the lip above.
+  for(const [y,z,vy,landing] of [[0,-43.5,26,-47.26],[10,-47.4,24,-45.59]]) {
+    const t=(vy+Math.sqrt(vy*vy-20*world.gravity))/world.gravity;
+    const {pad}=addJumpPad(scene,world,-45,y,z,vy,0,(landing-z)/t,0xffd23c);
+    pad.onTrigger=ch=>{
+      ch.vel.x=(-45-ch.pos.x)/t;
+      ch.vel.z=(landing-ch.pos.z)/t;
+      if(!ch.isPlayer && !ch.remoteHuman)ch._canalLaunch=true;
+    };
+  }
   const shaftLight = new THREE.PointLight(0xffb060, 25, 18);
   shaftLight.position.set(-45, 8, -45);
   scene.add(shaftLight);
@@ -6109,7 +6217,7 @@ function buildCanopy(scene) {
   // hedge lanes — break up the open lawn into corridors, plus a small maze
   // pocket in the SE quadrant (the pulsar sits inside it)
   for (const [hx, hz, hw, hd] of [
-    [-15, 60, 50, 2], [15, -60, 50, 2], [60, 15, 2, 50], [-60, -15, 2, 50],
+    [-15, 60, 50, 2], [15, -60, 50, 2], [60, 13, 2, 46], [-60, -13, 2, 46],
     // Stop the mirrored long hedges just short of the broad center ramps at
     // z = +/-2 instead of letting their ends clip into the ramp surfaces.
     [-30, 14, 2, 23.4], [30, -14, 2, 23.4],
@@ -6181,7 +6289,8 @@ function buildCanopy(scene) {
     const points = [];
     for (let i = 0; i < 8; i++) {
       const angle = i * Math.PI / 4;
-      const point = [cx + Math.cos(angle) * radius, villageY, cz + Math.sin(angle) * radius];
+      const r = cz && Math.sin(angle)*Math.sign(cz) > .99 ? 4.56 : radius;
+      const point = [cx + Math.cos(angle) * r, villageY, cz + Math.sin(angle) * r];
       points.push(point);
       wp(world, ...point);
       world.waypoints[world.waypoints.length - 1].manualLinksOnly = true;
@@ -6207,9 +6316,16 @@ function buildCanopy(scene) {
     addBox(scene, world, tx, villageY - 0.5, tz, 26, 1, 26, 0x86613a,
       { tex: 'crate', repeat: [6, 6] });
     const cornerRing = addVillageNavRing(tx, tz, 6.2);
+    wp(world,tx-sx*6,20,tz);
+    wp(world,sx*41.5,0,sz*26);
+    world.manualLinks.push(
+      [tx,30,sz*38.8,tx,20,sz*23.75,'drop'],
+      [tx-sx*6,20,tz,sx*32,10,tz,'drop'],
+      [sx*40,10,sz*39.5,sx*41.5,0,sz*26,'drop'],
+    );
 
-    const bridgeStart = V(tx - sx * 10.5, villageY - 0.04, tz - sz * 10.5);
-    const bridgeEnd = V(sx * 8, villageY - 0.04, sz * 8);
+    const bridgeStart = V(tx - sx * 10.8, villageY - 0.02, tz - sz * 10.8);
+    const bridgeEnd = V(sx * 9.8, villageY - 0.02, sz * 9.8);
     addCanopyVillageBridge(scene, world, bridgeStart, bridgeEnd, 4.4 * 1.3);
     world.manualLinks.push(
       [bridgeStart.x, bridgeStart.y, bridgeStart.z, ...nearestVillagePoint(cornerRing, bridgeStart.x, bridgeStart.z)],
@@ -6222,7 +6338,20 @@ function buildCanopy(scene) {
       scene, world, tx, villageY, tz + sz * 8.6, -sx,
       [0xffc45c, 0x75e0ff, 0xff8ac7, 0xa5ff78][index],
     );
-    pk(world, 'grapple', tx, villageY + 0.2, tz + sz * 8.6);
+    const doorZ = tz + sz * 8.6;
+    pk(world, 'grapple', tx, villageY + .2, doorZ);
+    const room = [tx,villageY,doorZ];
+    wp(world,...room);
+    world.waypoints.at(-1).manualLinksOnly = true;
+    for (const s of [-1,1]) {
+      const porch = [tx+s*6.2,villageY,doorZ];
+      wp(world,...porch);
+      world.waypoints.at(-1).manualLinksOnly = true;
+      world.manualLinks.push([...porch,...room], [...porch,...nearestVillagePoint(cornerRing,tx+s*6.2,tz)]);
+    }
+    pk(world, sx===sz ? 'health' : 'dual-blaster', tx+sx*7,villageY+.2,tz-sz*5);
+    world.spawns[sx<0?'blue':'red'].push(V(tx-sx*8,villageY+.2,tz+sz*6));
+
 
     // Hang the village vine from the platform's true outer lip. The previous
     // upper-deck anchor sat six metres underneath the platform, which made the
@@ -6398,8 +6527,10 @@ function buildCanopy(scene) {
   // Spawns
   // Keep the side starts out from behind the x = +/-60 hedge lanes. Facing
   // toward mid from the old rows put several players directly into a hedge.
-  for (const dz of [25, 35, 45, 55, 65]) world.spawns.blue.push(V(-70, 0.1, dz));
-  for (const dz of [-65, -55, -45, -35, -25]) world.spawns.red.push(V(70, 0.1, dz));
+  // Split each team across the lodges, catwalk and both river approaches.
+  world.spawns.blue.push(V(-32,10.2,-45), V(-34,.1,30), V(-68,.1,25));
+  world.spawns.red.push(V(32,10.2,45), V(34,.1,-30), V(68,.1,-25));
+  world.startHeading = p => p.y>29 ? Math.atan2(p.x-29*Math.sign(p.x),p.z-29*Math.sign(p.z)) : undefined;
   world.spawns.ffa.push(...SHARED_STARTS.canopy.map(p => V(...p)));
 
   // Pickups
@@ -6435,7 +6566,7 @@ function buildCanopy(scene) {
   pk(world, 'star', 45, 20.2, 0, { hidden: true });       // east bridge mid
   pk(world, 'star', -45, 20.4, -44, { hidden: true });    // the SW tree's secret attic
   pk(world, 'health', 26, 0.2, 16);                       // inside the ranger hut
-  pk(world, 'ammo', -27, 0.2, -24, { weapon: 'scatter' }); // in the fallen log
+  pk(world, 'ammo', -27, 0.42, -24, { weapon: 'scatter' }); // in the fallen log
   pk(world, 'star', -30, 3.9, 25, { hidden: true });      // hedge-top balance beam
 
   // Waypoints: auto grid on the ground, hand-placed for the canopy levels
@@ -6453,7 +6584,7 @@ function buildCanopy(scene) {
   for (let gx = -62; gx <= 62; gx += 15.5) {
     for (let gz = -62; gz <= 62; gz += 15.5) {
       const x = Math.round(gx), z = Math.round(gz);
-      if (!blocked(x, z)) wp(world, x, 0, z);
+      if (!(x === 16 && z === 16) && !blocked(x, z)) wp(world, x, 0, z);
     }
   }
   const wps = [
@@ -6463,25 +6594,25 @@ function buildCanopy(scene) {
     // fallen log tunnel + SE hedge maze pocket
     [-27, 0, -24], [-20, 0, -24], [-34, 0, -24],
     [16, 0, -18], [16, 0, -29], [4, 0, -29], [28, 0, -37],
-    [-45, 0, -34], [-30, 0, -34], [-15, 0, -7], [-15, 0, -25],
+    [-45, 0, -37], [-27, 0, -34], [-15, 0, -4], [-15, 0, -28],
     // close-quarters hedge pockets around center tree, ranger hut, north lawn
-    [-26, 0, -9], [-10, 0, -9], [10, 0, 9], [26, 0, 9],
-    [5, 0, 24], [23, 0, 24], [38, 0, 4], [38, 0, 24],
-    [-18, 0, 25], [-18, 0, 44], [-7, 0, 35], [12, 0, 35],
+    [-27, 0, -12], [-6, 0, -9], [6, 0, 9], [29, 0, 9],
+    [2, 0, 24], [26, 0, 24], [38, 0, 1], [38, 0, 27],
+    [-18, 0, 25], [-18, 0, 47], [-10, 0, 35], [12, 0, 35],
     // river: bed line, flooded tunnels, exit-ramp mids, crossings on top
     [-54, -2.6, -20], [-54, -2.6, 4], [-54, -2.6, 24], [-54, -2.6, 40], [-54, -2.6, 56],
     [-53, -1.2, 30], [-55, -1.2, -50],
     [54, -2.6, -20], [54, -2.6, 4], [54, -2.6, 24], [54, -2.6, 40], [54, -2.6, 56],
     [53, -1.2, 30], [55, -1.2, -50],
-    [-40, -2.6, 64], [-18, -2.6, 64], [0, -2.6, 64], [18, -2.6, 64], [40, -2.6, 64],
-    [0, -2.6, 59], [0, -3.5, 55], [0, -4.4, 51],           // secret branch corridor
+    [-40, -4, 64], [-18, -4, 64], [0, -4, 64], [18, -4, 64], [40, -4, 64],
+    [0, -4, 59], [0, -3.5, 55], [0, -4.4, 51],           // secret branch corridor
     [0, -3.4, 48], [0, -1.9, 45], [0, -0.5, 42], [0, 0, 39], // branch ramp + surface exit
     [-54, 0, -40], [-54, 0, 10], [-54, 0, 46],
     [54, 0, -40], [54, 0, 10], [54, 0, 46],
     // center tree-base room + interior stairs
     [0, 0, 2], [0, 0, 12], [-4.5, 2, 0], [-1.5, 4, -5], [3, 6, -5],
     // SW hollow tree: door, shaft, ledge, attic, top exit
-    [-45, 0, -38], [-45, 0, -45], [-45, 10, -47.4], [-45, 20, -44.5], [-45, 20, -40],
+    [-45, 0, -38], [-45, 0, -45], [-45, 10, -47.02], [-45, 20, -44.5], [-45, 20, -40],
     // center tiers (+ pad spots)
     [0, 8, -7], [0, 8, 7], [-7, 8, 0], [0, 8.52, 18],
     [0, 16, 4.5], [17, 17.2, 0], [-5, 16, -4], [-5, 16, 4],
@@ -6511,9 +6642,9 @@ function buildCanopy(scene) {
   world.manualLinks.push(
     [-30, 0, -30, -45, 10, -45, true], [30, 0, -30, 45, 10, -45, true],
     [-30, 0, 30, -45, 10, 45, true], [30, 0, 30, 45, 10, 45, true],
-    [-45, 0, -45, -45, 10, -47.4, true],  // SW tree shaft pads
-    [-45, 10, -47.4, -45, 20, -44.5, true],
-    [0, -2.6, 64, 0, -3.5, 55], [0, -3.5, 55, 0, 0, 39], // connector branch and exit
+    [-45, 0, -45, -45, 10, -47.02, true],  // SW tree shaft pads
+    [-45, 10, -47.02, -45, 20, -44.5, true],
+    [0, -4, 64, 0, -3.5, 55], [0, -3.5, 55, 0, 0, 39], // connector branch and exit
     [0, 8.52, 18, 4, 30, 0, true],     // direct pad to the crown gold
     [17, 17.2, 0, -3, 24, 3, true],
     [10.28, 0.2, -3, 10.28, 8, -3, true],
@@ -6535,23 +6666,27 @@ function buildCanopy(scene) {
     [12.28, 24, -6, 12.28, 30, -6, true],
     [12.28, 24, -6, -3, 24, 3],
     [12.28, 30, -6, 4, 30, 0],
-    [4, 30, 0, 0, 8, 7, true],        // step off the crown to descend
-    [-45, 20, -45, -45, 10, -45, true], [45, 20, -45, 45, 10, -45, true],
-    [-45, 20, 45, -45, 10, 45, true], [45, 20, 45, 45, 10, 45, true],
-    [-45, 10, -45, -30, 0, -30, true], [45, 10, 45, 30, 0, 30, true],
+    [0, 30, 6.2, 0, 9, 25, 'drop'],
+    [-6.2, 30, 0, -24, 18, 0, 'drop'],
+    [6.2, 30, 0, 24, 18, 0, 'drop'],
   );
   // Underwater routes follow the bends instead of aiming through their banks.
   for(const node of world.waypoints) if(node.pos.y<0 && Math.abs(Math.abs(node.pos.x)-54)<.01) node.pos.x+=canopyRiverOffset(node.pos.z,node.pos.x);
+  for(const node of world.waypoints) if(node.pos.y<0 && node.pos.z===56) node.pos.y=-3.86;
   for(const center of [-54,54]) {
     let previous=null;
     for(let z=-74;z<=76;z+=6) {
-      const point=[center+canopyRiverOffset(z,center),-2.6,z];wp(world,...point);
+      const nodeZ=z===58?56:z===70?72:z;
+      const point=[center+canopyRiverOffset(nodeZ,center),z>=54?-3.86:-2.6,nodeZ];
+      wp(world,...point);
       if(previous) world.manualLinks.push([...previous,...point]);previous=point;
     }
   }
   addCanopyVillageStructure(scene, world);
+  canopyLodges(scene,world,triangleMeshColliderFromMesh);
   addUnderstoryArt(scene,world,'canopy');
-  for(const z of [0,22,40,60,72])wp(world,70,0,z);
+  for(const x of [-70,70])for(const z of [0,22,40,60,72])wp(world,x,0,z);
+  riverRoutes(world,0);
   mergeStatic(scene, world);
   return world;
 }
@@ -6980,7 +7115,7 @@ function buildCity(scene) {
   const world = newWorld({ killY: -20, waypointLinkDist: 24, waypointLinkDy: 4.6 });
   world.startHeading = p => {
     if (p.x < -75 && p.z < -40) return Math.PI;
-    if (p.y > 26) return 2.83;
+    if (p.y > 26) return p.z<0 ? 1.97 : 2.83;
   };
   scene.background = new THREE.Color(0x0b1026);
   scene.fog = new THREE.Fog(0x472c73, 92, 295);
@@ -7088,7 +7223,7 @@ function buildCity(scene) {
   // interior: carpet floor (6cm above street — flush would z-fight)
   addBox(scene, world, -12, 0.03, 36, 24.9, 0.06, 24.9, 0x9088b0, { tex: 'arcade', repeat: [6, 6] });
   // ramps + decks: south ramp up, west mezzanine, north ramp up, east gallery
-  addRamp(scene, world, { axis: 'x', minX: -18, maxX: -2, minZ: 23.5, maxZ: 27, h0: 8, h1: 0, color: galIn });
+  addRamp(scene, world, { axis: 'x', minX: -18, maxX: -2, minZ: 25.7, maxZ: 29.2, h0: 8, h1: 0, supportPad0:1, crestBlend0:1, color: galIn });
   addBox(scene, world, -21.25, 7.6, 36, 6.5, 0.8, 25, galIn, { tex: 'arcade', repeat: [2, 6] });
   // The upper flight ends flush against the gallery's west edge (x = −6),
   // sharing a boundary and height but never overlapping its top face.
@@ -7110,7 +7245,7 @@ function buildCity(scene) {
   addBox(scene, world, -14, 24.45, 29.65, 8, 0.9, 0.3, 0xffd23c);
   // gallery + mezzanine edge rails (gaps where the ramps arrive)
   addBox(scene, world, -5.8, 16.45, 36, 0.3, 0.9, 18, 0xffd23c);
-  addBox(scene, world, -18.35, 8.45, 36, 0.3, 0.9, 18, 0xffd23c);
+  addBox(scene, world, -18.35, 8.45, 37.5, 0.3, 0.9, 15, 0xffd23c);
   // pad through the roof hatch — slight east drift so you clear the hole
   // on the way down and land on the roof instead of falling back in
   addJumpPad(scene, world, -22, 24, 36, 24.5, 2.6, 0, 0xff70c8);
@@ -7282,7 +7417,8 @@ function buildCity(scene) {
   pk(world, 'ammo', -48, 10.2, -6, { weapon: 'hyper' });  // west station skywalk
   pk(world, 'star', 53, 10.2, -6, { hidden: true });        // monorail tunnel lip
 
-  // Waypoints: auto grid at street level, hand-placed above
+  addNeonDistricts(scene, world);
+  // Place street waypoints after building kiosks and piers.
   const blocked = (x, z) => {
     if(x>-71 && x<-45 && z>-48 && z<-22)return true; // sealed lower storey, entered at station level
     const p = V(x, 1, z);
@@ -7324,7 +7460,7 @@ function buildCity(scene) {
     // galleria: doorways, hall, ramps, mezzanine, gallery, catwalks, chamber
     [-18, 0, 24], [-6, 0, 24], [-12, 0, 47], [-1, 0, 32], [-24, 0, 40],
     [-12, 0, 36], [-20, 0, 32],
-    [-10, 4, 25.25], [-21, 8, 30], [-21, 8, 44],
+    [-1,0,27.45], [-10,4,27.45], [-21,8,27.45], [-21, 8, 30], [-21, 8, 44],
     [-12, 12, 46.75], [-3, 16, 28], [-3, 16, 44],
     [-15, 16, 30], [-15, 16, 42],
     [-11, 19.3, 25.25], [-21, 24, 44], [-14, 24, 27], [-22, 24, 36],
@@ -7335,12 +7471,13 @@ function buildCity(scene) {
     // back alley and the narrow west sidewalk return
     [-58,0,-50],[-43,0,-50],[-29,0,-50],[-29,0,-39],
     [-70.5,0,40],[-70.5,0,32],[-70.5,0,15],
-    [-70, 0, -55], [-56, 0, -55], [-42, 0, -55], [-58, 0, -53], [-58, 0, -49],
+    [-70, 0, -55], [-56, 0, -55], [-45, 0, -55], [-58, 0, -53], [-58, 0, -49],
   ];
   for (const [x, y, z] of wps) wp(world, x, y, z);
   world.manualLinks.push(
     // interior ramp → upper deck transitions (deck slabs block the LOS ray)
-    [-10, 4, 25.25, -21, 8, 30, false],
+    [-1,0,27.45,-10,4,27.45],
+    [-10,4,27.45,-21,8,27.45],
     [-12, 12, 46.75, -3, 16, 44, false],
     [-11, 19.3, 25.25, -14, 24, 27, false],
     [-20.75, 3, -43, -19, 6.5, -30, false],
@@ -7360,7 +7497,8 @@ function buildCity(scene) {
     [5, 0, 42, 5, 34, 42, true],
     [48, 0, -35, 48, 28, -35, true],
   );
-  addNeonDistricts(scene, world);
+  skyline(scene,world);
+  roofLinks(scene,world,pk);
   addCityPresentation(scene, world);
   mergeStatic(scene, world, {neonwall: o => citySurface('rooms',o), neonfloor: o => citySurface('road',o)});
   return world;
@@ -7843,7 +7981,8 @@ function buildSanctum(scene) {
     h0: 6.5, h1: 5.45, color: STONE, supportPad0: LANDING_SUPPORT });
 
   // A one-way arc lift makes the crypt a fast re-entry route instead of a dead end.
-  addJumpPad(scene, world, 0, -6, 0, 24, 5.5, 0, 0x8a5fff);
+  const cryptLift=addJumpPad(scene, world, 0, -6, 0, 24, 5.5, 0, 0x8a5fff);
+  cryptLift.pad.onTrigger=()=>world.wakeGuardians();
 
   world.runeEngine = true;
   world.runePhase = 0;
@@ -8030,6 +8169,7 @@ function buildSanctum(scene) {
         ch.pos.y = 0.1;
         if (ch.vel) ch.vel.set(0, 0, 0);
         portalCooldown.set(ch, t + 1.25);
+        world.wakeGuardians();
         world.onPortalTransit?.(ch, { x: portal.x, y: 3.1, z: portal.triggerZ });
         break;
       }
@@ -8188,8 +8328,7 @@ function buildSanctum(scene) {
    drop into the void. Walk into any wall or column and you run straight up
    it. The camera is a plain free-look FPS camera that NEVER rolls — your feet
    stick to walls and ceilings but aiming feels identical everywhere. Very
-   low gravity for a floaty deep-space feel. Bots keep their feet on the
-   floor and weave the doorways — the walls and ceiling are yours. */
+   low gravity for a floaty deep-space feel. */
 function buildPrism(scene) {
   const H = 24, CY = 24;   // 25% smaller cube; floor y=0, ceiling y=48
   const world = newWorld({
@@ -8249,27 +8388,17 @@ function buildPrism(scene) {
     [0, CY, -25.5, 52, 52, 3],  // -Z wall
     [0, CY, 25.5, 52, 52, 3],   // +Z wall
   ];
-  const opticalGlass = new THREE.MeshStandardMaterial({
-    map: atlasTexture('prism'), color: 0xadc7da, emissiveMap: atlasTexture('prism'), emissive: 0x697998,
-    roughness: .28, metalness: .22, transparent: true, opacity: .72, depthWrite: false,
-  });
+  prismShell(scene,faces);
   for (const [x, y, z, w, h, d] of faces) {
     world.colliders.push({ type: 'box', shell: true, min: V(x - w / 2, y - h / 2, z - d / 2), max: V(x + w / 2, y + h / 2, z + d / 2) });
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d),
-      opticalGlass);
-    m.position.set(x, y, z);
-    scene.add(m);
   }
   addDecal(scene, 'poster7', 0, CY + 10, -23.94, 9, 0);
   addDecal(scene, 'poster7', 23.94, CY + 10, 0, 9, -Math.PI / 2);
   // 12 neon edge bars (the tesseract wireframe)
-  const EC = [0xff3050, 0x40ff60, 0x30e0ff, 0xffe030, 0xff40e0, 0xb060ff];
-  let ei = 0;
-  for (const sx of [-1, 1]) for (const sz of [-1, 1])            // 4 verticals
-    bar(sx * 23.7, CY, sz * 23.7, 0.6, 48, 0.6, EC[ei++ % 6]);
-  for (const y of [0.4, 47.6]) for (const s of [-1, 1]) {        // 8 horizontals
-    bar(0, y, s * 23.7, 48, 0.6, 0.6, EC[ei++ % 6]);
-    bar(s * 23.7, y, 0, 0.6, 0.6, 48, EC[ei++ % 6]);
+  for (const a of [-23.82,23.82]) for (const b of [-23.82,23.82]) {
+    bar(0, CY+a, b, 47.7,.21,.21,prismAxisColor(1,0,0));
+    bar(a,CY,b,.21,47.7,.21,prismAxisColor(0,1,0));
+    bar(a,CY+b,0,.21,.21,47.7,prismAxisColor(0,0,1));
   }
   for (const [x, y, z, c] of [[0, 24, 0, 0xff70c8], [0, 8, 0, 0x30e0ff],
                               [-18, 36, -18, 0xffe030], [18, 12, 18, 0x60ff80]]) {
@@ -8280,7 +8409,6 @@ function buildPrism(scene) {
      runs every direction (not just floor↔ceiling). Everything is climbable —
      walk into any beam and you run up it; gravity pulls you to the nearest
      surface so you can hop between beams and never fall out. ---- */
-  const IC = 0x2a2352, iw = { tex: 'neonwall' };
   const BEAM_WIDTH = 3.75;  // 25% wider than the original 3-unit lattice
   const beamDims = (w, h, d) => {
     if (w >= h && w >= d) return [w, BEAM_WIDTH, BEAM_WIDTH];
@@ -8302,7 +8430,9 @@ function buildPrism(scene) {
       max: V(x + w / 2, y + h / 2, z + d / 2),
     });
     const [vw, vh, vd] = beamVisualDims(w, h, d);
-    addBox(scene, world, x, y, z, vw, vh, vd, IC, { ...iw, collide: false });
+    addBox(scene,world,x,y,z,vw,vh,vd,prismAxisColor(w,h,d),{
+      tex:'prism-track',repeat:[1,1],geometryFactory:prismBeam,collide:false,
+    });
   };
   // central 3D cross: one beam per axis, meeting in the middle → run from any
   // face, through the centre, out to any other face
@@ -8345,19 +8475,19 @@ function buildPrism(scene) {
   world.spawns.red = spawns.filter(p => p.x > 0.5);
 
   // Pickups over every surface + the lattice — reward exploring all of it
-  pk(world, 'gold', 6, 46.6, 6);                          // ceiling
-  pk(world, 'silver', 0, CY + BEAM_WIDTH / 2, 0);         // centre of the lattice
+  pk(world, 'gold', 6, 47.7, 6);
+  pk(world, 'silver', 5, CY + BEAM_WIDTH / 2, 0);
   pk(world, 'shield', 23.4, CY, 5);                       // +X wall
   pk(world, 'speed', 5, CY, -23.4);                       // -Z wall
   pk(world, 'djump', -23.4, CY, -5);                      // -X wall
-  pk(world, 'star', -6, 46.6, -6, { hidden: true });      // ceiling
+  pk(world, 'star', -6, 47.7, -6, { hidden: true });
   pk(world, 'star', -23.4, 35, 5, { hidden: true });      // high on the -X wall
-  pk(world, 'star', 17, 40, 17, { hidden: true });        // high on a corner pillar
+  pk(world, 'star', 17-BEAM_WIDTH/2, 40, 17, { hidden:true, up:V(-1,0,0) });
   pk(world, 'star', 0, 12 + BEAM_WIDTH / 2, 9, { hidden: true }); // lower inner ring
   pk(world, 'weapon', -4, 0.2, 20, { weapon: 'zooka' });   // floor
   pk(world, 'weapon', 23.4, 12, 0, { weapon: 'scatter' }); // low on +X wall
   pk(world, 'weapon', 0, CY + BEAM_WIDTH / 2, 12, { weapon: 'pulsar' }); // main ring
-  pk(world, 'weapon', -6, 46.6, 12, { weapon: 'hyper' });  // ceiling
+  pk(world, 'weapon', -6, 47.7, 12, { weapon: 'hyper' });
   pk(world, 'weapon', 23.4, 32, -5, { weapon: 'sidewinder' });
   pk(world, 'weapon', -9, 36 + BEAM_WIDTH / 2, 0, { weapon: 'whomper' }); // upper inner ring
   pk(world, 'weapon', -23.4, 20, 0, { weapon: 'parasite' });   // mid on -X wall
@@ -8365,18 +8495,24 @@ function buildPrism(scene) {
   pk(world, 'ammo', 4, 0.2, -20, { weapon: 'zooka' });
   pk(world, 'ammo', 17, CY + BEAM_WIDTH / 2, 0, { weapon: 'scatter' });
   pk(world, 'ammo', 0, CY + BEAM_WIDTH / 2, -12, { weapon: 'pulsar' });
-  pk(world, 'ammo', 6, 46.6, 12, { weapon: 'hyper' });
+  pk(world, 'ammo', 6, 47.7, 12, { weapon: 'hyper' });
   pk(world, 'ammo', 23.4, 27, -5, { weapon: 'sidewinder' });
-  pk(world, 'ammo', -23.4, 26, 0, { weapon: 'parasite' });
+  pk(world, 'ammo', -23.4, 28, 0, { weapon: 'parasite' });
   pk(world, 'ammo', 4, 14, 23.4, { weapon: 'refractor' });
   pk(world, 'health', -20, 0.2, 5);
   pk(world, 'health', 20, 0.2, -5);
   pk(world, 'health', 0, 47.7, 12);                       // ceiling
+  for(const item of world.pickups) {
+    const {x,y,z}=item.pos;
+    if(Math.abs(x)>H-1) item.up=V(-Math.sign(x),0,0);
+    else if(Math.abs(z)>H-1) item.up=V(0,0,-Math.sign(z));
+    else if(y>CY+H-1) item.up=V(0,-1,0);
+  }
 
   // Waypoints on ALL SIX faces (bots roam every surface, not just the floor).
   // Escher bots seek these directly; a,b range over a grid within each face.
   world.faceWps = [];
-  const GRID = [[-16, -16], [0, -16], [16, -16], [-16, 0], [0, 0], [16, 0], [-16, 16], [0, 16], [16, 16]];
+  const GRID = [[-12,-12],[0,-12],[12,-12],[-12,0],[5,5],[12,0],[-12,12],[0,12],[12,12]];
   const face = (fn) => { for (const [a, b] of GRID) world.faceWps.push(fn(a, b)); };
   face((a, b) => V(a, 0.3, b));          // floor
   face((a, b) => V(a, 47.7, b));         // ceiling
@@ -8385,7 +8521,7 @@ function buildPrism(scene) {
   face((a, b) => V(b, 24 + a, 23.7));    // +Z wall
   face((a, b) => V(b, 24 + a, -23.7));   // -Z wall
   for (const p of world.faceWps) wp(world, p.x, p.y, p.z);
-  mergeStatic(scene, world);
+  mergeStatic(scene, world, { 'prism-track': prismFinish });
   return world;
 }
 
@@ -8469,7 +8605,8 @@ function buildInfiniteBloom(scene) {
   // adjacent outer edge stays readable and the fade continues a short way
   // into the following recursion instead of concealing the first copy early.
   scene.fog = new THREE.Fog(0x070a00, 150, 190);
-  baseLighting(scene, 0xb6ff38, 0x3a0800, [34, 92, -46], 64);
+  baseLighting(scene,0xc9ddb1,0x612453,[34,92,-46],64).intensity=2.28;
+  world.startHeading=p=>Math.abs(p.x)>20 && Math.abs(p.z)>20 ? Math.atan2(p.x*2.2,p.z) : undefined;
 
   // Everything parented to this root is one canonical copy of the arena.
   // Cloning only this root (rather than the whole scene) keeps the repeated
@@ -8672,7 +8809,7 @@ function buildInfiniteBloom(scene) {
   // bands: brass at the inner edge, then graphite, brass, graphite at the outer
   // edge. Because four is even, the adjacent copy begins with brass again and the
   // shared boundary reads as one more stripe instead of a layer seam.
-  const floorPalette = [new THREE.Color(0xf1cb83), new THREE.Color(0x63514b)];
+  const floorPalette = [new THREE.Color(0x674831),new THREE.Color(0x2d2334)];
   const floorGeometries = [];
   const addFloorSheet = (x, z, w, d, color) => {
     const geometry = new THREE.PlaneGeometry(w, d);
@@ -8704,13 +8841,7 @@ function buildInfiniteBloom(scene) {
       : PORTAL_HALF * Math.pow(PORTAL_SCALE, (band + 1) / FLOOR_BAND_COUNT);
     addFloorBand(innerHalf, outerHalf, floorPalette[band % 2]);
   }
-  const floorMaterial = new THREE.MeshBasicMaterial({
-    map: atlasTexture('bloom'),
-    color: 0xffffff,
-    vertexColors: true,
-    side: THREE.DoubleSide,
-    fog: true,
-  });
+  const floorMaterial=bloomFloor(world);
   const floor = new THREE.Mesh(mergeGeometries(floorGeometries, false), floorMaterial);
   floor.name = 'infinite-bloom-concentric-floor';
   arenaRoot.add(floor);
@@ -8737,12 +8868,12 @@ function buildInfiniteBloom(scene) {
     ramp.material.map?.dispose();
     ramp.material.normalMap?.dispose();
     ramp.material.dispose();
-    ramp.material = mat(color, {
+    ramp.material = bloomPanel(mat(color, {
       tex: 'infinite-bloom-surface',
       repeat: [2.4 / STRUCTURE_DETAIL_SCALE, 1.25 / STRUCTURE_DETAIL_SCALE],
       roughness: 0.58,
       metalness: 0.12,
-    });
+    }));
   };
   styleBloomRamp(addRamp(arenaRoot, world, {
     axis: 'z', minX: -4, maxX: 4, minZ: 12, maxZ: 18,
@@ -8768,6 +8899,9 @@ function buildInfiniteBloom(scene) {
   // Blocky machine-elf totems stare toward the center. The texture crop on
   // each screen is different, so the same tile produces many distinct faces.
   const faceRnd = seededRandom(0xe1f51f);
+  const masks=new EnvironmentBatch(arenaRoot);
+  const faces=new THREE.MeshBasicMaterial({map:bloomTexture('infinite-bloom-faces'),vertexColors:true});
+  world.anim.push((dt,t)=>{faces.color.setScalar(.76+.16*Math.sin(t*2.1));});
   const addWatcher = (x, y, z, w, h, yaw, tint = 0xffffff, blocking = false) => {
     let panelX = x;
     let panelZ = z;
@@ -8799,25 +8933,17 @@ function buildInfiniteBloom(scene) {
       panelX = blockX + nx * (thickness * 0.5 + 0.012);
       panelZ = blockZ + nz * (thickness * 0.5 + 0.012);
     }
-    const map = bloomTexture('infinite-bloom-faces', 0.34, 0.34);
-    if (!map) return;
-    map.offset.set(faceRnd(), faceRnd());
-    const material = new THREE.MeshStandardMaterial({
-      map,
-      color: tint,
-      emissive: new THREE.Color(tint).multiplyScalar(0.28),
-      emissiveIntensity: 0.72,
-      roughness: 0.46,
-      metalness: 0.18,
-      side: THREE.DoubleSide,
-    });
-    const panel = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material);
-    panel.position.set(panelX, y, panelZ);
-    panel.rotation.y = yaw;
-    arenaRoot.add(panel);
-    world.anim.push((dt, t) => {
-      material.emissiveIntensity = 0.58 + Math.sin(t * 2.1 + x * 0.17 + z * 0.11) * 0.18;
-    });
+    if(!faces.map)return;
+    const g=new THREE.PlaneGeometry(w,h);
+    const {uv}=g.attributes, tx=faceRnd(),tz=faceRnd();
+    const col=new THREE.Color(tint).lerp(new THREE.Color(0xffe9db),.27);
+    const colors=new Float32Array(uv.count*3);
+    for(let i=0;i<uv.count;i++){
+      uv.setXY(i,tx+.34*uv.getX(i),tz+.34*uv.getY(i));
+      col.toArray(colors,i*3);
+    }
+    g.setAttribute('color',new THREE.BufferAttribute(colors,3));
+    masks.add(g.rotateY(yaw).translate(panelX,y,panelZ),faces);
   };
   const totems = [
     [-14, -14, 0xff4b17], [14, -14, 0xf2db18],
@@ -8830,12 +8956,12 @@ function buildInfiniteBloom(scene) {
     });
     const yaw = Math.atan2(-x, -z);
     const nx = Math.sin(yaw), nz = Math.cos(yaw);
-    addWatcher(x + nx * 1.83, 3.25, z + nz * 1.83, 2.7, 3.5, yaw, color);
+    addWatcher(x + nx * 2.56, 2.74, z + nz * 2.56, 2.7, 3.5, yaw, color);
     const eye = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.32, 0),
       new THREE.MeshBasicMaterial({ color: 0xffff79, toneMapped: false }),
     );
-    eye.position.set(x + nx * 2.08, 4.05, z + nz * 2.08);
+    eye.position.set(x + nx * 2.73, 3.34, z + nz * 2.73);
     arenaRoot.add(eye);
   }
   // The inward totem faces remain living machine portraits. Poster art goes
@@ -8850,7 +8976,9 @@ function buildInfiniteBloom(scene) {
     [35.94, 8, -23, -Math.PI / 2, 0xff4615], [35.94, 6, 23, -Math.PI / 2, 0xff9d16],
   ]) addWatcher(x, y, z, 5.6, 5.6, yaw, tint, true);
 
-  // Cardinal seeds double as cover and scale landmarks in the miniature.
+  masks.flush('Bloom watchers');
+  petalTrim(arenaRoot,world,decks,totems);
+  // Cardinal seeds mark each repetition.
   const seeds = [];
   for (const [x, y, z, color, phase] of [
     [0, 6.2, 24, 0xeaff29, 0],
@@ -8887,7 +9015,9 @@ function buildInfiniteBloom(scene) {
   // copy's 14-unit opening becomes exactly 72 units wide (the current arena),
   // while the inner copy's 72-unit outside becomes exactly 14 units wide (the
   // current opening). The result is one continuous, coplanar onion of arenas.
-  mergeStatic(arenaRoot, world);
+  mergeStatic(arenaRoot, world, {
+    'infinite-bloom-surface':options=>bloomPanel(mat(0xffffff,options)),
+  });
   const sourceNodes = [];
   arenaRoot.traverse(node => sourceNodes.push(node));
   const repeatedLayers = [];
@@ -9591,10 +9721,7 @@ function buildInfiniteBloom(scene) {
     });
   }
 
-  const spawns = [
-    V(-24, 0.1, -24), V(24, 0.1, 24), V(-24, 0.1, 24), V(24, 0.1, -24),
-    V(0, 0.1, -27), V(0, 0.1, 27), V(-27, 0.1, 0), V(27, 0.1, 0),
-  ];
+  const spawns=SHARED_STARTS.bloom.map(p=>V(...p));
   world.spawns.ffa = spawns;
   world.spawns.blue = [spawns[0], spawns[2], spawns[4], spawns[6]];
   world.spawns.red = [spawns[1], spawns[3], spawns[5], spawns[7]];
@@ -11646,7 +11773,10 @@ function addMarsSkyDome(scene) {
   addCanvasSkyDome(scene, (g, width, height) => {
     const sky = g.createLinearGradient(0, 0, 0, height);
     sky.addColorStop(0, '#160f20');
-    sky.addColorStop(0.28, '#472238');
+    sky.addColorStop(0.23, '#291735');
+    sky.addColorStop(0.37, '#982d40');
+    sky.addColorStop(0.465, '#f96a31');
+    sky.addColorStop(0.53, '#ffbf68');
     sky.addColorStop(0.62, '#a54e35');
     sky.addColorStop(0.83, '#dc8550');
     sky.addColorStop(1, '#f2b36a');
@@ -11667,18 +11797,39 @@ function addMarsSkyDome(scene) {
     }
     g.globalAlpha = 1;
 
-    const sunX = width * 0.2;
-    const sunY = height * 0.22;
-    const halo = g.createRadialGradient(sunX, sunY, 4, sunX, sunY, 92);
-    halo.addColorStop(0, 'rgba(255,255,238,1)');
-    halo.addColorStop(0.2, 'rgba(255,230,165,.76)');
-    halo.addColorStop(1, 'rgba(255,164,92,0)');
-    g.fillStyle = halo;
-    g.beginPath(); g.arc(sunX, sunY, 94, 0, Math.PI * 2); g.fill();
+    const sunX=width*.30, sunY=height*.326;
+    const halo=g.createRadialGradient(sunX,sunY,0,sunX,sunY,151);
+    halo.addColorStop(.03,'#ffffef');
+    halo.addColorStop(.37,'#fff5ac');
+    halo.addColorStop(.4,'#ffc862');
+    halo.addColorStop(.54,'#ff7330b3');
+    halo.addColorStop(1,'#ff562400');
+    g.fillStyle=halo;
+    g.fillRect(sunX-151,sunY-151,302,302);
+    const shadow=g.createRadialGradient(sunX+7,sunY-13,4,sunX+2,sunY-2,57);
+    shadow.addColorStop(0,'#291330');
+    shadow.addColorStop(.83,'#43152c');
+    shadow.addColorStop(.97,'#91223b');
+    shadow.addColorStop(1,'#ea4921');
+    g.fillStyle=shadow;
+    g.beginPath();g.ellipse(sunX+2,sunY-2,57,54,0,0,2*Math.PI);g.fill();
+    for(let i=0;i<500;i++){
+      const a=rnd()*Math.PI*2, r=56+rnd()*12;
+      g.strokeStyle='rgba(255,232,119,.22)';
+      g.beginPath();
+      g.moveTo(sunX+Math.cos(a)*r,sunY+Math.sin(a)*r);
+      g.lineTo(sunX+Math.cos(a+.035)*(r+9*rnd()),sunY+Math.sin(a+.035)*(r+9*rnd()));
+      g.stroke();
+    }
+    for(let i=0;i<720;i++){
+      const x=rnd()*width, y=height*(.344+rnd()*.165);
+      g.fillStyle=i%2?'rgba(255,189,86,.075)':'rgba(146,33,50,.14)';
+      g.beginPath();g.ellipse(x,y,rnd()*78,1.6*rnd(),-.005,0,Math.PI*2);g.fill();
+    }
 
     // Phobos hangs low and visibly irregular over the volcano.
     const moonX = width * 0.73;
-    const moonY = height * 0.24;
+    const moonY = height * 0.385;
     g.save();
     g.translate(moonX, moonY);
     g.rotate(-0.18);
@@ -12262,15 +12413,13 @@ function addOlympusBrazier(scene, world, x, baseY, z, flameColor = 0xff8a32) {
   const bronze = new THREE.MeshStandardMaterial({
     color: 0x8f5728, roughness: 0.34, metalness: 0.62,
   });
-  const fire = new THREE.MeshBasicMaterial({ color: flameColor });
   const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.52, 1.15, 10), bronze);
   stem.position.set(x, baseY + 0.58, z);
   const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 0.48, 0.42, 12), bronze);
   bowl.position.set(x, baseY + 1.27, z);
-  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.48, 1.18, 9), fire);
-  flame.position.set(x, baseY + 2.02, z);
+  (world.firepots ||= []).push({x,y:baseY+1.47,z,color:flameColor});
   stem.castShadow = bowl.castShadow = true;
-  scene.add(stem, bowl, flame);
+  scene.add(stem, bowl);
   world.colliders.push({
     type: 'box', min: V(x - 0.82, baseY, z - 0.82), max: V(x + 0.82, baseY + 1.5, z + 0.82),
   });
@@ -14622,17 +14771,19 @@ function buildTidebreaker(scene) {
   let waveReach = 76;
   let waveHalfSpan = 76;
   const WAVE_SIDES = [0, Math.PI / 2, Math.PI, -Math.PI / 2]; // +X, +Z, -X, -Z
-  let lastWaveSideIndex = -1;
-  const randomWaveAngle = () => {
-    // True random among the four platform sides; never the same side twice in a row.
-    let side = Math.floor(Math.random() * 4);
-    if (side === lastWaveSideIndex) {
-      side = (side + 1 + Math.floor(Math.random() * 3)) % 4;
+  let activeSeed;
+  const directionLights = { value:new THREE.Vector4() };
+  const waveAngleFor = (seed,cycle) => {
+    // Late joiners can reconstruct any cycle without replaying the simulation.
+    const random = seededRandom(seed);
+    let side = Math.floor(random()*4);
+    for(let i=0;i<cycle;i++) {
+      side = (side + 1 + Math.floor(random()*3)) % 4;
     }
-    lastWaveSideIndex = side;
     return WAVE_SIDES[side];
   };
   world.tide = {
+    seed: Math.floor(Math.random()*0x100000000),
     phase: 'calm', level: -4.8, warningMix: 0, surgeMix: 0,
     front: -waveReach, directionX: waveDirection.x, directionZ: waveDirection.z,
   };
@@ -14643,8 +14794,9 @@ function buildTidebreaker(scene) {
     breakerMaterial.uniforms.uTime.value = t;
     const cycleTime = t % CYCLE;
     const cycleId = Math.floor(t / CYCLE);
-    if (cycleId !== activeWaveCycle) {
-      waveAngle = randomWaveAngle();
+    if (cycleId !== activeWaveCycle || activeSeed !== world.tide.seed) {
+      activeSeed = world.tide.seed;
+      waveAngle = waveAngleFor(activeSeed,cycleId);
       activeWaveCycle = cycleId;
       waveDirection.set(Math.cos(waveAngle), 0, Math.sin(waveAngle));
       waveTangent.set(-waveDirection.z, 0, waveDirection.x);
@@ -14689,6 +14841,7 @@ function buildTidebreaker(scene) {
       phase, level, warningMix, surgeMix, front: waveFront,
       directionX: waveDirection.x, directionZ: waveDirection.z,
     });
+    directionLights.value.set(waveDirection.x,waveDirection.z,t,phase==='draining'?0:warningMix);
     floodZone.surfaceY = level;
     floodMesh.position.y = level;
     const clippingFlood = phase === 'surge';
@@ -15000,7 +15153,7 @@ function buildTidebreaker(scene) {
   pk(world, 'gold', -60, 14.2, -8);
   pk(world, 'star', -60, 14.2, 10, { hidden: true });
   pk(world, 'star', 60, 0.2, -21, { hidden: true });
-  pk(world, 'star', 7, 0.2, 6, { hidden: true });
+  pk(world, 'star', 6, 0.3, 7.8, { hidden: true });
 
   const ffaSpawns = [
     [-50, 14.2, -8], [-50, 14.2, 8], [-35, 8.2, -34], [-12, 8.2, 34],
@@ -15015,9 +15168,9 @@ function buildTidebreaker(scene) {
     [-54, 0, -22], [-54, 0, 0], [-54, 0, 22], [-38, 0, -18], [-38, 0, 0], [-38, 0, 18],
     [-22, 0, -24], [-22, 0, 0], [-22, 0, 24], [-8, 0, -14], [-13, 0, 20],
     [8, 0, -18], [8, 0, 18], [24, 0, -22], [24, 0, 0], [24, 0, 22],
-    [40, 0, -22], [40, 0, 0], [40, 0, 18], [55, 0, -22], [55, 0, 0], [55, 0, 18],
+    [40, 0, -22], [40, 0, 0], [40, 0, 20], [55, 0, -22], [55, 0, 0], [55, 0, 18],
     // surge winch platform: west ramp, two paths around the drum, south ramp
-    [-20, 0, -5], [-18, 2, -5], [-15, 4, -5], [-13, 4, 0], [-4, 4, 0],
+    [-22, 0, -5], [-19, 2, -5], [-15, 4, -5], [-13, 4, 0], [-4, 4, 0],
     [-15, 4, -9], [-11, 4, -9], [-3, 4, -8], [-1, 4, 2], [-1, 2, 7], [-1, 0, 12],
     [-3.5, 0, -12.5], [-3.5, 2, -10.7], [-3.5, 4, -9.2],
     // north access ramp and deck
@@ -15025,7 +15178,7 @@ function buildTidebreaker(scene) {
     [20, 8, -35], [40, 8, -35], [58, 8, -35],
     // south access ramp and deck
     [0, 2.7, 22], [0, 5.3, 26], [0, 8, 30.35], [-20, 8, 35], [-40, 8, 35], [-58, 8, 35],
-    [20, 8, 35], [40, 8, 35], [58, 8, 35],
+    [20, 8, 37], [40, 8, 35], [58, 8, 35],
     // helipad ramps and deck
     [-53, 10, -26], [-53, 12, -21], [-53, 14, -15], [-49, 14, 0], [-58, 14, 10], [-40, 14, 10],
     [-53, 10, 26], [-53, 12, 21], [-53, 14, 15],
@@ -15038,8 +15191,8 @@ function buildTidebreaker(scene) {
     [0, 5.3, -26, 0, 8, -30.35, false],
     [0, 0, 18, 0, 2.7, 22, false],
     [0, 5.3, 26, 0, 8, 30.35, false],
-    [-20, 0, -5, -18, 2, -5, false],
-    [-18, 2, -5, -15, 4, -5, false],
+    [-22, 0, -5, -19, 2, -5, false],
+    [-19, 2, -5, -15, 4, -5, false],
     [-15, 4, -5, -13, 4, 0, false],
     [-15, 4, -5, -15, 4, -9, false],
     [-15, 4, -9, -11, 4, -9, false],
@@ -15074,7 +15227,7 @@ function buildTidebreaker(scene) {
   world.setVisualQuality('high');
   rescueFittings(essential);
   mergeStatic(scene, world, {
-    'tidebreaker-deck': o => rescueDeck(mat(0xffffff,o)),
+    'tidebreaker-deck': o => rescueDeck(mat(0xffffff,o),directionLights),
     'tidebreaker-orange-steel': o => rescuePaint(mat(0xffffff,o)),
   });
   return world;
@@ -15508,7 +15661,7 @@ function buildOlympusMons(scene) {
   // visible sheet sits 0.29m in front of the Crown's z=8 face to avoid
   // z-fighting, while its forgiving grab zone still overlaps the ledge.
   for (const [x, z, y0, y1, exitX, exitZ] of [
-    [-22.35, -46, 60.5, 78.45, -1, 0], [22.35, -46, 60.5, 78.45, 1, 0],
+    [-22.35, -46, 60.5, 78.45, 1, 0], [22.35, -46, 60.5, 78.45, -1, 0],
     [29.8, 7.85, 74.5, 90.45, 0, 1],
   ]) addVine(scene, world, x, z, y0, y1, 1.0, exitX * 0.12, exitZ * 0.12,
     exitX, exitZ, 0.2, 1.4);
@@ -15577,8 +15730,15 @@ function buildOlympusMons(scene) {
   addBox(scene, world, 15, 69, -60.42, 15, 9, 0.16, 0xffffff, {
     collide: false, tex: 'olympus-relief', repeat: [1, 1],
   });
-  addBox(scene, world, -15, 78, -46, 18, 1, 35, 0xd8b572, { tex: 'olympus-palace' });
-  addBox(scene, world, 15, 78, -46, 18, 1, 35, 0xd8b572, { tex: 'olympus-palace' });
+  // Open the roof above each interior climb and mark the lip from both sides.
+  for (const side of [-1, 1]) {
+    for (const [x,z,w,d] of [[13.1,-46,14.2,35],[23.25,-46,1.5,35],
+      [21.35,-55.75,2.3,15.5],[21.35,-36.25,2.3,15.5]]) {
+      addBox(scene, world, side*x, 78, z, w, 1, d, 0xd8b572, {tex:'olympus-palace'});
+    }
+    for (const z of [-48.18,-43.82]) addBox(scene,world,side*21.35,78.55,z,3.2,.07,.22,
+      0x79ffd1,{collide:false,shadow:false,emissive:0x29ff99,emissiveIntensity:.8});
+  }
   for (const z of [-42, -58]) for (const x of [-9, 9]) {
     addOlympusColumn(scene, world, x, z, 60.5, 16.8);
   }
@@ -15881,13 +16041,17 @@ function buildOlympusMons(scene) {
     ['weapon', 0, 74.8, -20, { weapon: 'parasite' }],
     ['weapon', 14, 78.8, -44, { weapon: 'thunderbolt' }],
     ['gold', -14, 78.8, -44, {}], ['silver', 18, 18.4, -8, {}],
+    ['speed', -134, .4, -20, {}], ['speed', 134, .4, -20, {}],
+    ['weapon', -134, .4, 20, {weapon:'thunderbolt'}], ['weapon', 134, .4, 20, {weapon:'hyper'}],
+    ['jetpack', -60, .4, 134, {}], ['jetpack', 60, .4, 134, {}],
+    ['shield', 0, .4, 134, {}],
     ['health', -30, 0.65, -26, {}], ['health', 0, 0.25, 102, {}],
     ['shield', -44, 60.8, 15, {}], ['shield', 44, 60.8, 15, {}],
-    ['shield', 0, 91.2, 71, {}],
+    ['shield', 0, 91.55, 71, {}],
     ['jetpack', 100, 50.3, 68, {}],
     ['jetpack', 0, 92.2, 27, {}],
     ['ammo', 0, 90.8, 13, { weapon: 'thunderbolt' }],
-    ['ammo', -38, 91.2, 24, { weapon: 'thunderbolt' }],
+    ['ammo', -38, 91.55, 24, { weapon: 'thunderbolt' }],
     ['ammo', 96, 72.3, 56, { weapon: 'thunderbolt' }],
     ['ammo', -36, 74.8, -20, { weapon: 'hyper' }],
     ['ammo', 36, 74.8, -20, { weapon: 'parasite' }],
@@ -15913,6 +16077,10 @@ function buildOlympusMons(scene) {
     V(-20, 90.6, 26), V(20, 90.6, 26),
   );
 
+  // Staggered lower starts feed the shrine routes without granting free loot.
+  for (const side of [-1,1]) {
+    world.spawns.ffa.push(V(side*134,.1,-40),V(side*134,.1,60),V(side*32,.1,134));
+  }
   // Basin recovery loop, explicit pad links, indoor lift, palace rooms, roof
   // city, and skybridge all form one navigable graph.
   // A continuous basin flank runs outside the mountain's new foothills.
@@ -15966,8 +16134,8 @@ function buildOlympusMons(scene) {
     [-44, 74.5, 20, -30, 74.5, 52], [44, 74.5, 20, 30, 74.5, 52],
     // Interior green ladder-vines provide unique roof changes without
     // duplicating the existing Armory and Storm Chapel exterior climbs.
-    [-22, 60.5, -46, -22, 78.5, -46], [22, 60.5, -46, 22, 78.5, -46],
-    [30, 74.5, 8, 30, 90.5, 10],
+    [-22, 60.5, -46, -19, 78.5, -46, true], [22, 60.5, -46, 19, 78.5, -46, true],
+    [30, 74.5, 7.4, 30, 90.5, 10, true],
     // Court-facing and far-side exterior vines climb the Armory and Storm
     // Chapel walls onto their roof strips.
     [-24, 60.5, 12, -26, 74.5, 12], [-64, 60.5, -12, -61, 74.5, -12],
@@ -15977,16 +16145,16 @@ function buildOlympusMons(scene) {
     [-15, 78.5, -46, 15, 78.5, -46],
     [0, 74.5, -20, -17, 74.5, -20], [-17, 74.5, -20, -17, 90.5, 10],
     [0, 74.5, -20, 17, 74.5, -20], [17, 74.5, -20, 17, 90.5, 10],
-    [-17, 90.5, 10, -17, 90.5, 22], [-17, 90.5, 22, 0, 90.5, 24],
-    [17, 90.5, 10, 17, 90.5, 22], [17, 90.5, 22, 0, 90.5, 24],
-    [0, 90.5, 24, -38, 90.5, 28], [0, 90.5, 24, 38, 90.5, 28],
+    [-17, 90.5, 10, -17, 90.5, 22], [-17, 90.5, 22, 0, 90.5, 21],
+    [17, 90.5, 10, 17, 90.5, 22], [17, 90.5, 22, 0, 90.5, 21],
     [30, 74.5, 52, 44, 74.5, 52], [44, 74.5, 52, 38, 90.5, 28],
-    [38, 90.5, 28, 0, 90.5, 24], [0, 90.5, 34, 0, 90.5, 24],
+    [-17, 90.5, 22, -8.4, 90.5, 34], [17, 90.5, 22, 8.4, 90.5, 34],
+    [-8.4, 90.5, 34, 0, 90.5, 34], [8.4, 90.5, 34, 0, 90.5, 34],
     [0, 90.5, 34, 0, 90.5, 48], [0, 90.5, 48, 0, 90.5, 60],
-    [0, 90.5, 60, 0, 90.5, 71], [0, 90.5, 71, -17, 90.5, 71],
-    [-17, 90.5, 71, -38, 90.5, 71], [-38, 90.5, 71, -38, 90.5, 38],
-    [-38, 90.5, 38, -38, 90.5, 10], [-38, 90.5, 10, -38, 90.5, -20],
-    [-38, 90.5, -20, -17, 90.5, -26], [-17, 90.5, -26, 0, 90.5, -26],
+    [0, 90.5, 60, 0, 91.1, 71], [0, 91.1, 71, -17, 91.1, 71],
+    [-17, 91.1, 71, -38, 91.1, 71], [-38, 91.1, 71, -38, 91.1, 38],
+    [-38, 91.1, 38, -38, 91.1, 10], [-38, 91.1, 10, -38, 91.1, -20],
+    [-38, 91.1, -20, -17, 91.1, -26], [-17, 91.1, -26, 0, 91.1, -26],
     [96, 72, 54, 89, 72, 54], [89, 72, 54, 60, 74.5, 54],
     [60, 74.5, 54, 30, 74.5, 52],
     [0, 0, -104, 0, 0, -86], [0, 0, -86, 0, 0, -72],
@@ -16022,18 +16190,18 @@ function buildOlympusMons(scene) {
     [-18, 60.5, 32], [18, 60.5, 32], [0, 60.5, 48],
     [-44, 74.5, 20], [-44, 74.5, -20], [44, 74.5, 20], [44, 74.5, -20],
     [-28, 60.5, 8], [-28, 74.5, 8], [28, 60.5, -8], [28, 74.5, -8],
-    [-22, 60.5, -46], [-22, 78.5, -46], [22, 60.5, -46], [22, 78.5, -46],
-    [30, 74.5, 20], [30, 90.5, 20],
+    [-22, 60.5, -46], [-19, 78.5, -46], [22, 60.5, -46], [19, 78.5, -46],
+    [30, 74.5, 7.4], [30, 90.5, 10],
     [-24, 60.5, 12], [-26, 74.5, 12], [-64, 60.5, -12], [-61, 74.5, -12],
     [24, 60.5, -12], [26, 74.5, -12], [64, 60.5, 12], [61, 74.5, 12],
     [-30, 74.5, 52], [0, 74.5, 52], [30, 74.5, 52],
     [-15, 78.5, -46], [15, 78.5, -46], [0, 74.5, -20],
     [-17, 74.5, -20], [-17, 90.5, 10], [17, 74.5, -20], [17, 90.5, 10],
-    [0, 90.5, 24], [-38, 90.5, 28], [38, 90.5, 28],
+    [0, 90.5, 21], [-38, 91.1, 28], [38, 90.5, 28],
     [0, 74.5, 52], [44, 74.5, 52], [0, 90.5, 34],
-    [0, 90.5, 48], [0, 90.5, 60], [0, 90.5, 71], [-17, 90.5, 71],
-    [-38, 90.5, 71], [-38, 90.5, 38], [-38, 90.5, 10], [-38, 90.5, -20],
-    [-17, 90.5, -26], [0, 90.5, -26],
+    [0, 90.5, 48], [0, 90.5, 60], [0, 91.1, 71], [-17, 91.1, 71],
+    [-38, 91.1, 71], [-38, 91.1, 38], [-38, 91.1, 10], [-38, 91.1, -20],
+    [-17, 91.1, -26], [0, 91.1, -26],
   ]) wp(world, x, y, z);
 
   world.setVisualQuality = tier => {
@@ -16057,11 +16225,19 @@ function buildOlympusMons(scene) {
   };
   world.setVisualQuality('high');
 
-  wp(world,-17,90.5,22);wp(world,17,90.5,22);
+  for (const side of [-1,1]) {
+    wp(world,17*side,90.5,22);
+    wp(world,8.4*side,90.5,34);
+    wp(world,26*side,90.5,24.7);
+    wp(world,33.5*side,90.5,24.7);
+    world.manualLinks.push([17*side,90.5,22,26*side,90.5,24.7],
+      [26*side,90.5,24.7,33.5*side,90.5,24.7],
+      [33.5*side,90.5,24.7,38*side,side<0?91.1:90.5,28]);
+  }
   // Eye-height visibility crosses the new opening, but a walking route cannot.
   // Restrict the upper hall to the explicit links around its light court.
   for(const node of world.waypoints) if(Math.abs(node.pos.y-90.5)<.1 && Math.abs(node.pos.x)<32 && node.pos.z>=8 && node.pos.z<=40) node.manualLinksOnly=true;
-  world.manualLinks.push([30,90.5,20,17,90.5,22]);
+  world.manualLinks.push([30,90.5,10,17,90.5,10]);
   // Ground loot and basin navigation sit on the same new talus triangles.
   for(const node of world.waypoints) if(node.pos.y<.5 && Math.max(Math.abs(node.pos.x),Math.abs(node.pos.z))>88) node.pos.y=olympusTalusY(world,node.pos.x,node.pos.z);
   for(const item of world.pickups) if(item.pos.y<1 && Math.max(Math.abs(item.pos.x),Math.abs(item.pos.z))>88) item.pos.y=olympusTalusY(world,item.pos.x,item.pos.z)+.2;
@@ -16069,6 +16245,7 @@ function buildOlympusMons(scene) {
   flushOlympusColumns(scene, world);
   buildMeteorSurfaceIndex(world);
   mergeStatic(scene, world);
+  olympusFire(scene,world);
   return world;
 }
 
@@ -16373,7 +16550,7 @@ function buildSolarFlare(scene) {
 
   scene.environmentIntensity = 0.29;
   world.toneMappingExposure = .9;
-  world.startHeading = p => p.y > 14 && p.y < 16 ? Math.atan2(p.x, p.z + 32) : undefined;
+  world.startHeading = p => p.x>=79 && p.z<0 ? 1.015 : p.y > 14 && p.y < 16 ? Math.atan2(p.x, p.z + 32) : undefined;
   solarInstruments(scene);
 
   // Deep star field with a hot red corona behind the station.
@@ -16647,7 +16824,8 @@ function buildSolarFlare(scene) {
   for (const [x,z,w,d] of [[70,-8,4,4], [76,-12,16,4], [82,-9.5,4,1]]) {
     addBox(scene, world, x, 7, z, w, .9, d, 0x566680, { tex: 'solar-hull' });
   }
-  for (const [x,z,w,d] of [[76,-13.81,16,.38], [68.19,-9.81,.38,7.62], [83.81,-11.31,.38,4.62]]) {
+  addBox(scene, world, 76, 7, -16.96, 6, .9, 5.92, 0x566680, { tex: 'solar-hull' });
+  for (const [x,z,w,d] of [[70.5,-13.81,5,.38],[81.5,-13.81,5,.38], [68.19,-9.81,.38,7.62], [83.81,-11.31,.38,4.62]]) {
     addBox(scene, world, x, 7.94, z, w, .98, d, 0xd85b1c, { tex:'solar-hull' });
     addBox(scene, world, x, 8.48, z, w, .1, d, cool, { emissive:cool, emissiveIntensity:.8 });
   }
@@ -16786,6 +16964,7 @@ function buildSolarFlare(scene) {
       depthWrite: false, toneMapped: false,
     }));
   corona.position.copy(sunCore.position);
+  const plasma = photosphere(scene,world,sunCore,corona,sunRadius);
   scene.add(corona);
   const sunLight = new THREE.DirectionalLight(0xff8a32, 4.8);
   sunLight.position.copy(sunCore.position).add(V(0, 40, 0));
@@ -16920,9 +17099,6 @@ function buildSolarFlare(scene) {
   // Keep blankets on the hub footprint only — no overhang back over the ramp.
   for (const x of [-18, 18]) addPvBlanket(x, hubY + 0.05, hubZ, 20, 8, 6, 4);
   for (const x of [-30, 30]) addPvBlanket(x, hubY + 0.1, hubZ - 0.5, 12, 7, 3, 3);
-  // The flare is a physical-looking plasma tentacle from the nearby sun, not
-  // a rotating arena laser. It snakes across the void and terminates at the
-  // exterior hull's aft emitter.
   const strikePoint = V(75, 9.2, 8);
   const towardStation = strikePoint.clone().sub(sunCore.position).normalize();
   const flareStart = sunCore.position.clone().addScaledVector(towardStation, sunRadius * 0.97);
@@ -16933,27 +17109,7 @@ function buildSolarFlare(scene) {
     flareStart.clone().lerp(strikePoint, 0.72).add(V(15, 16, -12)),
     strikePoint,
   ]);
-  const flareGlowMat = new THREE.MeshBasicMaterial({
-    color: 0xff2108, transparent: true, opacity: 0, depthWrite: false,
-    blending: THREE.AdditiveBlending, toneMapped: false,
-  });
-  const flareCoreMat = new THREE.MeshBasicMaterial({
-    color: 0xffc04a, transparent: true, opacity: 0, depthWrite: false,
-    blending: THREE.AdditiveBlending, toneMapped: false,
-  });
-  const flareGlow = new THREE.Mesh(new THREE.TubeGeometry(flareCurve, 72, 7.5, 8, false), flareGlowMat);
-  const flareCore = new THREE.Mesh(new THREE.TubeGeometry(flareCurve, 72, 2.8, 8, false), flareCoreMat);
-  scene.add(flareGlow, flareCore);
-  const flareBranches = [];
-  for (const [offset, bend] of [[V(8, 0, 7), V(14, 10, -2)], [V(-9, 2, 5), V(-12, -4, 9)], [V(5, 5, -8), V(8, 13, -10)]]) {
-    const end = strikePoint.clone().add(offset);
-    const curve = new THREE.CatmullRomCurve3([
-      flareCurve.getPoint(0.68), flareCurve.getPoint(0.83).add(bend), end,
-    ]);
-    const branch = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, 1.25, 6, false), flareCoreMat.clone());
-    scene.add(branch);
-    flareBranches.push(branch);
-  }
+  const discharge = solarArc(scene, flareCurve, strikePoint, plasma);
   const impactLight = new THREE.PointLight(0xff3518, 0, 180);
   impactLight.position.copy(strikePoint).add(V(0, 5, 0));
   scene.add(impactLight);
@@ -16965,18 +17121,24 @@ function buildSolarFlare(scene) {
   const warningCoronaTint = new THREE.Color(0xff174d);
   const calmSunLightTint = new THREE.Color(0xff8a32);
   const warningSunLightTint = new THREE.Color(0xff3b20);
-  let struckCycle = -1;
+  solarRelay(scene,world,hubY,hubZ);
+  let struckCycle = -1, warnedCycle = -1;
   world.anim.push((dt, t, characters) => {
     const CYCLE = 70;
     const cycle = Math.floor(t / CYCLE);
     const local = t % CYCLE;
-    const striking = local >= 32 && local < 36;
+    discharge(local);
     const impact = local >= 34 && local < 35.2;
     // The sun itself is the countdown. It visibly reddens and becomes more
     // violent for seven seconds before the strike, then cools after impact.
     const warningHeat = local < 34
       ? THREE.MathUtils.smoothstep(local, 27, 34)
       : 1 - THREE.MathUtils.smoothstep(local, 35.2, 38);
+    world.signalHeat(warningHeat,t);
+    if(local>=27 && local<34 && warnedCycle!==cycle){
+      warnedCycle=cycle;
+      world.onSolarFlareWarning?.();
+    }
     sunCore.rotation.y += dt * 0.007;
     sunCore.rotation.x = Math.sin(t * 0.05) * 0.025;
     sunCore.material.color.lerpColors(calmSunTint, warningSunTint, warningHeat);
@@ -16989,11 +17151,6 @@ function buildSolarFlare(scene) {
     energyField.material.opacity = 0.62 + Math.sin(t * 5.5) * 0.1;
     roofEnergyField.material.opacity = 0.62 + Math.sin(t * 5.5 + 1.6) * 0.1;
     ceilingEnergyField.material.opacity = 0.62 + Math.sin(t * 5.5 + 2.4) * 0.1;
-    const charge = striking ? THREE.MathUtils.smoothstep(local, 32, 34) : 0;
-    const fade = local >= 34 ? 1 - THREE.MathUtils.smoothstep(local, 34.3, 36) : 1;
-    flareGlowMat.opacity = striking ? (0.16 + charge * 0.5) * fade : 0;
-    flareCoreMat.opacity = striking ? (0.3 + charge * 0.7) * fade : 0;
-    for (const branch of flareBranches) branch.material.opacity = striking ? charge * 0.72 * fade : 0;
     const flash = impact ? 1 - THREE.MathUtils.smoothstep(local, 34, 35.2) : 0;
     impactLight.intensity = flash * 520;
     scene.background.copy(baseBackground).lerp(flashBackground, flash * 0.72);
@@ -17003,7 +17160,7 @@ function buildSolarFlare(scene) {
       world.cameraShake = 1;
       world.onSolarFlareStrike?.();
       for (const ch of characters) {
-        if (!ch?.alive) continue;
+        if (!ch?.alive || !ch.vel) continue;
         const outside = (world.gravityAt?.(ch.pos, ch) ?? world.gravity) < world.gravity;
         if (!outside) continue;
         ch.vel.y = Math.max(ch.vel.y, 3.8);
@@ -17034,7 +17191,7 @@ function buildSolarFlare(scene) {
     [8, 0.1, 14], [8, 0.1, 18], [8, 0.1, 22], [8, 0.1, 25],
     [13, 0.1, 25], [17, 0.1, 25], [22, 0.1, 25],
     [28, 0.1, 20], [34, 0.1, 28], [33, 0.1, 31],
-    [0, 7.4, 0], [8, 7.4, 0], [16, 7.4, 0], [22, 7.4, 0],
+    [-8, .1, 0], [0, 3.8, 0], [8, 7.4, 0], [16, 7.4, 0], [22, 7.4, 0],
     [29, 7.4, 0], [38, 7.4, 0], [46, 7.4, 0], [52, 7.5, 0],
     [42, 7.4, 12], [42, 7.4, 16], [42, 7.4, 20], [42, 7.4, 25],
     [35, 7.4, 25], [42, 7.0, 31], [42, 14.4, 29],
@@ -17050,18 +17207,25 @@ function buildSolarFlare(scene) {
     [56, 7.5, 0], [56, 7.5, 3], [56, 7.5, -3],
     [63, 7.5, 0], [63, 7.5, -4], [63, 7.5, 4],
     [70, 7.5, 0], [70, 7.5, 8], [75, 7.5, 4], [75, 7.5, 8], [75, 7.5, 12],
-    [82, 7.5, 0], [88, 7.5, -4], [88, 7.5, 0], [88, 7.5, 4],
+    [82, 7.5, 0], [88, 7.5, -4], [88, 7.5, 0], [92, 7.5, 5],
     // Outer service walk from the hatch to the dish.
     [70, 7.5, -8], [70, 7.5, -12], [76, 7.5, -12], [82, 7.5, -12], [82, 7.5, -6],
   ]) wp(world, x, y, z);
-  for (const t of [0, 0.25, 0.5, 0.75, 1])
-    wp(world, 0, armRoot.y + armRise * t, armRoot.z - armRun * t);
-  wp(world, -18, hubY + 0.2, hubZ);
-  wp(world, 18, hubY + 0.2, hubZ);
-  wp(world, -30, hubY + 0.2, hubZ);
-  wp(world, 30, hubY + 0.2, hubZ);
+  let prev=null;
+  for(let i=0;i<=8;i++){
+    const pos=[0,armRoot.y+armRise*i/8,armRoot.z-armRun*i/8];
+    wp(world,...pos);
+    if(prev) world.manualLinks.push([...prev,...pos]);
+    prev=pos;
+  }
+  wp(world,0,hubY+.1,hubZ);
+  for(const s of [-1,1])wp(world,8.8*s,hubY+.6,hubZ);
+  wp(world, -18, hubY + 0.6, hubZ);
+  wp(world, 18, hubY + 0.6, hubZ);
+  wp(world, -30, hubY + 0.6, hubZ);
+  wp(world, 30, hubY + 0.6, hubZ);
   world.manualLinks.push(
-    [-8, 0.1, 0, 8, 7.4, 0],
+    [-8, 0.1, 0, 0, 3.8, 0], [0, 3.8, 0, 8, 7.4, 0],
     [42, 0.1, 25, 42, 7.4, 25],
     [42, 7.0, 31, 42, 14.4, 29],
     [28, 7.3, 30, 42, 7.4, 25],
@@ -17099,8 +17263,8 @@ function buildSolarFlare(scene) {
   // Central lower / upper
   pk(world, 'weapon', -10, 0.2, 4, { weapon: 'scatter' });
   pk(world, 'ammo', -5, 0.2, 8, { weapon: 'scatter' });
-  pk(world, 'health', 8, 0.2, -8);
-  pk(world, 'silver', 12, 7.5, 0);
+  pk(world, 'health', 11, 0.2, -9);
+  pk(world, 'silver', 12, 7.64, 0);
   // Science + L-junction
   pk(world, 'weapon', 34, 0.2, 28, { weapon: 'zooka' });
   pk(world, 'ammo', 30, 0.2, 20, { weapon: 'zooka' });
@@ -17116,16 +17280,16 @@ function buildSolarFlare(scene) {
   pk(world, 'weapon', 10, 14.5, 12, { weapon: 'pulsar' });
   pk(world, 'ammo', 14, 14.5, 9, { weapon: 'pulsar' });
   pk(world, 'gold', -10, 14.5, -4);
-  pk(world, 'weapon', 75, 7.3, 8, { weapon: 'whomper' });
-  pk(world, 'ammo', 74, 7.3, 0, { weapon: 'whomper' });
-  pk(world, 'health', 88, 7.3, 0);
+  pk(world, 'weapon', 75, 7.65, 8, { weapon: 'whomper' });
+  pk(world, 'ammo', 74, 7.65, 0, { weapon: 'whomper' });
+  pk(world, 'health', 88, 7.65, 0);
   pk(world, 'star', 0, 14.5, -8, { hidden: true });
   // Solar wing — Hyperstrike climb reward only (do not add more here).
   pk(world, 'weapon', 0, hubY + 0.3, hubZ - 0.5, { weapon: 'hyper' });
-  pk(world, 'ammo', -18, hubY + 0.3, hubZ - 0.5, { weapon: 'hyper' });
-  pk(world, 'shield', 18, hubY + 0.3, hubZ - 0.5);
+  pk(world, 'ammo', -18, hubY + 0.78, hubZ - 0.5, { weapon: 'hyper' });
+  pk(world, 'shield', 18, hubY + 0.78, hubZ - 0.5);
   addSolarInteriors(scene,world);
-  mergeStatic(scene, world);
+  mergeStatic(scene, world, { 'solar-hull':o=>hullPaint(mat(0xffffff,o)) });
   return world;
 }
 
@@ -18119,6 +18283,7 @@ function addPlatformMushroom(
     capMaterial,
   );
   lightMushroomGills(capMaterial);
+  capMaterial.userData.fungal='cap';
   const capVertices=cap.geometry.attributes.position;
   for (let i=0;i<capVertices.count;i++) {
     const y=capVertices.getY(i), x0=capVertices.getX(i), z0=capVertices.getZ(i);
@@ -18545,10 +18710,10 @@ function addHollowMyceliumTree(scene, world, x, baseY, z) {
   addMyceliumRingDeck(scene, world, x, baseY + 8, z, 7.25, 3.15, 0x5b4638);
   addMyceliumRingDeck(scene, world, x, baseY + 15, z, 7.05, 3.15, 0x654a3a);
   addJumpPad(scene, world, x, baseY, z, 29, 2.8, 0, 0xa86cff);
-  wp(world, x, baseY + 0.1, z + radius + 2.5);
+  wp(world, x, baseY + 0.1, z + radius + 1.25);
   wp(world, x, baseY + 0.1, z - radius - 2.5);
   world.manualLinks.push(
-    [x, baseY + 0.1, z + radius + 2.5, x, baseY + 0.1, z],
+    [x, baseY + 0.1, z + radius + 1.25, x, baseY + 0.1, z],
     [x, baseY + 0.1, z - radius - 2.5, x, baseY + 0.1, z],
   );
 
@@ -18560,8 +18725,8 @@ function addHollowMyceliumTree(scene, world, x, baseY, z) {
   const vineZ = z + Math.sin(vineAngle) * vineRadius;
   addVine(scene, world, vineX, vineZ, baseY + 0.1, baseY + 8.15, 0.95,
     -0.18, 0.18, Math.SQRT1_2, -Math.SQRT1_2, 0.18, 1.35, 0x65ef9b);
-  wp(world, vineX, baseY + 0.1, vineZ);
-  world.manualLinks.push([vineX, baseY + 0.1, vineZ, x - 5, baseY + 8, z + 5]);
+  wp(world, vineX-.86, baseY + 0.1, vineZ+.86);
+  world.manualLinks.push([vineX-.86, baseY + 0.1, vineZ+.86, x - 5, baseY + 8, z + 5]);
 
   const crownGeometry = myceliumLeafCrownGeometry();
   const crownMaterial = myceliumCrownMaterial(myceliumCrownTint(5, 0.96));
@@ -19165,7 +19330,7 @@ function buildMyceliumGrove(scene) {
   scene.fog = new THREE.Fog(0x393d70, 30, 218);
   const moonlight = baseLighting(scene, 0xaabdf8, 0x94789e, [-52, 94, 28], 78);
   moonlight.color.set(0xc5d4ff);
-  addGroveStars(scene);
+  addGroveStars(scene,world);
 
   const moonMap = canvasTex('grove-silver-moon', g => {
     const rnd = seededRandom(0xa71a);
@@ -19176,9 +19341,9 @@ function buildMyceliumGrove(scene) {
       g.beginPath(); g.ellipse(x,y,r*1.4,r,rnd()*.5,0,Math.PI*2); g.fill();
     }
   });
-  const moon = new THREE.Mesh(new THREE.SphereGeometry(9, 28, 18),
+  const moon = new THREE.Mesh(new THREE.SphereGeometry(27, 44, 32),
     new THREE.MeshBasicMaterial({map:moonMap,toneMapped:false,fog:false}));
-  moon.position.set(-150, 101, -159);
+  moon.position.set(-120, 108, -159);
   scene.add(moon);
 
   // The low slab is now only a safety bed. Moss hills, the pond basin, tunnel
@@ -19413,6 +19578,7 @@ function buildMyceliumGrove(scene) {
     [V(-37, 7, -5), V(-31, 7, 44), 1.12], [V(37, 7, -4), V(29, 8, 43), 1.12],
     [V(-37, 7, -5), V(-23, 7, -34), 1.05], [V(37, 7, -4), V(24, 7, -34), 1.05],
     [V(-31, 13, 44), V(29, 15, 43), 1.02],
+    [V(-37, 14, -5), V(-23, 14, -34), 1.36], [V(37, 14, -4), V(24, 14, -34), 1.36],
     [V(-23, 14, -34), V(0, 16, -63), 1.08], [V(24, 14, -34), V(0, 16, -63), 1.08],
     [V(-37, 14, -5), V(-7, 15, 8), 0.98], [V(7, 15, 8), V(37, 14, -4), 0.98],
     [V(-31, 7, 44), V(-20, 10.55, 31), 1.08,
@@ -19440,12 +19606,12 @@ function buildMyceliumGrove(scene) {
   addBouncyMushroom(scene, world, -17, 0, -14, 0.55, 3.5, 18.5, 0xc35cff, -3.5, -7.5);
   addBouncyMushroom(scene, world, 18, 0, -13, 0.5, 3.6, 19.5, 0x4fd6ff, 4.2, -7.2);
   addBouncyMushroom(scene, world, -63, 0, -3, 0.7, 3.2, 16.5, 0xff789e, 6.8, 3.2);
-  addBouncyMushroom(scene, world, 62, 0, 12, 0.65, 3.4, 17.5, 0x6ff0ad, -6.7, 2.8);
+  addBouncyMushroom(scene, world, 62, 4, 12, 0.65, 3.4, 17.5, 0x6ff0ad, -6.7, 2.8);
   // Clears the nearby tall-cap chain: the descending arc lands around the
   // broad platform at (-10, 15, 55), rather than peaking below its rim.
   addBouncyMushroom(scene, world, -19, 0, 58, 0.65, 3.3, 22.5, 0xffbd55, 4.8, -2.4);
-  addBouncyMushroom(scene, world, 17, 0, 59, 0.58, 3.5, 17.5, 0x8c77ff, -4.8, -2.6);
-  addBouncyMushroom(scene, world, -52, 7.5, 37, 0.65, 3.1, 17.5, 0x65f2d1, 5.6, -2.2);
+  addBouncyMushroom(scene, world, 17, 3, 59, 0.58, 3.5, 17.5, 0x8c77ff, -4.8, -2.6);
+  addBouncyMushroom(scene, world, -52, 10.1, 37, 0.65, 3.1, 17.5, 0x65f2d1, 5.6, -2.2);
   addBouncyMushroom(scene, world, 29, 10, -60, 0.7, 3.2, 17.5, 0x67f0cf, -5.2, 4.8);
 
   // The grassy shelf above the waterfall sits beneath the rear elder tree's
@@ -19497,10 +19663,10 @@ function buildMyceliumGrove(scene) {
     -0.12, -0.1, 0.514, 0.857, 0.18, 1.3, 0x66e6a0);
   addVine(scene, world, eastOuterVine[0], eastOuterVine[1], 0.1, 5.65, 0.95,
     0.12, 0, -1, 0, 0.18, 1.3, 0x9c78ff);
-  wp(world, westOuterVine[0], 0.1, westOuterVine[1]);
+  wp(world, westOuterVine[0], 2.1, westOuterVine[1]);
   wp(world, eastOuterVine[0], 0.1, eastOuterVine[1]);
   world.manualLinks.push(
-    [westOuterVine[0], 0.1, westOuterVine[1], -63, 5.5, -19],
+    [westOuterVine[0], 2.1, westOuterVine[1], -63, 5.5, -19],
     [-63, 5.5, -19, -54, 9, -9],
     [-54, 9, -9, -46, 12.5, 1],
     [-46, 12.5, 1, -37, 14, -5],
@@ -19549,8 +19715,8 @@ function buildMyceliumGrove(scene) {
   ]) addMyceliumLog(scene, world, x, z, w, d);
 
   const groveStarts = SHARED_STARTS.mycelium.map(p => V(...p));
-  world.spawns.blue.push(...groveStarts.slice(0,4));
-  world.spawns.red.push(...groveStarts.slice(4,8));
+  world.spawns.blue.push(...[1,2,14,16].map(i => groveStarts[i]), V(-20,14.2,-34));
+  world.spawns.red.push(...[5,6,15,17].map(i => groveStarts[i]), V(20,14.2,-34));
   world.spawns.ffa.push(...groveStarts);
 
   pk(world, 'weapon', -52, 0.2, 35, { weapon: 'scatter' });
@@ -19566,7 +19732,7 @@ function buildMyceliumGrove(scene) {
   pk(world, 'weapon', 0, 15.2, 5, { weapon: 'parasite' });
   pk(world, 'ammo', -7, 15.2, 10, { weapon: 'parasite' });
   pk(world, 'weapon', 0, 0.25, -69, { weapon: 'whomper' });
-  pk(world, 'ammo', 5, 0.25, -63, { weapon: 'whomper' });
+  pk(world, 'ammo', -1.5, 0.25, -65.8, { weapon: 'whomper' });
   // Keep the upper-ring reward clear of the elder tree's trunk volume.
   pk(world, 'weapon', -5, 23.2, -63, { weapon: 'hyper' });
   pk(world, 'ammo', 7, 16.2, -60, { weapon: 'hyper' });
@@ -19583,23 +19749,26 @@ function buildMyceliumGrove(scene) {
   pk(world, 'silver', -4, 0.25, -72);
   pk(world, 'gold', 5, 23.2, -66);
   pk(world, 'star', 0, 0.25, -73, { hidden: true });
-  pk(world, 'star', -52, 7.7, 30, { hidden: true });
+  pk(world, 'star', -52, 10.16, 30, { hidden: true });
+  pk(world, 'weapon', 0, 15.8, 56, { weapon:'sidewinder' });
+  pk(world, 'shield', -23, 14.24, -30.3);
+  pk(world, 'speed', 24, 14.24, -30.3);
 
   for (const [x, y, z] of [
-    [-72, 0, 55], [-60, 0, 58], [-34, 0, 60], [0, 0, 63], [34, 0, 60], [60, 0, 58], [72, 0, 55],
-    [-70, 0, 5], [-56, 0, -12], [-35, 0, -18], [0, 0, 3], [35, 0, -18], [56, 0, -12], [70, 0, 5],
-    [-20, 0, 26], [0, 0, 28], [20, 0, 26], [-22, 0, -19], [22, 0, -19],
-    [-18, 0, -24], [18, 0, -24], [-15, 0.2, -43], [15, 0.2, -43],
-    [0, 0.2, -52], [0, 0.2, -63], [0, 0.2, -71],
-    [-52, 0, 18], [-52, 0, 28], [-52, 0, 40], [-52, 0, 54], [-52, 7.5, 37],
+    [-72, 0, 55], [-60, 0, 58], [-31, 0, 53], [0, 0, 63], [34, 4.25, 60], [60, 0, 58], [72, 0, 55],
+    [-70, 0, 5], [-56, 0, -12], [-35, 0, -18], [0, 0, 3], [35, 0, -18], [56, 0, -12], [70, 4.05, 5],
+    [-20, 0, 26], [0, 0, 25], [20, 0, 26], [-22, 0, -19], [22, 0, -19],
+    [-18, 0, -24], [18, 0, -24], [-19, 0.2, -42], [15, 0.2, -43],
+    [0, 0.2, -52], [0, 0.2, -66], [0, 0.2, -71],
+    [-52, 0, 18], [-52, 0, 28], [-52, 0, 40], [-52, 0, 54], [-52, 10.1, 37],
     [-61, 6.4, -49], [60, 6.4, -49], [66, 6.9, 25], [-28, 5.9, 69], [29, 5.9, 70],
     [-24, 10, -63], [0, 10, -58.5], [24, 10, -63],
-    [-66, 0, 30], [66, 0, 30], [-72, 0, -25], [72, 0, -25],
-    [-10, 0, -8], [10, 0, -8], [-50, 0, -63], [50, 0, -63],
-    [-28, 0, 37], [-52, 7.5, 43],
+    [-66, 7.48, 30], [66, 6.39, 30], [-72, 2.24, -25], [72, 0, -25],
+    [-10, 0, -8], [10, 0, -8], [-50, 2.56, -63], [50, 2.37, -63],
+    [-28, 0, 37], [-52, 10.25, 43],
     // West-rear grotto entrance: follow the open strip beside the north wall,
     // then angle inward beneath the raised rock arch.
-    [-50, 0, -77], [-34, 0, -76.5], [-27, 0, -78.2],
+    [-50, 0, -77], [-34, 0, -76.5], [-27, 0, -78.85],
     [-19, 0, -77.7], [-10, 0, -76.5], [-3, 0, -73.8],
   ]) wp(world, x, y, z);
   const linkRoute = points => {
@@ -19607,36 +19776,36 @@ function buildMyceliumGrove(scene) {
       world.manualLinks.push([...points[i - 1], ...points[i]]);
     }
   };
-  linkRoute([[-72, 0, 55], [-60, 0, 58], [-34, 0, 60], [0, 0, 63], [34, 0, 60], [60, 0, 58], [72, 0, 55]]);
-  linkRoute([[-72, 0, 55], [-66, 0, 30], [-70, 0, 5], [-72, 0, -25], [-56, 0, -12]]);
-  linkRoute([[72, 0, 55], [66, 0, 30], [70, 0, 5], [72, 0, -25], [56, 0, -12]]);
-  linkRoute([[-70, 0, 5], [-56, 0, -12], [-35, 0, -18], [-22, 0, -19], [-10, 0, -8], [0, 0, 3], [10, 0, -8], [22, 0, -19], [35, 0, -18], [56, 0, -12], [70, 0, 5]]);
-  linkRoute([[0, 0, 63], [0, 0, 28], [0, 0, 3]]);
-  linkRoute([[-56, 0, -12], [-35, 0, -18], [-18, 0, -24], [-15, 0.2, -43], [0, 0.2, -52], [0, 0.2, -63], [0, 0.2, -71]]);
+  linkRoute([[-72, 0, 55], [-60, 0, 58], [-31, 0, 53], [0, 0, 63], [34, 4.25, 60], [60, 0, 58], [72, 0, 55]]);
+  linkRoute([[-72, 0, 55], [-66, 7.48, 30], [-70, 0, 5], [-72, 2.24, -25], [-56, 0, -12]]);
+  linkRoute([[72, 0, 55], [66, 6.39, 30], [70, 4.05, 5], [72, 0, -25], [56, 0, -12]]);
+  linkRoute([[-70, 0, 5], [-56, 0, -12], [-35, 0, -18], [-22, 0, -19], [-10, 0, -8], [0, 0, 3], [10, 0, -8], [22, 0, -19], [35, 0, -18], [56, 0, -12], [70, 4.05, 5]]);
+  linkRoute([[0, 0, 63], [0, 0, 25], [0, 0, 3]]);
+  linkRoute([[-56, 0, -12], [-35, 0, -18], [-18, 0, -24], [-19, 0.2, -42], [0, 0.2, -52], [0, 0.2, -66], [0, 0.2, -71]]);
   linkRoute([[56, 0, -12], [35, 0, -18], [18, 0, -24], [15, 0.2, -43], [0, 0.2, -52]]);
-  linkRoute([[-66, 0, 30], [-52, 0, 18], [-52, 0, 28], [-52, 0, 40], [-52, 0, 54], [-60, 0, 58]]);
-  linkRoute([[-52, 7.5, 37], [-52, 7.5, 43], [-28, 0, 37]]);
+  linkRoute([[-66, 7.48, 30], [-52, 0, 18], [-52, 0, 28], [-52, 0, 40], [-52, 0, 54], [-60, 0, 58]]);
+  linkRoute([[-52, 10.1, 37], [-52, 10.25, 43], [-28, 0, 37]]);
   // Bend the upper shelf route around the rear elder trunk. The former center
   // node sat inside the bark collider and made bots walk straight into it.
-  linkRoute([[-50, 0, -63], [-24, 10, -63], [0, 10, -58.5], [24, 10, -63], [50, 0, -63]]);
+  linkRoute([[-50, 2.56, -63], [-24, 10, -63], [0, 10, -58.5], [24, 10, -63], [50, 2.37, -63]]);
   // Keep the new back entrance in the authored navigation graph. The slight
   // bend toward the wall follows the exact clear ground between the broad hill
   // and perimeter, then rejoins the existing cave route at its rear pickup.
-  linkRoute([[-50, 0, -77], [-34, 0, -76.5], [-27, 0, -78.2],
+  linkRoute([[-50, 0, -77], [-34, 0, -76.5], [-27, 0, -78.85],
     [-19, 0, -77.7], [-10, 0, -76.5], [-3, 0, -73.8], [0, 0.2, -71]]);
-  linkRoute([[-72, 0, -25], [-61, 6.4, -49], [-50, 0, -63]]);
-  linkRoute([[72, 0, -25], [60, 6.4, -49], [50, 0, -63]]);
-  linkRoute([[70, 0, 5], [66, 6.9, 25], [66, 0, 30]]);
-  linkRoute([[-34, 0, 60], [-28, 5.9, 69]]);
-  linkRoute([[34, 0, 60], [29, 5.9, 70]]);
+  linkRoute([[-72, 2.24, -25], [-61, 6.4, -49], [-50, 2.56, -63]]);
+  linkRoute([[72, 0, -25], [60, 6.4, -49], [50, 2.37, -63]]);
+  linkRoute([[70, 4.05, 5], [66, 6.9, 25], [66, 6.39, 30]]);
+  linkRoute([[-31, 0, 53], [-28, 5.9, 69]]);
+  linkRoute([[34, 4.25, 60], [29, 5.9, 70]]);
   linkRoute([[-31, 13, 44], [-20, 14, 51], [-10, 15, 55], [0, 15.5, 56], [10, 15, 55], [20, 14.5, 51], [29, 15, 43]]);
   linkRoute([[-23, 14, -34], [-12, 18.5, -44], [-7.5, 20, -52], [7.5, 20, -52], [12, 18.5, -44], [24, 14, -34]]);
   linkRoute([[-31, 7, 44], [-16, 8, 22], [0, 9.5, 21], [16, 8, 22], [29, 8, 43]]);
   world.manualLinks.push(
     [-52, 0, 18, -52, 0, 28], [-52, 0, 40, -52, 0, 54],
-    [-52, 0, 28, -52, 7.5, 37], [0, 0.2, -52, 0, 10, -58.5],
+    [-52, 0, 28, -52, 10.1, 37], [0, 0.2, -52, 0, 10, -58.5],
     [0, 0.1, 8, 4.2, 15, 8, true],
-    [-20, 0, 26, 0, 0, 28], [20, 0, 26, 0, 0, 28],
+    [-20, 0, 26, 0, 0, 25], [20, 0, 26, 0, 0, 25],
     [-20.1, 0.1, 23.4, -16, 8, 22, true], [20.1, 0.1, 23.4, 16, 8, 22, true],
     [-16, 8, 22, -4.7, 15, 8, true], [16, 8, 22, 4.7, 15, 8, true],
     [-15.64, 0.1, 51, -20, 14, 51, true], [15.64, 0.1, 51, 20, 14.5, 51, true],
@@ -19646,6 +19815,7 @@ function buildMyceliumGrove(scene) {
   addUnderstoryArt(scene,world,'mycelium');
   batchMyceliumShelves(scene,world);
   mergeStatic(scene, world);
+  glowGrove(scene,world);
   return world;
 }
 
@@ -20294,7 +20464,7 @@ function buildSunkenReef(scene) {
     waypointLinkDy: 13,
     waypointLinkClearance: 0.5,
     toneMappingExposure: .96,
-    diveFog: { color: 0x176585, near: 12, far: 93, overlay: .32 },
+    diveFog: { color: 0x0b547c, near: 10, far: 103, overlay: .26 },
   });
   // Above the water this is a bright tropical day, intentionally far removed
   // from the deep cyan underwater fog. Crossing the surface now reads at once.
@@ -20345,7 +20515,7 @@ function buildSunkenReef(scene) {
   terrainGeometry.rotateX(-Math.PI / 2);
   const positions = terrainGeometry.attributes.position;
   const colors = new Float32Array(positions.count * 3);
-  const deepSand = new THREE.Color(0x778a7e);
+  const deepSand = new THREE.Color(0x375465);
   const shelfSand = new THREE.Color(0xbcae89);
   for (let i = 0; i < positions.count; i++) {
     const x = positions.getX(i), z = positions.getZ(i);
@@ -20362,7 +20532,8 @@ function buildSunkenReef(scene) {
   // collider above already covers the horizon floor; visual geometry is merged
   // separately below so collision cost does not grow with the 1650-unit floor.
   const terrainColliderSource = new THREE.Mesh(terrainGeometry);
-  world.colliders.push(triangleMeshColliderFromMesh(terrainColliderSource, 'sunken-reef-heightfield'));
+  const seabed = triangleMeshColliderFromMesh(terrainColliderSource, 'sunken-reef-heightfield');
+  world.colliders.push(seabed);
 
   const addUniformColor = (geometry, color) => {
     const count = geometry.getAttribute('position').count;
@@ -20385,6 +20556,7 @@ function buildSunkenReef(scene) {
     return addUniformColor(geometry, deepSand);
   });
   const seabedGeometry = mergeGeometries([terrainGeometry, ...horizonGeometries], false);
+  markCurrents(world.waterZones[0],seabed);
   const garden = reefGarden(scene, seededRandom(72831));
   const limestone = reefMaterial(true, clock);
   const terrain = new THREE.Mesh(seabedGeometry, reefMaterial(false, clock));
@@ -20518,6 +20690,16 @@ function buildSunkenReef(scene) {
   addReefCoralBridge(scene, world, [21, 35], [-7, 15], 0x7357cc, 'coral-plate-pink', 71043);
   addReefCoralBridge(scene, world, [-21, 59], [4, 73], 0x2faf8a, null, 71087);
   addReefCoralBridge(scene, world, [47, 55], [72, 44], 0xd95362, 'coral-brain-red', 71129);
+  // Fans bracket each current without hiding the approach.
+  for (const {x,z} of world.waterZones[0].vents) {
+    for (let i=0;i<13;i++){
+      const a=i*2.4, r=4.5+1.4*Math.sin(i*.72)**2;
+      const px=x+r*Math.cos(a), pz=z+r*Math.sin(a);
+      const py=triangleMeshSurfaceY(seabed,px,pz);
+      garden.plate(px,py+.2,pz,.8+.4*Math.sin(i));
+      if (i%3===1) garden.fan(px,py+.1,pz,1.7+.62*Math.sin(i));
+    }
+  }
   garden.finish();
   flushReefCoralSegments(scene, world);
   const coralRnd = seededRandom(0xc0a1b33f);
@@ -20545,10 +20727,9 @@ function buildSunkenReef(scene) {
   world.reefGrowthBatchStats = { plants: growthBatch.plants, batches: growthBatch.batches };
   world.dispose = growthBatch.dispose;
   delete world.reefGrowthClusters;
-  const crabSeabed=world.colliders.find(c=>c.debugName==='sunken-reef-heightfield');
   for (const [i,[x,z]] of [[-38,49],[40,-49],[-52,-24],[32,54]].entries()) {
     addAmbientCritter(scene,world,'crab',x,z,
-      (cx,cz)=>triangleMeshSurfaceY(crabSeabed,cx,cz),i);
+      (cx,cz)=>triangleMeshSurfaceY(seabed,cx,cz),i);
   }
   addReefFishLife(scene, world);
   addReefLargeSeaLife(scene, world, 120);
@@ -20570,41 +20751,26 @@ function buildSunkenReef(scene) {
     ['weapon', -54, -19, { weapon: 'scatter' }], ['ammo', -49, -14, { weapon: 'scatter' }],
     ['weapon', 42, 29, { weapon: 'pulsar' }], ['ammo', 47, 34, { weapon: 'pulsar' }],
     ['weapon', 7, -56, { weapon: 'zooka' }], ['ammo', 13, -51, { weapon: 'zooka' }],
-    ['weapon', -11, 49, { weapon: 'sidewinder' }], ['ammo', -17, 54, { weapon: 'sidewinder' }],
+    ['weapon', -11, 49, { weapon: 'sidewinder' }], ['ammo', -14, 53, { weapon: 'sidewinder' }],
     ['weapon', 24, -7, { weapon: 'parasite' }], ['ammo', 30, -11, { weapon: 'parasite' }],
     ['weapon', -29, 29, { weapon: 'whomper' }], ['ammo', -34, 34, { weapon: 'whomper' }],
     ['weapon', 64, -16, { weapon: 'hyper' }], ['ammo', 69, -11, { weapon: 'hyper' }],
     ['health', -67, 28, {}], ['health', 67, -28, {}], ['health', -25, -57, {}],
     ['health', 27, 58, {}], ['health', -6, 5, {}], ['health', 37, 10, {}],
     ['speed', -41, 5, {}], ['speed', 45, -3, {}],
-    ['shield', 0, 36, {}], ['gold', -47, -19, {}], ['silver', 39, 30, {}],
+    ['shield', -33, 49, {}], ['shield', 46, -42, {}],
+    ['gold', -47, -19, {}], ['silver', 39, 30, {}],
     ['star', 9, -60, { hidden: true }], ['star', -78, -42, { hidden: true }],
-    ['star', 73, 47, { hidden: true }], ['star', -4, 77, { hidden: true }],
+    ['star', 73, 50.5, { hidden: true }], ['star', -4, 77, { hidden: true }],
   ];
   for (const [kind, x, z, extra] of pickupSpecs) {
     // Every item is deliberately anchored to the seabed. Even the powerups
     // require giving up surface air and swimming down to collect them.
-    pk(world, kind, x, reefSurfaceY(x, z) + 0.28, z, extra);
+    pk(world, kind, x, triangleMeshSurfaceY(seabed, x, z) + 0.35, z, extra);
   }
 
-  // Ground navigation follows the major terrain shelves. Bots can leave the
-  // graph vertically while swimming, but connected bottom routes keep loot and
-  // respawns reachable once they dive.
-  const waypointRings = [18, 43, 72, 98];
-  for (const radius of waypointRings) {
-    const count = radius < 30 ? 8 : radius < 60 ? 12 : 16;
-    for (let i = 0; i < count; i++) {
-      const a = i / count * Math.PI * 2;
-      const x = Math.cos(a) * radius, z = Math.sin(a) * radius;
-      wp(world, x, reefSurfaceY(x, z) + 0.35, z);
-    }
-  }
-  world.manualLinks.push(
-    [0, reefSurfaceY(0, 18), 18, 0, reefSurfaceY(0, 43), 43],
-    [43, reefSurfaceY(43, 0), 0, 72, reefSurfaceY(72, 0), 0],
-    [-43, reefSurfaceY(-43, 0), 0, -72, reefSurfaceY(-72, 0), 0],
-  );
-
+  reefCurrents(world, seabed);
+  ventGarden(scene, world, seabed, clock);
   mergeStatic(scene, world);
   return world;
 }
@@ -20619,7 +20785,7 @@ export const MAPS = [
     thumb: 'linear-gradient(135deg,#0a2536,#427b79 52%,#d2b56e)',
     build: scene => buildOrrery(scene,{newWorld,mat,addRamp,wp,pk,mergeStatic,triangleMeshColliderFromMesh,aiTex}) },
   { id: 'arena', name: 'BLAST COMPLEX', emoji: '🏟️',
-    desc: 'Indoor labyrinth: crate maze, mezzanine, grand atrium with a floating gold platform, sunken basement.',
+    desc: 'Chain grinds, induction lifts and launch pads through a neon training facility. Race to the gold above the core.',
     thumb: 'linear-gradient(135deg,#c8461e,#d88a2b)', build: buildArena },
   { id: 'fortress', name: 'FORTRESS FALLS', emoji: '🏰',
     desc: 'Ride a canal jet to the bridge towers or take the outer walkways above the falls.',

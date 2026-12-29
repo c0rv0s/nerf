@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {EnvironmentBatch, roundedDeckGeometry} from './environment-design.js';
 
-const palette = ['#132d3e','#f15a31','#f7e3ab','#4cb9b9'];
+const palette = ['#100e2c','#ff5f19','#fff6cd','#2defff'];
 const graphics = new Map();
 const printDepth = {polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-8};
 const printGap = .04;
@@ -17,9 +17,9 @@ function leaguePrint(label, number, accent) {
   }
   g.restore();
   g.fillStyle=accent;g.fillRect(0,0,1024,16);g.fillRect(0,357,1024,9);
-  g.fillStyle=cream;g.font='italic 900 275px Arial';g.textAlign='center';g.textBaseline='middle';
+  g.fillStyle=cream;g.font='italic 900 275px Kanit, Arial';g.textAlign='center';g.textBaseline='middle';
   g.fillText(number,547,165,525);
-  g.fillStyle=accent;g.font='900 43px Arial';g.fillText(label,542,307,680);
+  g.fillStyle=accent;g.font='44px Russo, Arial';g.fillText(label,542,307,680);
   for(let i=0;i<7;i++){g.fillStyle=i<5?cream:accent;g.fillRect(843+i*15,62,9,19);}
   for(let i=0;i<4;i++){g.fillStyle=accent;g.fillRect(894,122+i*13,121-i*18,5);}
   const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=8;
@@ -43,8 +43,8 @@ function paintBanner(g,art,tile,title,accent) {
   }
   g.fillStyle=accent;g.fillRect(0,0,w,7);g.fillRect(0,h-12,w,12);
   g.save();g.translate(w*.268,h*.45);g.transform(1,0,-.16,1,0,0);
-  g.textAlign='center';g.textBaseline='middle';g.fillStyle='#ffe5b1';g.font='900 115px Arial';g.fillText(title[0],0,-37,w*.44);
-  g.font='900 85px Arial';g.fillText(title[1],0,48,w*.46);
+  g.textAlign='center';g.textBaseline='middle';g.fillStyle='#ffe5b1';g.font='italic 900 115px Kanit, Arial';g.fillText(title[0],0,-37,w*.44);
+  g.font='italic 900 85px Kanit, Arial';g.fillText(title[1],0,48,w*.46);
   g.fillStyle=accent;for(let i=0;i<3;i++)g.fillRect(-175+i*12,97+i*6,350-i*36,3);
   g.restore();
 }
@@ -89,10 +89,10 @@ export function roofLiner(){
 export function dressBlastCourt(scene){
   const batch=new EnvironmentBatch(scene);
   const ink=new THREE.MeshStandardMaterial({color:0x153144,roughness:.68});
-  const ivory=new THREE.MeshStandardMaterial({color:0xdfd0af,roughness:.68});
-  const orange=new THREE.MeshBasicMaterial({color:0xff8653,toneMapped:false});
+  const ivory=new THREE.MeshStandardMaterial({color:0x635382,roughness:.68});
+  const orange=new THREE.MeshBasicMaterial({color:0xff5415,toneMapped:false});
   const glow=new THREE.MeshBasicMaterial({color:0xffe5ad,toneMapped:false});
-  const cold=new THREE.MeshBasicMaterial({color:0x86dddc,toneMapped:false});
+  const cold=new THREE.MeshBasicMaterial({color:0x56edff,toneMapped:false});
   const face=(x,y,z,w,h,yaw,material,tile)=>{
     const g=new THREE.PlaneGeometry(w,h);
     if(tile!=null){
@@ -101,7 +101,7 @@ export function dressBlastCourt(scene){
     }
     g.rotateY(yaw);g.translate(x,y,z);batch.add(g,material);
   };
-  const labels=[leaguePrint('CENTER COURT','01',palette[1]),leaguePrint('TRAINING DECK','02','#ffa943'),leaguePrint('COOLANT RUN','03',palette[3])];
+  const labels=[leaguePrint('THE CORE','01',palette[1]),leaguePrint('PULSE RANGE','02','#ff2685'),leaguePrint('COOLANT RUN','03',palette[3])];
   function enamel(x,y,z,w,h,yaw,material,tile){
     const n=Math.sin(yaw), k=Math.cos(yaw);
     batch.box(x,y,z,w+.18,h+.18,.10,ink,yaw);
@@ -128,15 +128,15 @@ export function dressBlastCourt(scene){
   const pi=Math.PI;
   for(const [x,y,z,w,h,yaw,t] of [
     [-76.91,14,-26,16,13,pi/2,1],[76.91,15,22,18,14,-pi/2,2],
-    [-23,15,56.90,15,12,pi,1],[43,15,56.90,9,11,pi,2],
-    [-24.18,4.92,-12,10.4,6.6,pi/2,1],[29.17,4.73,12,10.4,5.4,-pi/2,2],
-    [-25.82,5.52,-37.5,10.2,6.5,-pi/2,1],[30.82,4.36,13,10.7,5,-pi/2+pi,2],
+    [43,15,56.90,9,11,pi,2],
+    [29.17,4.73,12,10.4,5.4,-pi/2,2],
+    [30.82,4.36,13,10.7,5,-pi/2+pi,2],
   ])enamel(x,y,z,w,h,yaw,muralMaterial(),t);
-  for(const [x,z,yaw,t] of [[-25.84,-16,-pi/2,1],[29.16,-13,-pi/2,2],[30.84,-13,pi/2,2]])
+  for(const [x,z,yaw,t] of [[-25.84,-16,-pi/2,1],[30.84,-13,pi/2,2]])
     enamel(x,4.4,z,11.3,3.24,yaw,labels[t]);
-  enamel(-24.15,8.62,9,10.5,1.90,pi/2,labels[1]);
-  enamel(0,20.18,-56.90,47.5,6.9,0,banner(0,['BLAST','COMPLEX'],palette[1]));
-  enamel(-76.90,20.4,0,35.5,5.55,pi/2,banner(1,['TRAINING','DECK'],'#eda644'));
+
+  enamel(2,19,-27.11,36,5.9,0,banner(0,['BLAST','COMPLEX'],palette[1]));
+  enamel(-76.90,18.9,29,35.5,5.55,pi/2,banner(1,['VECTOR','BAY'],'#c3ff26'));
   enamel(76.90,20.4,-5,35.5,5.55,-pi/2,banner(2,['COOLANT','RUN'],palette[3]));
   for(const [x,z] of [[-60.4,-15],[-45.4,-28],[-60.4,-41]])for(const side of [-1,1]){
     const yaw=side>0?0:pi;
@@ -155,48 +155,128 @@ export function dressBlastCourt(scene){
   batch.flush('blast-league-dressing');
 }
 
+// Four contact maps separate the basement, main floor, mezzanines and high decks.
+export function courtShadows(world) {
+  const c=document.createElement('canvas');
+  c.width=1280; c.height=960;
+  const g=c.getContext('2d');
+  g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);
+  for(const [i,y] of [-5,0,5,9].entries()) {
+    g.save();
+    g.translate((i%2)*640,Math.floor(i/2)*480);
+    g.beginPath();g.rect(0,0,640,480);g.clip();
+    g.translate(320,240);g.scale(4,4);
+    for(const shape of world.colliders) {
+      if(!shape.min || shape.max.y<y+.4 || shape.min.y>y+6 || shape.dynamic)continue;
+      const {min,max}=shape, height=Math.max(0,min.y-y);
+      const w=max.x-min.x,d=max.z-min.z;
+      if (w>110 && d>90) continue;
+      const r=shape.type==='triangleMesh' ? Math.min(1.5,w*.22,d*.22) : 0;
+      g.beginPath();g.roundRect(min.x,min.z,w,d,r);
+      g.fillStyle=height<.5?'rgba(0,0,0,.75)':'rgba(0,0,0,.22)';
+      g.shadowColor='rgba(0,0,0,.94)';g.shadowBlur=height<.5?7:24;
+      g.fill();
+      if (height<.5) {g.shadowBlur=24;g.fillStyle='rgba(0,0,0,.45)';g.fill();}
+    }
+    g.restore();
+  }
+  const texture=new THREE.CanvasTexture(c);
+  texture.flipY=false;
+  return texture;
+}
+
+const zoneShader = `
+vec3 room(vec2 p){
+  if(p.x < -25.) return p.y < 0. ? vec3(1.,.018,.33) : vec3(.42,1.,.02);
+  if(p.x > 30.) return vec3(.008,.76,1.);
+  if(p.y < -28.) return vec3(1.,.13,.008);
+  if(p.y > 28.) return vec3(.61,.14,1.);
+  return vec3(.01,.51,1.);
+}
+float lineAA(float v,float width) {
+  float aa=max(fwidth(v),.002);
+  return 1.-smoothstep(width,width+aa,abs(v));
+}
+`;
+
 const courtPaint=`
 vec2 p=vCourtP.xz;
-float dist=length(p-vec2(2.,0.));
-vec2 tile=abs(fract(p/vec2(3.,6.)+.5)-.5);
-float seam=smoothstep(.003,.014,min(tile.x,tile.y));
-float rub=.5+.5*sin(p.y*6.9+sin(p.x*14.2+p.y*2.0)*.42);
-float scuff=smoothstep(.70,.99,.5+.5*sin(dot(p,vec2(24.7,3.51))+.58*sin(p.y*3.1)))*smoothstep(.44,.93,sin(dot(p,vec2(.71,1.22)))*cos(p.y*.94));
-vec3 field=vec3(.034,.105,.132)+diffuseColor.rgb*.24;
-if(p.x>30.)field=vec3(.027,.12,.13)+diffuseColor.rgb*.13;
-if(vCourtP.y>1.)field=vec3(.048,.133,.127)+diffuseColor.rgb*.23;
-if(vCourtP.y<.12 && p.x<28. && p.x>-25. && abs(p.y)<28.){
-  float aa=max(fwidth(dist),.018);
-  float arc=min(abs(dist-13.04),abs(dist-20.66));
-  float stripe=1.-smoothstep(.053,.053+aa,arc);
+float y=vCourtP.y;
+vec3 ink=room(p);
+vec2 tile=abs(fract(p/vec2(3.,6.)+.5)-.5)*vec2(3.,6.);
+float joint=min(tile.x,tile.y);
+float seam=lineAA(joint,.014);
+float scuff=sin(dot(p,vec2(24.7,3.51))+.58*sin(p.y*3.1));
+vec2 shadowUV=(p+vec2(80.,60.))/vec2(160.,120.);
+shadowUV+=vec2(y>=-.8 && y<1. || y>7.5 ? 1. : 0.,y>1.?1.:0.);
+float ao=texture2D(courtMask,shadowUV*.5).r;
+float d=length(p-vec2(2.,0.));
+vec3 field=vec3(.026,.031,.085)+ink*.038+diffuseColor.rgb*.067;
+vec3 phosphor=vec3(0.);
+if(y<1. && y>-.1 && p.x<30. && p.x>-25. && abs(p.y)<28.){
+  float arc=min(abs(d-13.04),abs(d-20.66));
+  float stripe=lineAA(arc,.062);
   float dash=step(.51,fract((atan(p.y,p.x-2.)+3.1416)*12.73));
-  float ticks=(1.-smoothstep(.11,.11+aa,abs(dist-19.94)))*dash;
+  float ticks=lineAA(d-19.94,.12)*dash;
   float lane=min(abs(abs(p.x-2.)-21.),abs(abs(p.y)-24.5));
-  stripe=max(stripe,1.-smoothstep(.062,.062+aa,lane));
-  field=mix(field,vec3(.63,.63,.43),stripe*.78);
-  field=mix(field,vec3(.88,.31,.075),ticks*.78);
+  stripe=max(stripe,lineAA(lane,.062));
+  field=mix(field,vec3(.76,.84,1.),stripe*.84);
+  field=mix(field,vec3(1.,.22,.02),ticks);
+  phosphor+=vec3(1.,.09,.015)*.44*exp(-abs(d-10.9)*.85);
 }
-diffuseColor.rgb=field*(.84+.16*seam)*(.965+.035*rub)+vec3(.011,.014,.014)*scuff;`;
+if(y>1.) {
+  vec2 edge=abs(p-vec2(-21.6,10.));
+  float trim=abs(edge.x-2.22);
+  if(p.x< -18. && p.x> -25. && edge.y<36.) {
+    phosphor+=ink*(lineAA(trim,.065)*1.35+exp(-trim*2.)*.27);
+    float slant=mod(p.y+p.x*.64,3.);
+    if(trim<.4 && slant<.38)field+=vec3(.25,.31,.53);
+  }
+}
+vec2 lanes=abs(mod(p+vec2(7.,8.),vec2(14.,16.))-vec2(7.,8.));
+float shine=exp(-lanes.x*.72)*exp(-lanes.y*.11);
+float rim=min(abs(abs(p.x)-76.9),abs(abs(p.y)-56.9));
+phosphor+=ink*(.28*shine+.48*exp(-rim*.52));
+float fresnel=pow(1.-clamp(abs(dot(normalize(cameraPosition-vCourtP),normalize(vCourtN))),0.,1.),3.);
+field+=vec3(.035,.04,.09)*fresnel;
+field*=1.-.49*seam+.13*lineAA(joint-.055,.009);
+diffuseColor.rgb=field*(.99+.015*scuff)*(.23+.77*ao);
+totalEmissiveRadiance+=phosphor*(.3+.7*ao);
+`;
 const wallPaint=`
 vec3 p=vCourtP, n=normalize(vCourtN);
 float q=abs(n.x)>.6?p.z:p.x;
-vec2 f=abs(fract(vec2(q/3.8,p.y/2.55)+.5)-.5);
-float joint=smoothstep(.005,.025,min(f.x,f.y));
-vec3 team=diffuseColor.rgb;
-vec3 paint=mix(vec3(.029,.063,.086),team,.49);
-float at=mod(p.y+1.,10.0);
-if(at>6.0 && at<6.46)paint=mix(team,vec3(.63,.55,.39),.79);
-if(at>6.59 && at<6.74)paint=vec3(.72,.24,.06);
-if(p.y>10. && p.y<20.)paint=mix(paint,vec3(.30,.27,.22),.62);
-if(p.y<1.1)paint=vec3(.037,.062,.068);
-diffuseColor.rgb=paint*(.68+.32*joint);
+vec3 ink=room(p.xz+n.xz*.92);
+vec2 tile=abs(fract(vec2(q/4.,p.y/3.)+.5)-.5)*vec2(4.,3.);
+float joint=min(tile.x,tile.y);
+vec3 paint=vec3(.021,.026,.066)+diffuseColor.rgb*.083+ink*.032;
+float foot = p.x>30. ? -5. : 0.;
+float h=p.y-foot;
+float track = min(abs(h-.53),abs(h-8.72));
+float belt = abs(h-5.5);
+float slashes = step(.6,fract((q-.45*h)*.73));
+if(h<1.2 || (h>6. && h<8.4))paint*=.44;
+if(belt<.49)paint+=ink*(.09+.16*slashes);
+if(h>10.)paint+=vec3(.026,.03,.085);
+paint*=.95+.15*sin(h*.77);
+paint*=1.-.72*lineAA(joint,.024)+.22*lineAA(joint-.09,.025);
+float light = 1.55*lineAA(track,.063)+.32*exp(-track*2.5);
+light+=.63*lineAA(belt-.55,.047)+.16*exp(-belt*1.4);
+float rib=abs(mod(q+4.,8.)-4.);
+if (rib<.25)paint*=.37;
+if (abs(n.y)>.65) { paint*=.56;light=0.; }
+else if(h>10. && h<19.)light+=exp(-rib*.7)*.18+lineAA(rib,.044)*.6;
+diffuseColor.rgb=paint;
+totalEmissiveRadiance+=ink*light;
 `;
-export function blastFinish(kind,options){
+export function blastFinish(kind,options,mask){
   const {tex,repeat,...props}=options;
-  const m=new THREE.MeshStandardMaterial({roughness:.76,metalness:.06,...props});
+  const m=new THREE.MeshStandardMaterial({roughness:kind==='floor'?.47:.71,metalness:.16,...props});
+  m.courtMask=mask;
   m.onBeforeCompile=s=>{
+    s.uniforms.courtMask={value:mask};
     s.vertexShader='varying vec3 vCourtP,vCourtN;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvCourtP=(modelMatrix*vec4(transformed,1.)).xyz;vCourtN=mat3(modelMatrix)*normal;');
-    s.fragmentShader='varying vec3 vCourtP,vCourtN;\n'+s.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\n'+(kind==='floor'?courtPaint:wallPaint));
+    s.fragmentShader='varying vec3 vCourtP,vCourtN; uniform sampler2D courtMask;\n'+zoneShader+s.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\n'+(kind==='floor'?courtPaint:wallPaint));
   };
   m.customProgramCacheKey=()=>'blast-league-'+kind;
   return m;

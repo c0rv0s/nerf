@@ -126,6 +126,7 @@ function quantizePlayer(p) {
     vel: { x: q(p.vel?.x, 100), y: q(p.vel?.y, 100), z: q(p.vel?.z, 100) },
     grounded: p.grounded,
     grinding: !!p.grinding,
+    diveTime: q(p.diveTime || 0, 10),
     yaw: q(p.yaw, 1000),
     pitch: q(p.pitch, 1000),
     up: { x: q(p.up?.x ?? 0, 1000), y: q(p.up?.y ?? 1, 1000), z: q(p.up?.z ?? 0, 1000) },
@@ -191,6 +192,7 @@ function packPlayerFull(p) {
   if (p.jetpack) out.jp = p.jetpackActive ? 2 : 1;
   if (typeof p.grounded === 'boolean') out.g = +p.grounded;
   if (p.grinding) out.rg = 1;
+  if (p.diveTime) out.bt = p.diveTime;
   if (p.grapple) out.gr = 1;
   if (p.dualBlaster) out.db = 1;
   if (p.grappleAnchor) out.ga = packVec3(p.grappleAnchor, 100);
@@ -208,6 +210,7 @@ function unpackPlayerFull(cp) {
     vel: unpackVec3(cp.v),
     grounded: cp.g == null ? undefined : cp.g === 1,
     grinding: cp.rg === 1,
+    diveTime: cp.bt || 0,
     yaw: Number(cp.y) || 0,
     pitch: Number(cp.pi) || 0,
     up: cp.u ? unpackVec3(cp.u, { x: 0, y: 1, z: 0 }) : { x: 0, y: 1, z: 0 },
@@ -250,6 +253,7 @@ function diffPlayer(base, cur) {
   setIf('v', base.vel, cur.vel, packVec3(cur.vel, 100));
   setIf('g', base.grounded, cur.grounded, cur.grounded == null ? null : +cur.grounded);
   setIf('rg', base.grinding, cur.grinding, +cur.grinding);
+  setIf('bt', base.diveTime, cur.diveTime, cur.diveTime);
   setIf('y', base.yaw, cur.yaw, cur.yaw);
   setIf('pi', base.pitch, cur.pitch, cur.pitch);
   setIf('u', base.up, cur.up, packVec3(cur.up, 1000));
@@ -300,6 +304,7 @@ function applyPlayerDiff(base, d) {
   if ('v' in d) out.vel = unpackVec3(d.v);
   if ('g' in d) out.grounded = d.g == null ? undefined : d.g === 1;
   if ('rg' in d) out.grinding = d.rg === 1;
+  if ('bt' in d) out.diveTime = d.bt;
   if ('y' in d) out.yaw = Number(d.y) || 0;
   if ('pi' in d) out.pitch = Number(d.pi) || 0;
   if ('u' in d) out.up = unpackVec3(d.u, { x: 0, y: 1, z: 0 });
@@ -353,6 +358,7 @@ export class SnapshotDeltaEncoder {
       mapId: snap.mapId,
       mode: snap.mode || 'ffa',
       worldTime: q(snap.worldTime, 1000),
+      tideSeed: snap.tideSeed,
       scores: { blue: snap.scores?.blue ?? 0, red: snap.scores?.red ?? 0 },
       jackpot: snap.jackpot?.slice(),
       players: quantizedPlayers,
@@ -390,6 +396,7 @@ export class SnapshotDeltaEncoder {
       if (normalized.drops.length) pkt.dr = normalized.drops;
       if (normalized.pickups.length) pkt.pk = normalized.pickups;
       if (normalized.jackpot) pkt.j = normalized.jackpot;
+      if (normalized.tideSeed != null) pkt.ts = normalized.tideSeed;
       if (normalized.targetCooldowns.length) pkt.tc = normalized.targetCooldowns;
       return pkt;
     }
@@ -427,6 +434,7 @@ export class SnapshotDeltaEncoder {
     if (!sameShallow(normalized.drops, base.drops)) pkt.dr = normalized.drops;
     if (!sameShallow(normalized.pickups, base.pickups)) pkt.pk = normalized.pickups;
     if (!sameShallow(normalized.jackpot, base.jackpot)) pkt.j = normalized.jackpot;
+    if (normalized.tideSeed !== base.tideSeed) pkt.ts = normalized.tideSeed;
     if (!sameShallow(normalized.targetCooldowns, base.targetCooldowns)) pkt.tc = normalized.targetCooldowns;
     return pkt;
   }
@@ -462,6 +470,7 @@ export class SnapshotDeltaDecoder {
         mapId: pkt.m,
         mode: pkt.mo || 'ffa',
         worldTime: pkt.wt || 0,
+        tideSeed: pkt.ts,
         scores: pkt.sc || { blue: 0, red: 0 },
         players,
         events: pkt.ev || [],
@@ -506,6 +515,7 @@ export class SnapshotDeltaDecoder {
       mapId: base.mapId,
       mode: pkt.mo ?? base.mode,
       worldTime: pkt.wt ?? base.worldTime,
+      tideSeed: pkt.ts ?? base.tideSeed,
       scores: pkt.sc ?? base.scores,
       players,
       events: pkt.ev || [],

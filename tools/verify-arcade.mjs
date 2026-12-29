@@ -280,8 +280,10 @@ async function checkGrapple() {
     p.pos.copy(pickups.items.find(it => it.active && it.def.kind === 'grapple').def.pos);
     pickups.update(0, [p]);
     p.pos.copy(start);
+    // Aim at the council tree from both ground and treetop spawns.
+    const crown = p.world.grappleFoliageTargets.find(t => t.center.x === 0 && t.center.z === 0);
     p.yaw = Math.atan2(start.x, start.z);
-    p.pitch = .14;
+    p.pitch = Math.atan2(crown.center.y - start.y - p.eyeHeight, Math.hypot(start.x, start.z));
     p.weapons.scatter = true;
     p.ammo.scatter = 4;
     const fire = projectiles.fire.bind(projectiles);

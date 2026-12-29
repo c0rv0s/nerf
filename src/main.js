@@ -1,3 +1,4 @@
+import { matchPulse } from './match-pulse.js';
 import { playerShot } from './shot-origin.js';
 import { ride } from './horse-visual.js';
 import { podium } from './toy-parts.js';
@@ -18,7 +19,7 @@ import {
   sharedTexturesReady,
 } from './maps.js';
 import {
-  buildCollisionIndex, buildWaypointGraph, pick, rand, inRampFootprint, rampSurfaceY, pointInZoneXZ, spawnRisk,
+  buildCollisionIndex, buildWaypointGraph, prismUp, pick, rand, inRampFootprint, rampSurfaceY, pointInZoneXZ, spawnRisk,
   cylinderShellSurfaceY, ellipsoidSurfaceY, pointHitsWorld,
   sphereHitsCylinderShell, sphereHitsEllipsoid, sphereHitsTriangleMesh, triangleMeshSurfaceY,
 } from './engine.js';
@@ -759,6 +760,7 @@ function syncRenderQuality() {
   // draw pass while leaving High completely intact. Low already disables it.
   renderer.shadowMap.enabled = presetShadows &&
     !(tier === 'standard' && G?.world?.mediumShadows === false);
+  glow.contacts(tier === 'high' && !performanceProfile.safari);
   const samples = tier === 'high' ? performanceProfile.msaaSamples : 0;
   if (glow.sceneTarget.samples !== samples) {
     glow.sceneTarget.samples = samples;
@@ -1804,6 +1806,8 @@ async function startMatchProgressively(mapDef, mode, loadingToken, network = nul
   // has a large collision set, so doing this search at 0:00 caused avoidable
   // main-thread work on the final gameplay frame.
   G.podiumAnchor = resolvePodiumAnchor(world);
+  G.pulse = matchPulse(G,()=>sfx('cheer'));
+  G.pulse.update();
   syncRenderQuality();
   updateGraphicsUI();
   if (!await stage(82, 'Combatants and pickups ready')) return false;
@@ -1817,7 +1821,7 @@ async function startMatchProgressively(mapDef, mode, loadingToken, network = nul
   G.spawnBatchUsed = null;
   G.spawnBatchUsedFaces = null;
 
-  if (world.grappleEnabled) hud.message('FIND A TREETOP GRAPPLE — SHIFT / RIGHT CLICK ONCE EQUIPPED', '#a8ff70');
+  if (world.grappleEnabled && player.pos.y<28) hud.message('GRAPPLES IN THE TREEHOUSES', '#a8ff70');
   else if (world.mounted) hud.message('HORSEBACK — HOLD SHIFT TO GALLOP (15 SEC STAMINA)', '#f2c274');
 
   player.update(0, () => {});      // camera on the spawn point before the first tick
@@ -1909,6 +1913,7 @@ function activateMatchHost(resumeSnapshot) {
 
 function syncMultiplayerWorldTime(snap, snapshotAge = 0, hostHandoff = false) {
   if (!G?.world || !Number.isFinite(snap?.worldTime)) return;
+  if (G.world.tide && Number.isFinite(snap.tideSeed)) G.world.tide.seed=snap.tideSeed>>>0;
   const target = Math.max(0, snap.worldTime + Math.max(0, snapshotAge));
   if (hostHandoff) {
     G.world._t = target;
@@ -2607,6 +2612,7 @@ function applyMultiplayerEvents(events) {
                           { name: 'The Void', color: '#8899aa' });
       const victim = G.characters.find(c => c.id === ev.victimId) ||
         (ev.victimId === multiplayer.slotId ? G.player : { name: 'Player', color: '#ccc' });
+      G.pulse?.kill(killer,victim);
       if (ev.killerId === 'gator' || ev.killerId === 'shark') hud.chompFeed(victim);
       else hud.killfeed(killer, victim);
       if (ev.victimId === multiplayer.slotId && !G.player.alive) {
@@ -2670,6 +2676,11 @@ function applyMultiplayerLoadout(state) {
 function applyMultiplayerCombatState(ch, state) {
   if (!ch || !state) return;
   ch.shield = Math.max(0, Number(state.shield) || 0);
+  if (G.world.diveFog) {
+    ch._drownT = Math.max(0, Number(state.diveTime) || 0);
+    ch._drowning = ch._drownT > DROWNING_GRACE_SECONDS;
+    ch._drownDamageT = ch._drowning ? ch._drownT % 1 : 0;
+  }
   const kind = state.powerup?.kind === 'gold' || state.powerup?.kind === 'silver'
     ? state.powerup.kind
     : null;
@@ -2991,6 +3002,11 @@ function updateMultiplayerTracers(dt) {
           applyProjectileBounce(tr, tr.previous, mpTracerStep, mpTracerProbe, G.world);
           if (tr.vel.lengthSq() > 36) sfx('ricochet', tr.pos);
         }
+      } else if (!tr.weapon.splash && !tr.weapon.lightning && !tr.weapon.disc &&
+          !tr.weapon.bounce && pointHitsWorld(tr.pos, tr.projectileSize*.6, G.world)) {
+        G.world.stickDart?.(tr.previous,tr.pos,tr.vel);
+        tr.impact = detonated = true;
+        break;
       }
     }
     const done = traversalFailed || detonated || tr.t >= tr.life;
@@ -3039,22 +3055,7 @@ function sphereOverlapsBox(pos, radius, box) {
 }
 
 function nearestEscherSpawnUp(pos) {
-  let best = null, bd = Infinity;
-  for (const c of G.world.colliders) {
-    if (c.type !== 'box') continue;
-    const cx = Math.max(c.min.x, Math.min(c.max.x, pos.x));
-    const cy = Math.max(c.min.y, Math.min(c.max.y, pos.y));
-    const cz = Math.max(c.min.z, Math.min(c.max.z, pos.z));
-    const dx = pos.x - cx, dy = pos.y - cy, dz = pos.z - cz;
-    const d2 = dx * dx + dy * dy + dz * dz;
-    if (d2 <= 1e-6 || d2 > 1.1 * 1.1 || d2 >= bd) continue;
-    const ax = Math.abs(dx), ay = Math.abs(dy), az = Math.abs(dz);
-    if (ax >= ay && ax >= az) best = new THREE.Vector3(Math.sign(dx), 0, 0);
-    else if (ay >= az) best = new THREE.Vector3(0, Math.sign(dy), 0);
-    else best = new THREE.Vector3(0, 0, Math.sign(dz));
-    bd = d2;
-  }
-  return best;
+  return prismUp(G.world,pos,null,1.1);
 }
 
 function spawnSurfaceKey(pos) {
@@ -3068,6 +3069,8 @@ function spawnSurfaceKey(pos) {
 
 function spawnHasSupport(pos, ch) {
   if (G.world.escher) return !!nearestEscherSpawnUp(pos);
+  if (G.world.waterZones?.some(z => z.underwaterArena && pos.y > z.bottomY &&
+      pos.y + ch.height < z.surfaceY && pointInZoneXZ(z, pos.x, pos.z))) return true;
   const footSlack = 0.45;
   const sideSlack = ch.radius * 0.45;
   for (const c of G.world.colliders) {
@@ -4325,6 +4328,7 @@ function applyDamage(target, dmg, attacker, ctx = {}) {
     else setRemoteGrappleState(target, null);
     target.deaths++;
     attacker.kills++;
+    G.pulse?.kill(attacker,target);
     recordKillAwards(attacker, target, ctx);
     dropPoints(target); // the points fall with the victim — go collect them
     for (const c of G.characters) {
@@ -5443,6 +5447,7 @@ function renderFrame(dt = 0) {
   G.poseDt = dt;
   if (!G.paused) updateBlasterSkins(performance.now() * .001);
   G.updateSkaters?.(G.characters, dt);
+  if (!G.over) G.pulse?.update();
   const view = vr.active ? vr.camera : camera;
   G.updateLights?.(view);
   if (G.world.updateMeadow) G.world.updateMeadow(view.getWorldPosition(ear), presentationTier());
@@ -5680,6 +5685,7 @@ function spawnMeteorPickup(pos) {
 
 function impactMeteor(meteor) {
   const pos = meteor.target;
+  G.world.onMeteorImpact?.(pos);
   // Sky events need an unmistakable arena-wide impact cue; normal weapon
   // explosions remain positional, but this uses the Whomper boom at full mix.
   sfx('whomp');
@@ -6220,6 +6226,7 @@ function retireComet(comet) {
 }
 
 function playCometImpact(pos) {
+  G.world.onCometImpact?.(pos);
   sfx('whomp');
   G.fxPool.spawnPuff(pos, 0x9fdcff, Math.max(3.2, EVENT_BLAST_RADIUS * 0.75));
 }
@@ -6669,6 +6676,7 @@ function step(dt) {
       );
       if (sunHit) hud.message('INCINERATED', sunHit.color || '#ff8a24');
     } else ch.die();
+    G.pulse?.kill(source,ch);
     hud.killfeed(source, ch);
     if (G.multiplayerHost) {
       queueMultiplayerEvent({
@@ -6741,6 +6749,7 @@ function serializeCharacter(ch, i) {
     up: ch.up ? { x: ch.up.x, y: ch.up.y, z: ch.up.z } : { x: 0, y: 1, z: 0 },
     hp: ch.hp ?? 100,
     shield: ch.shield ?? 0,
+    diveTime: G.world.diveFog ? Math.floor((ch._drownT || 0) * 10) / 10 : undefined,
     alive: ch.alive !== false,
     score: ch.score || 0,
     kills: ch.kills || 0,
@@ -6788,6 +6797,7 @@ function sendHostSnapshot(dt) {
     shotProtocol: 1,
     players,
     worldTime: G.world?._t || 0,
+    tideSeed: G.world.tide?.seed,
     scores: G.scores,
     events,
     drops: serializeDrops(),
@@ -6905,7 +6915,7 @@ window.__bench = (frames = 60) => {
   for (let i = 0; i < frames; i++) renderFrame();
   return { msPerFrame: +((performance.now() - t0) / frames).toFixed(2),
     drawCalls: calls, triangles: tris, bloom: !usesLightRenderPath(), safari: performanceProfile.safari,
-    shadows: renderer.shadowMap.enabled, pixelRatio: renderer.getPixelRatio(),
+    contacts: !!glow.sceneTarget.depthTexture, shadows: renderer.shadowMap.enabled, pixelRatio: renderer.getPixelRatio(),
     adaptiveRenderScale: resolutionScale,
     postprocessing: !usesLightRenderPath(),
     lightRenderPath: usesLightRenderPath() };

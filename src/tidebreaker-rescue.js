@@ -111,11 +111,14 @@ export function rescueLandingMat(){
   padSkin=new THREE.MeshStandardMaterial({map:t,roughness:.55,metalness:.18});return padSkin;
 }
 
-export function rescueDeck(material){
+export function rescueDeck(material,directionLights){
   material.roughness=.49;material.metalness=.22;
   material.onBeforeCompile=s=>{
-    s.vertexShader='varying vec3 vWetDeck;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvWetDeck=(modelMatrix*vec4(transformed,1.)).xyz;');
-    s.fragmentShader='varying vec3 vWetDeck;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+    s.uniforms.breaker=directionLights;
+    const deck='varying vec3 vWetDeck; varying float deckUp;\n';
+    s.vertexShader=deck+s.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nvWetDeck=(modelMatrix*vec4(transformed,1.)).xyz;deckUp=(mat3(modelMatrix)*normal).y;');
+    s.fragmentShader=deck+'uniform vec4 breaker;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
       vec2 p=vWetDeck.xz;
       vec3 viewRay=reflect(normalize(vWetDeck-cameraPosition),vec3(0,1,0));
       vec2 r=viewRay.xz/max(.09,viewRay.y);
@@ -125,6 +128,14 @@ export function rescueDeck(material){
       vec2 a=(p+r*max(1.,11.7-vWetDeck.y)-vec2(43.,0.))/vec2(3.3,8.);
       vec2 b=(p+r*max(1.,24.-vWetDeck.y)-vec2(6.,5.))/vec2(16.,2.2);
       vec3 sheen=pools*(.26+.74*ripple)*(vec3(.40,.21,.059)/(1.+dot(a,a))+vec3(.28,.19,.064)/(1.+dot(b,b))+vec3(.026,.049,.065));
+      if(breaker.w>0. && deckUp>.85){
+        float along=dot(p,breaker.xy);
+        float across=abs(mod(dot(p,vec2(-breaker.y,breaker.x))+5.,10.)-5.);
+        float arrow=mod(along+across*.72,4.6);
+        float beam=smoothstep(.0,.065,arrow)*(1.-smoothstep(.26,.36,arrow))*(1.-smoothstep(.9,1.,across));
+        float flash=.5+.5*cos(along*.62-breaker.z*6.);
+        sheen+=vec3(1.,.10,.011)*beam*breaker.w*(.39+flash*2.8);
+      }
       if(vWetDeck.y>7.8 && abs(p.y)>30.0 && abs(p.y)<39.1){
         float side=abs(p.y);
         float edge=min(abs(side-31.30),abs(side-37.75));

@@ -140,16 +140,20 @@ to secret maps.
 | Arena | Routes and hazards |
 | --- | --- |
 | Pinball Panic | Spring pads, raised banks and a rotating jackpot |
-| The Orrery | Observatory galleries and a turning celestial deck |
-| Blast Complex | Crate maze, mezzanine, tower and basement |
-| Fortress Falls | Canal jets, bridge towers and paths along the gorge |
-| Red Rock Range | Mounted combat through town and across the mesas |
+| The Orrery | Observatory galleries and a rotating bridge with a six-light countdown |
+| Blast Complex | Six training rooms, a subway, five lifts, eight grind rails and eleven jump pads |
+| Fortress Falls | Canal jets, bridge towers and grind rails through two watermills |
+| Red Rock Range | Mounted combat through town and across the mesas. Ride through a lit horseshoe to refill your gallop. |
 | Asteroid Belt | Long jumps in low gravity above a fatal void |
-| Canopy | Suspension bridges and treehouses above the river |
-| Mycelium Grove | Bouncing mushroom caps and a waterfall cave |
-| Neon Heights | Rooftop lifts, a subway and an open-sided monorail. Fire or jump out between stops. |
+| Canopy | Grapple between four treetop lodges or follow the colored trails across the river |
+| Mycelium Grove | Bouncing mushroom caps, upper branches and a waterfall cave |
+| Neon Heights | Rooftop rails, a subway and an open-sided monorail. Fire or jump out between stops. |
 | The Labyrinth | Rune passages, a crypt lift and hidden shortcuts |
-| Tidebreaker | Flooding decks and a warning siren before the wave |
+| Tidebreaker | Deck arrows and a siren warn of the next wave |
+
+In Blast Complex, jump onto the rail at Pulse Range to ride through the
+Furnace. The two hoops pay 200 points each and recharge in 20 seconds.
+Each breakable target pays 100 points and resets in 30 seconds.
 
 Explore the atrium to discover five secret maps. Each unlock is saved locally.
 
@@ -194,13 +198,19 @@ Additional arenas cache textures as you visit them.
 node tools/verify-arcade.mjs
 node tools/verify-audio.mjs
 node tools/verify-arenas.mjs
+node tools/verify-circuit.mjs
 node tools/verify-offline.mjs
 node tools/verify-multiplayer.mjs
 NERF_TEST_DELAY_MS=70 node tools/verify-multiplayer.mjs
 NERF_TEST_ARENA=canopy node tools/verify-multiplayer.mjs
 NERF_TEST_ARENA=olympus node tools/verify-multiplayer.mjs
 node tools/measure-play.mjs pinball fortress
+NERF_SEEDS=227,941,3761 NERF_CAPTURE_DIR=/tmp/arena-runs node tools/arena-traffic.mjs arena reef
 ```
+
+The traffic check samples bots every half second for two minutes. Set
+`NERF_TEST_MODE=tdm` for teams. Compare two captures with matching seeds
+using `node tools/traffic-summary.mjs /tmp/before /tmp/after`.
 
 `__game()` returns match state. `__step(seconds)` advances the simulation.
 `__perf()` reports rendering metrics. `__audio()` and `__mp()` expose mixer

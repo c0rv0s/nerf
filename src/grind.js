@@ -45,6 +45,20 @@ export function sampleGrind(rail, distance, pos, dir) {
   return d;
 }
 
+// Bind both boarding points to the path graph, keeping the rail's feet above the landing.
+export function connectRail(world, points, start, end) {
+  const rail=addGrindRail(world,points,{width:.85});
+  const nodes=[start,end].map(coords=>{
+    const pos=new Vector3().fromArray(coords);
+    const existing=world.waypoints.findIndex(n=>n.pos.equals(pos));
+    if(existing!==-1)return existing;
+    return world.waypoints.push({pos,links:[]})-1;
+  });
+  (world.skateLinks ||= []).push({rail,nodes});
+  world.manualLinks.push([...start,...end]);
+  return rail;
+}
+
 function release(ch, delay) {
   ch.grind = null;
   ch.grindLock = delay;
@@ -135,6 +149,17 @@ export function catchGrind(ch, world, previousY) {
 export function moveGrind(ch, world, dt) {
   ch.grindLock = Math.max(0,(ch.grindLock || 0)-dt);
   ch.trainBump = Math.max(0,(ch.trainBump || 0)-dt);
+  if (world.induction && ch.grounded && !ch.grind && !ch.grindLock && !ch.dash?.active &&
+      !ch.grappleAttached && !ch.jetpack?.active && !(ch.paralyzeT>0)) {
+    const rail=world.induction;
+    const start=rail.segments[0].a, end=rail.segments.at(-1).b;
+    const sign=ch.pos.distanceToSquared(start)<1.25 ? 1 : ch.pos.distanceToSquared(end)<1.25 ? -1 : 0;
+    if(!sign) ch.inductionArrival=false;
+    if(sign && !ch.inductionArrival){
+      ch.grind={rail,distance:sign===1?0:rail.length,sign,speed:18,age:0};
+      ch.jumpBuffer=0;
+    }
+  }
   const ride = ch.grind;
   if (!ride) return null;
   if (ch.grappleAttached || ch.jetpack?.active || ch.dash?.active || ch.paralyzeT>0) {
@@ -147,7 +172,8 @@ export function moveGrind(ch, world, dt) {
   sampleGrind(rail,ride.distance,ch.pos,tangent);
   const grade = tangent.y*sign;
   const flat = Math.max(17.5,world.playerSpeed*1.55) * (ch.speedMult>1 ? 1.35 : 1);
-  const target = clamp(flat-grade*(grade>0 ? 9 : 17),13,32);
+  const motor = rail===world.induction;
+  const target = motor ? 25 : clamp(flat-grade*(grade>0 ? 9 : 17),13,32);
   const speed = damp(ride.speed,target,3.8,dt);
   const next = ride.distance+sign*dt*(ride.speed+speed)*.5;
   ride.speed = speed;
@@ -155,8 +181,9 @@ export function moveGrind(ch, world, dt) {
   ch.vel.multiplyScalar(sign*speed);
   if (trainImpact(ch,world)) return false;
   if (!rail.loop && (next<=0 || next>=rail.length)) {
-    release(ch,.28);
-    ch.vel.y = Math.max(2,ch.vel.y);
+    release(ch,motor ? 1.4 : .28);
+    if (motor) { ch.inductionArrival=true; ch.vel.setLength(6).setY(0); }
+    else ch.vel.y = Math.max(2,ch.vel.y);
     return false;
   }
   return true;

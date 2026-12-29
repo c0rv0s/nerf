@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { Player } from "../src/player.js";
+import { Dash } from "../src/dash.js";
 import { pointHitsWorld, moveCharacter } from "../src/engine.js";
 import { orreryPose } from "../src/orrery-motion.js";
 const V = (...p) => new THREE.Vector3(...p);
@@ -79,6 +80,7 @@ function actor(world) {
     grounded: true,
     keys: {},
     moveInput: { forward: 0, strafe: 0 },
+    dash: new Dash(),
     yaw: 0,
     pitch: 0,
     paralyzeT: 0,

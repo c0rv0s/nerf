@@ -5,13 +5,37 @@ import { Vector3 } from 'three';
 import {
   chooseCombatIntent,
   combatTargetScore,
-  leadTarget, pickupUtility,
+  leadTarget, pickupUtility, skirtGap, teammateInCombat,
 } from '../src/bot-strategy.js';
 import { weaponShotCooldown } from '../src/weapon-cadence.js';
 
 const bot = (extra = {}) => ({
   hp: 100, shield: 0, score: 1000, weapons: { blaster: true, pulsar: true },
   ammo: { blaster: Infinity, pulsar: 0 }, speedMult: 1, ...extra,
+});
+
+test('a runner at the inner lip follows the ring instead of steering into the hole', () => {
+  const pos={x:44,z:0}, velocity={x:-4,z:3};
+  const steer=skirtGap(pos,velocity,41,0,(x,z)=>Math.hypot(x,z)>=43);
+  assert.ok(steer.x>0 && steer.z>0);
+  assert.deepEqual(skirtGap(pos,velocity,41,0,(x,z)=>Math.abs(z)<1 && x>43),{x:1,z:0});
+  assert.deepEqual(skirtGap(pos,velocity,41,0,()=>false),{x:0,z:0});
+});
+
+test('only one teammate investigates a sighting, using the reported position', () => {
+  const runner = { alive:true, team:'blue', pos:new Vector3() };
+  const rival = { alive:true, team:'red', pos:new Vector3(1,0,0) };
+  const report = { ...runner, target:rival, _lastSeenTargetPos:new Vector3(54,0,0) };
+  const remote = { ...report, _lastSeenTargetPos:new Vector3(88,0,0) };
+  const group = [runner, rival, report];
+  assert.equal(teammateInCombat(runner, group), report);
+  assert.equal(teammateInCombat(runner, [runner, rival, remote]), null);
+  assert.equal(teammateInCombat({...runner,team:'ffa-1'}, group), null);
+  group.push({ ...runner, _strategyGoal:rival });
+  assert.equal(teammateInCombat(runner, group), null);
+  group.pop();
+  rival.alive = false;
+  assert.equal(teammateInCombat(runner, group), null);
 });
 
 test('bots prefer a nearby leader over an equally healthy low scorer', () => {
@@ -65,4 +89,23 @@ test('bots aim beams directly and lob heavy rounds above moving targets', () => 
   assert.deepEqual(target.toArray(), [0,1,38]);
   leadTarget(target,origin,velocity,{ speed:38, gravity:true },25);
   assert.deepEqual(target.toArray(), [4,11,38]);
+});
+
+test('crowding splits long pickup races without driving bots away from a close fight', () => {
+  const item = {kind:'silver'};
+  const pressure = { ahead:1, crowd:2 };
+  assert.ok(pickupUtility(bot(),item,24,{ahead:1,crowd:1}) > pickupUtility(bot(),{kind:'weapon'},31));
+  assert.ok(pickupUtility(bot(),item,24,pressure) < pickupUtility(bot(),{kind:'weapon'},31));
+  assert.equal(pickupUtility(bot(),item,5,pressure),pickupUtility(bot(),item,5));
+  const hurt = bot({hp:22});
+  assert.ok(pickupUtility(hurt,{kind:'health'},25,pressure) > pickupUtility(hurt,item,25));
+});
+
+test('a quiet bot seeks a duel without joining a pileup or delaying healing', () => {
+  const score = (self, kind, rivals, quiet) =>
+    pickupUtility(self, {kind}, 29, {ahead:1, crowd:rivals, rivals, quiet});
+  assert.ok(score(bot(), 'shield', 1, true) > score(bot(), 'shield', 1, false));
+  assert.equal(score(bot(), 'shield', 2, true), score(bot(), 'shield', 2, false));
+  const hurt = bot({hp:33});
+  assert.equal(score(hurt, 'health', 1, true), score(hurt, 'health', 1, false));
 });

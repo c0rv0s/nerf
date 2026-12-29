@@ -79,12 +79,39 @@ function masonry(world) {
   return { panel: paint(basalt(true)), rock: paint(basalt(false)) };
 }
 
+function guardianRelief(map,charge) {
+  const m=new THREE.MeshBasicMaterial({map,color:new THREE.Color(1.32,1.32,1.32)});
+  m.onBeforeCompile=s=>{
+    s.uniforms.charge=charge;
+    const varying='varying vec3 panelPos;varying vec3 across;\n';
+    s.vertexShader=varying+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+      panelPos=(modelMatrix*vec4(transformed,1.)).xyz;
+      across=vec3(normal.z,0.,-normal.x);`);
+    s.fragmentShader=varying+'uniform float charge;\n'+s.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+      vec3 ray=cameraPosition-panelPos;
+      float look=dot(normalize(ray),across)*.018;
+      float nearWall=1.-smoothstep(8.,23.,length(ray));
+      vec2 pt=vMapUv-.5;
+      float eyes=1.-smoothstep(.031,.047,length(vec2(abs(pt.x)-.077,pt.y-.013)));
+      float slit=1.-smoothstep(.002,.006,abs(abs(pt.x-look)-.077));
+      float turquoise=smoothstep(.18,.76,diffuseColor.g-diffuseColor.r*.7);
+      float gem=1.-smoothstep(.097,.192,length(vec2(pt.x*2.,pt.y-.117)));
+      diffuseColor.rgb+=charge*(vec3(1.,.12,.66)*gem+turquoise*vec3(.14,2.,1.75));
+      diffuseColor.rgb+=nearWall*eyes*turquoise*vec3(.08,1.8,2.);
+      diffuseColor.rgb*=1.-.97*eyes*slit*turquoise*nearWall;`);
+  };
+  m.customProgramCacheKey=()=>'guardian-relief';
+  return m;
+}
+
 export function lightLabyrinth(scene, world, guardian) {
   const batch = new EnvironmentBatch(scene);
   const paint = (color, gain = 1) => new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(gain) });
   const brass = paint(0xe9a45e), gold = paint(0xffdf89), glow = paint(0x4aeaeb, 2.8);
   const rune = paint(0xaa5eff, 2.1), ink = paint(0x25143f), lava = paint(0xff6c32, 2.1);
-  const relief = guardian ? new THREE.MeshBasicMaterial({ map: guardian, color: new THREE.Color(1.32, 1.32, 1.32) }) : null;
+  const charge={value:0};
+  const relief=guardian ? guardianRelief(guardian,charge) : null;
+  world.wakeGuardians=()=>{charge.value=1;};
   scene.add(new THREE.HemisphereLight(0xc6b7ff, 0x965199, 1.28));
   scene.fog = new THREE.Fog(0x362060, 29, 119);
 
@@ -158,7 +185,21 @@ export function lightLabyrinth(scene, world, guardian) {
     batch.beam(V(u * 5, 11.6, v * 5), V(u * 9.05, 11.6, v * 9.05), .045, brass);
     batch.add(new THREE.OctahedronGeometry(.38).scale(.8, 2.55, .8).translate(8.15 * u, 11, 8.15 * v), glow);
   }
-  world.anim.push((dt, t) => glow.color.setHex(0x4aeaeb).multiplyScalar(2.2 + Math.cos(t * 2) * .5));
+  // Nested angular rays repeat above every entrance, keeping the maze symmetric.
+  for(let i=0;i<16;i++){
+    const a=i*Math.PI/8;
+    const polar=(r,offset=0)=>V(Math.cos(a+offset)*r,11.88,Math.sin(a+offset)*r);
+    for(const s of [-1,1]) {
+      batch.beam(polar(10.05),polar(11.7,s*.135),.072,brass);
+      batch.beam(polar(11.7,s*.135),polar(13.17),.072,brass);
+      batch.beam(polar(10.75),polar(12.2,s*.055),.052,rune);
+    }
+  }
+  world.anim.push((dt,t)=>{
+    charge.value=Math.max(0,charge.value-dt*.61);
+    glow.color.setHex(0x4aeaeb).multiplyScalar(2.2+Math.cos(t*2)*.5+2*charge.value);
+    rune.color.setHex(0xaa5eff).multiplyScalar(2.1+charge.value*2.5);
+  });
   batch.flush('Guardian friezes');
   return masonry(world);
 }

@@ -37,7 +37,9 @@ try {
         samples[event.type].push(performance.now() - event.timeStamp);
         if (!player.alive || world.escher) return;
         aimChecks++;
-        if (Math.abs(player.yaw - player.camera.rotation.y) > .00001) misaligned++;
+        // Three wraps Euler angles after rotating the camera for recoil.
+        const delta = player.yaw - player.camera.rotation.y;
+        if (Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) > .00001) misaligned++;
       }
       for (const type in samples) document.addEventListener(type, measure);
       window.finishMeasurement = () => {

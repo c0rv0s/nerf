@@ -4,14 +4,14 @@ import { rangeHorse } from './red-rock-art.js';
 // First-person player: pointer-lock look, WASD movement, firing, weapon switching,
 // and a simple viewmodel blaster with recoil.
 import * as THREE from 'three';
-import { moveCharacter, moveCharacterUp, cardinal, clamp, pointInZoneXZ, spawnHeading } from './engine.js';
+import { moveCharacter, moveCharacterUp, cardinal, prismUp, clamp, pointInZoneXZ, spawnHeading } from './engine.js';
 import { WEAPONS, WEAPON_FEEL, WEAPON_ORDER, buildBlaster, buildGrappleLauncher, applyBlasterSkin, updateWeaponWarmupVisual, nextLoadedWeaponAfter } from './weapons.js';
 import { sfx, startWhomperWarmup, stepSound } from './audio.js';
 import { stepJetpack } from './jetpack.js';
 import { skateRate } from './skating.js';
 import { jumpFromRail } from './grind.js';
 import {
-  clearDrowningState, waterSpeedMultiplier, waterVerticalInput,
+  clearDrowningState, liftCurrent, waterSpeedMultiplier, waterVerticalInput,
 } from './water-movement.js';
 import {
   GRAPPLE_MIN_LENGTH, applyGrapplePull, createGrappleVisual, findGrappleAnchor, updateGrappleVisual,
@@ -190,6 +190,7 @@ export class Player {
 
   spawn(pos) {
     this.grind = null;
+    this.inductionArrival = false;
     this.grindLock = this.trainBump = 0;
     this._canalLaunch = false;
     this.dash.reset();
@@ -242,7 +243,7 @@ export class Player {
     clearDrowningState(this);
     if (this.world.escher) {
       // spawn oriented to whatever surface you land on (floor, wall or ceiling)
-      const nf = this._nearestSurfaceUpAt(this.pos);
+      const nf = prismUp(this.world,this.pos);
       if (nf) this.up.copy(nf);
       // a heading perpendicular to up (aim into the room)
       const ref = Math.abs(this.up.y) > 0.7 ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(0, 1, 0);
@@ -251,6 +252,13 @@ export class Player {
       this.frameUp.copy(this.up);
       this.frameFwd.copy(f);
       this.pitch = 0;
+    }
+    // Respawns happen after movement. Leave the spectator camera this frame.
+    if (!this.vrActive) {
+      const scale = this.world.characterVisualScale?.(this) || 1;
+      this.camera.up.copy(this.up);
+      this.camera.position.copy(this.pos).addScaledVector(this.up, this.eyeHeight * scale);
+      this._faceAim();
     }
   }
 
@@ -860,7 +868,7 @@ export class Player {
         if (
           pointInZoneXZ(z, px, pz) &&
           midY >= (z.bottomY ?? z.surfaceY - 4) - 0.4 &&
-          py < z.surfaceY + 0.35
+          py < z.surfaceY + (z.surfaceMargin ?? .35)
         ) { water = z; break; }
       }
     }
@@ -923,7 +931,12 @@ export class Player {
       : this.world.jumpVel * 0.78;
     else if (verticalInput === 'down') targetVy = -5.6;
     else if (this._forwardInput() < -0.25) targetVy = -2.4;
-    this.vel.y = THREE.MathUtils.damp(this.vel.y, targetVy + this.world.gravity * dt, 8, dt);
+    if (zone.underwaterArena) {
+      if (verticalInput === 'down') targetVy = -7.5;
+      else if (verticalInput === 'neutral' && targetVy > 0) targetVy = .15;
+      targetVy = liftCurrent(zone, this.pos, targetVy);
+    }
+    this.vel.y = THREE.MathUtils.damp(this.vel.y, targetVy, 8, dt) + this.world.gravity * dt;
     const waterDrag = Math.exp(-2.8 * dt);
     this.vel.x *= waterDrag;
     this.vel.z *= waterDrag;
@@ -961,25 +974,7 @@ export class Player {
   // player — the direction that is "up" while standing on it.
   _nearestSurfaceUp() {
     const mid = this.pos.clone().addScaledVector(this.up, this.height * 0.5);
-    return this._nearestSurfaceUpAt(mid);
-  }
-
-  _nearestSurfaceUpAt(point) {
-    let best = null, bd = Infinity;
-    for (const c of this.world.colliders) {
-      if (c.type !== 'box') continue;
-      const cx = clamp(point.x, c.min.x, c.max.x), cy = clamp(point.y, c.min.y, c.max.y), cz = clamp(point.z, c.min.z, c.max.z);
-      const dx = point.x - cx, dy = point.y - cy, dz = point.z - cz;
-      let d2 = dx * dx + dy * dy + dz * dz;
-      if (d2 <= 1e-4) continue;
-      // Hysteresis: the surface you're already aligned to is "cheaper", so you
-      // don't flip-flop between two near-equidistant surfaces (e.g. hugging a
-      // wall next to a column). Only switch when another is clearly nearer.
-      const n = cardinal(new THREE.Vector3(dx, dy, dz));
-      if (n.dot(this.up) > 0.9) d2 -= 9;   // ~3-unit bias toward the current face
-      if (d2 < bd) { bd = d2; best = n; }
-    }
-    return best;
+    return prismUp(this.world,mid,this.up);
   }
 
   _solidAt(p) {

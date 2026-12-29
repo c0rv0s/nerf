@@ -51,12 +51,15 @@ export function rangeSky(scene) {
   desert.finish('Copper Wash');
 }
 
-export function rangeSurface(kind,color) {
+export function rangeSurface(kind,color,tracks) {
   const mat=new THREE.MeshStandardMaterial({color,roughness:.98,vertexColors:kind==='cliff'});
+  mat.trailMap=tracks;
   mat.customProgramCacheKey=()=> 'red-rock-'+kind;
   mat.onBeforeCompile=s=>{
+    if(tracks)s.uniforms.trailMap={value:tracks};
     s.vertexShader='varying vec3 land;\n'+s.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\nland=(modelMatrix*vec4(transformed,1.)).xyz;');
     s.fragmentShader=`varying vec3 land;
+      uniform sampler2D trailMap;
       float rh(vec2 a){vec3 p=fract(a.xyx*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
       float rn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(rh(i),rh(i+vec2(1,0)),f.x),mix(rh(i+vec2(0,1)),rh(i+1.),f.x),f.y);}
     `+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
@@ -76,6 +79,21 @@ export function rangeSurface(kind,color) {
        float ledge=smoothstep(.02,.13,bedding)*(1.-smoothstep(.21,.33,bedding));
        diffuseColor.rgb*=.86+.22*rn(q*3.)+.15*rn(q*.63);
        diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.32,1.47,1.58),ledge*.62);`}
+      ${tracks ? `
+        vec2 coord=p/vec2(512.,400.)+.5;
+        vec3 mask=texture2D(trailMap,coord+(fine+.3*broad-.18)*.0014).rgb;
+        float road=mask.r*mix(.58,1.,broad);
+        float rut=mask.g;
+        ${kind==='cliff' ? `
+        float top=smoothstep(.7,.9,abs(dot(normalize(vNormal),mat3(viewMatrix)*vec3(0.,1.,0.))));
+        float strata=land.y+1.16*rn(q*.065)+rn(q*.18)*.44;
+        diffuseColor.rgb*=.98+.32*sin(strata*.64)+.081*sin(strata*4.6);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.57,.219,.073)*(.86+.18*broad+.24*fine),top*.61);
+        road*=top;rut*=top;` : `
+        diffuseColor.rgb*=1.-mask.b*.56;`}
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.38,.142,.052)+.071*fine,road*.74);
+        diffuseColor.rgb*=1.-rut*.41;
+      ` : ''}
     `);
   };
   return mat;

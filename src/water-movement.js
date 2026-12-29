@@ -1,5 +1,24 @@
 export const DROWNING_GRACE_SECONDS = 30;
 
+// Currents only boost ascent. Swimmers can cross or dive through them.
+export function inCurrent(zone, pos) {
+  if (!zone?.vents || pos.y > zone.surfaceY - 5) return false;
+  for (const vent of zone.vents) {
+    if (pos.y >= vent.y && (pos.x-vent.x)**2 + (pos.z-vent.z)**2 < vent.radius**2) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function liftCurrent(zone, pos, speed) {
+  return speed >= 2 && inCurrent(zone, pos) ? speed + 12 : speed;
+}
+
+export function needsAir(submerged, depth, riseSpeed) {
+  return submerged + depth / riseSpeed + 1.5 >= DROWNING_GRACE_SECONDS;
+}
+
 export function waterSpeedMultiplier(character, water, eyeHeight = character.eyeHeight ?? 1.55) {
   if (!water) return 1;
 

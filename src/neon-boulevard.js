@@ -186,7 +186,21 @@ if(abs(n.y)<.5){
     diffuseColor.rgb=vec3(.068,.021,.071)+vec3(.018,.011,.024)*cityNoise(wall*.24);
     cityLight*=.07;
   }
-} else { diffuseColor.rgb=vec3(.054,.058,.091)+.14*diffuseColor.rgb; }`;
+} else {
+  vec2 tile=p.xz/2.4, st=abs(fract(tile)-.5);
+  float aa=max(fwidth(tile.x),fwidth(tile.y));
+  float joint=(1.-smoothstep(.006,.012+aa,.5-max(st.x,st.y)))*(1.-smoothstep(.02,.12,aa));
+  float puddle=cityNoise(p.xz*.43)*.74+.26*cityNoise(p.xz*vec2(.95,3.));
+  float wet=smoothstep(.48,.78,puddle);
+  float grain=cityHash(floor(tile));
+  vec2 ray=reflect(normalize(vCityPos-cameraPosition),vec3(0,1,0)).xz;
+  vec2 d=p.xz+2.2*ray+vec2(.43,.07)*(puddle-.5);
+  float edge=abs(max(abs(d.x-32.),abs(d.y+35.))-12.35);
+  float lamp=abs(max(abs(d.x+58.),abs(d.y-33.))-10.31);
+  diffuseColor.rgb=(vec3(.042,.047,.073)+.078*diffuseColor.rgb)*(.61+.27*puddle+.18*grain)*(1.-.47*joint);
+  cityLight=wet*(vec3(.012,.024,.056)+vec3(.02,.43,.54)/(1.+edge*edge*8.)
+    +vec3(.48,.021,.31)/(1.+lamp*lamp*8.));
+}`;
 const street = `
 vec2 p=vCityPos.xz;
 float pools=cityNoise(p*vec2(.24,.60));
@@ -285,7 +299,7 @@ export function arcadeFront(scene) {
   for(const [x,w,t] of [[-22,3.45,0],[-12,6.9,1],[-2,3.45,0]]) display(x,2.17,-25.92,w,3.38,0,t);
   for(const [z,t] of [[-30.8,0],[-36.8,1],[-47.0,1]])display(.06,2.24,z,4.9,3.65,Math.PI/2,t);
   for(const x of [24,32,40])display(x,3.0,-21.93,7.0,4.9,0,2);
-  for(const x of [-23,-12,-1])display(x,2.0,21.93,x===-12?7:4.2,3.15,Math.PI,2);
+  for(const [x,t] of [[-23,0],[-12,2],[-1,1]])display(x,2.0,21.93,x===-12?7:4.2,3.15,Math.PI,t);
   for(const [x,z,t] of [[-26,5,1],[28,-14,0],[42,13,2],[-65,12,1]])display(x,.72,z+1.06,6.6,1.12,0,t);
   batch.flush('neon-shopfronts');
 }

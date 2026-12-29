@@ -3,7 +3,7 @@ import { SHARED_STARTS } from './map-rules.js';
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { EnvironmentBatch, ribbonSolid } from "./environment-design.js";
-import { orreryPose, orreryRideDelta, onOrreryDeck } from "./orrery-motion.js";
+import { ORRERY_DWELL, orreryPose, orreryRideDelta, onOrreryDeck } from "./orrery-motion.js";
 const TAU = Math.PI * 2,
   V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const polar = (r, a, y = 0) => V(r * Math.cos(a), y, r * Math.sin(a));
@@ -122,6 +122,76 @@ function archGeometry(width, rise, spring, thickness, depth) {
   const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
   g.translate(0, 0, -depth / 2);
   return g;
+}
+
+// Six inlaid steps count down the dwell. The dial on the crown repeats
+// the alignment for approaching skaters.
+function dockLights(scene, moving, armillary, orb) {
+  const ticks = new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),
+    new THREE.MeshBasicMaterial(), 4 * ORRERY_DWELL);
+  const obj = new THREE.Object3D();
+  ticks.name = 'Dock countdown';
+  for (let side=0;side<2;side++) for (let edge=0;edge<2;edge++) {
+    for(let i=0;i<ORRERY_DWELL;i++){
+      obj.position.set((side?1:-1)*(32.55+i*1.8),10.012,edge?2.19:-2.19);
+      obj.scale.set(1.33,.038,.46);
+      obj.updateMatrix();
+      ticks.setMatrixAt((side*2+edge)*ORRERY_DWELL+i, obj.matrix);
+    }
+  }
+  moving.add(ticks);
+  const halo = new THREE.Mesh(new THREE.SphereGeometry(6.47,32,24),
+    new THREE.ShaderMaterial({
+      uniforms:{charge:{value:0}},transparent:true,depthWrite:false,
+      blending:THREE.AdditiveBlending,
+      vertexShader:`varying float limb;
+        void main(){
+          vec4 eye=modelViewMatrix*vec4(position,1.);
+          limb=1.-max(0.,dot(normalize(normalMatrix*normal),normalize(-eye.xyz)));
+          gl_Position=projectionMatrix*eye;
+        }`,
+      fragmentShader:`uniform float charge; varying float limb;
+        void main(){
+          gl_FragColor=vec4(.15,1.,.9,(.47+charge*.52)*limb*limb);
+        }`,
+    }));
+  armillary.add(halo);
+  const arcs=new THREE.InstancedMesh(new THREE.BoxGeometry(.31,.15,1.8),
+    new THREE.MeshBasicMaterial(),48);
+  arcs.name='Transit clock';
+  for(let i=0;i<48;i++){
+    const a=i*TAU/48;
+    obj.position.copy(polar(27,a,56.55));
+    obj.rotation.y=-a;
+    obj.scale.set(3,3,i%3===0?1.46:.8);
+    obj.updateMatrix();
+    arcs.setMatrixAt(i,obj.matrix);
+  }
+  scene.add(arcs);
+  const cool=new THREE.Color(0x6efbef).multiplyScalar(2.35);
+  const gold=new THREE.Color(0xff9b36).multiplyScalar(2.3);
+  const dark=new THREE.Color(0x293346);
+  let last=-1;
+  return pose=>{
+    const remaining=pose.moving?0:Math.ceil(pose.seconds);
+    const charge=pose.moving ? Math.max(0,1-pose.seconds*.5) :
+      Math.max(0,1-(ORRERY_DWELL-pose.seconds)*.75);
+    halo.material.uniforms.charge.value=charge;
+    orb.material.emissiveIntensity=.65+charge*2.6;
+    const sector=Math.round(pose.angle*48/TAU);
+    const key=sector*10+remaining;
+    if(last===key)return;
+    last=key;
+    for(let i=0;i<ticks.count;i++) {
+      const on=i%ORRERY_DWELL<remaining;
+      ticks.setColorAt(i,on ? remaining<=2?gold:cool : dark);
+    }
+    for(let i=0;i<48;i++){
+      const dist=Math.abs((i-sector+60)%24-12);
+      arcs.setColorAt(i,dist<=2 ? pose.moving||remaining<=2 ? gold:cool : dark);
+    }
+    ticks.instanceColor.needsUpdate=arcs.instanceColor.needsUpdate=true;
+  };
 }
 
 export function buildOrrery(scene, kit) {
@@ -972,6 +1042,7 @@ export function buildOrrery(scene, kit) {
     indicators.add(g, indicatorMaterials[i % 2]);
   }
   indicators.flush("orrery-dock-indicators");
+  const lightTransit = dockLights(scene,moving,armillary,orb);
   let lastAngle = 0;
   const update = (dt, t, characters) => {
     const pose = orreryPose(t),
@@ -990,6 +1061,7 @@ export function buildOrrery(scene, kit) {
       ch.pos.z = x * s + z * c;
     }
     moving.rotation.y = -pose.angle;
+    lightTransit(pose);
     for (const { r, cx } of movingRamps) {
       r.centerX = cx * Math.cos(pose.angle);
       r.centerZ = cx * Math.sin(pose.angle);
@@ -1037,8 +1109,8 @@ export function buildOrrery(scene, kit) {
     ["health", 24, 0.25, 0, {}],
     ["health", 0, 0.25, 24, {}],
     ["health", -24, 0.25, 0, {}],
-    ["health", 0, 10.25, 44.5, {}],
-    ["shield", 0, 10.25, -44.5, {}],
+    ["health", -4.25, 10.25, 47, {}],
+    ["shield", 4.25, 10.25, -47, {}],
     ["star", -8, 0.25, -52, { hidden: true }],
     ["star", 57, 0.25, 9, { hidden: true }],
     ["star", 14, 10.25, -8, { hidden: true }],

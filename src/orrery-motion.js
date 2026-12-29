@@ -26,6 +26,20 @@ export function orreryRideDelta(previousAngle, nextAngle) {
   const d = nextAngle - previousAngle;
   return Math.atan2(Math.sin(d), Math.cos(d));
 }
+
+// Keep the permanent graph usable while the bridge is away. Commit only if
+// the slower, unboosted run can reach solid ground before departure.
+export function orreryCrossing(pos, pose, speed) {
+  if (pose.moving || Math.abs(pos.y - 10) > .18) return null;
+  const along = pose.eastWest ? pos.x : pos.z;
+  const side = pose.eastWest ? pos.z : pos.x;
+  const r = Math.abs(along);
+  if (Math.abs(side) > 1.55 || !((r >= 12.5 && r <= 19) || (r >= 43 && r <= 51))) return null;
+  const end = Math.sign(along) * (r < 20 ? 45.5 : 16);
+  if (pose.seconds < .85 + Math.hypot(end-along, side) / speed) return null;
+  return pose.eastWest ? [end,10,0] : [0,10,end];
+}
+
 export function onOrreryDeck(position, angle, grounded, verticalVelocity = 0) {
   if (!grounded || verticalVelocity > 0.1 || Math.abs(position.y - 10) > 0.18)
     return false;

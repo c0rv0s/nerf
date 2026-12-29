@@ -1,3 +1,4 @@
+import { DROWNING_GRACE_SECONDS, inCurrent } from './water-movement.js';
 import { DASH_COOLDOWN } from './dash.js';
 import { JACKPOT_SECONDS, insideJackpot, runnerId } from './pinball.js';
 // DOM HUD: health, ammo, weapon slots, scores, killfeed, messages, scoreboard.
@@ -139,10 +140,17 @@ export class HUD {
       setStyle(e.power, 'display', 'none');
     }
 
+    const current = inCurrent(world?.waterZones?.[0], player.pos);
     if (player.alive && player._drowning) {
       setStyle(e.jetpack, 'display', 'block');
       setClass(e.jetpack, 'panel drowning');
       setText(e.jetpack, "YOU'RE DROWNING · RETURN TO THE SURFACE");
+    } else if (player.alive && world?.waterZones?.[0]?.vents && player._drownT > 0 &&
+        (player._drownT >= DROWNING_GRACE_SECONDS - 10 || current)) {
+      const air = Math.ceil(DROWNING_GRACE_SECONDS - player._drownT);
+      setStyle(e.jetpack, 'display', 'block');
+      setClass(e.jetpack, air <= 6 ? 'panel cooling' : 'panel active');
+      setText(e.jetpack, (current ? 'UP CURRENT · ' : '') + 'AIR ' + air + 's');
     } else if (player.alive && player.grind) {
       const { warning, speed } = player.grind;
       setStyle(e.jetpack, 'display', 'block');

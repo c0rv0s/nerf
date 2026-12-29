@@ -4,8 +4,17 @@ import {
   orreryPose,
   orreryRideDelta,
   onOrreryDeck,
+  orreryCrossing,
   ORRERY_PERIOD,
 } from "../src/orrery-motion.js";
+test("a bridge run needs clearance and enough of the correct docking window", () => {
+  const dock = orreryPose(0), roof = {x:-49,y:10,z:0};
+  assert.deepEqual(orreryCrossing(roof,dock,9),[-16,10,0]);
+  assert.deepEqual(orreryCrossing({x:1,y:10,z:13},orreryPose(18),9),[0,10,45.5]);
+  for(const t of [2,6,8,17,18]) assert.equal(orreryCrossing(roof,orreryPose(t),9),null);
+  assert.equal(orreryCrossing({...roof,y:0},dock,9),null);
+  assert.equal(orreryCrossing({...roof,z:2},dock,9),null);
+});
 test("Orrery alternates gallery pairs with six-second boarding windows", () => {
   for (let q = 0; q < 4; q++)
     for (const dt of [0, 3, 6]) {

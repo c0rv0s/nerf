@@ -831,6 +831,8 @@ export class ProjectileSystem {
   }
 
   fire(owner, origin, dir, weaponId, offset) {
+    owner.lastShotAt = this.world._t;
+    (owner.lastShotPos ||= new THREE.Vector3()).copy(origin);
     if (!owner.isPlayer) owner.lastVisualShot = performance.now();
     const w = WEAPONS[weaponId];
     const shotGroup = this.makeShotGroup(owner, w);
@@ -1318,6 +1320,8 @@ export class ProjectileSystem {
           this.fx.spawnPuff(p.pos, p.currentColor || p.weapon.color, 0.3);
         } else {
           if (!p.weapon.splash) sfx('impact', p.pos);
+          if (!p.weapon.splash && !p.weapon.lightning && !p.weapon.disc)
+            this.world.stickDart?.(prev,p.pos,p.vel);
           dead = true;
         }
       }

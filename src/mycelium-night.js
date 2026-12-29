@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 // The sky stays dark even as the canopy floor picks up more reflected light.
-export function addGroveStars(scene) {
+export function addGroveStars(scene,world) {
   let seed = 7261;
   const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
   const c = document.createElement('canvas');
@@ -18,6 +18,21 @@ export function addGroveStars(scene) {
   const texture = new THREE.CanvasTexture(c);
   texture.colorSpace=THREE.SRGBColorSpace;
   const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(440,48,24), new THREE.MeshBasicMaterial({map:texture,side:THREE.BackSide,fog:false,toneMapped:false,depthWrite:false}));
+  const time={value:0};
+  skyMesh.material.onBeforeCompile=shader=>{
+    shader.uniforms.drift=time;
+    shader.fragmentShader='uniform float drift;\n'+shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+      float u=vMapUv.x*6.2831853, v=vMapUv.y;
+      float wave=sin(4.*u+drift*.09)*.021+.042*sin(2.*u+drift*.066)+.008*sin(19.*u);
+      float arc=v-.585+wave;
+      float folds=sin(26.*u+sin(12.*u+drift*.13)*2.+sin(47.*u-arc*16.));
+      float ray=.69+.19*folds+.1*sin(u*241.+folds*2.);
+      float a=exp(-abs(arc+.007*folds)*(arc>0.?16.:90.));
+      float b=exp(-abs(arc-.064-.011*folds)*(arc>.064?12.:75.));
+      diffuseColor.rgb+=ray*(a*vec3(.013,.57,.48)+b*vec3(.24,.036,.52));
+    `);
+  };
+  world.anim.push((dt,t)=>time.value=t);
   skyMesh.renderOrder=-1000;
   skyMesh.name='mycelium-starlight';
   scene.add(skyMesh);
@@ -180,4 +195,106 @@ export function addPondRipples(scene, world, contains) {
   };
   world.anim.push((dt,t)=>{time.value=t;});
   const mesh=new THREE.Mesh(geo,material);mesh.name='mycelium-pond-ripples';mesh.renderOrder=1;mesh.raycast=()=>{};scene.add(mesh);
+}
+
+// Colored hyphae run from each glade onto the central branches.
+function veins(material, waves, cap) {
+  const previous=material.onBeforeCompile;
+  const key=material.customProgramCacheKey();
+  material.onBeforeCompile=(shader,renderer)=>{
+    previous.call(material,shader,renderer);
+    shader.uniforms.sporeWaves=waves;
+    shader.vertexShader='varying vec3 vSpore;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nvSpore=(modelMatrix*vec4(position,1.)).xyz;');
+    shader.fragmentShader='uniform vec4 sporeWaves[3]; varying vec3 vSpore;\n'+shader.fragmentShader
+      .replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+        vec3 q=vSpore*.83;
+        float rush=0.;
+        for(int i=0;i<3;i++){
+          vec4 wave=sporeWaves[i];
+          float delta=abs(distance(wave.xyz,vSpore)-wave.w*15.);
+          rush+=max(0.,1.-wave.w*.55)*(1.-smoothstep(.12,3.5,delta));
+        }
+        float paths=sin(q.y*1.9+sin(q.x*2.1)+cos(q.z*2.05))+.53*cos(q.z*.9+q.x*.8+sin(q.y*2.));
+        float thread=1.-smoothstep(.014,.044+min(.25,fwidth(paths)),abs(paths));
+        vec3 biolume=mix(vec3(.08,.91,1.),vec3(1.,.085,.41),smoothstep(-6.,14.,vSpore.x));
+        biolume=mix(biolume,vec3(.56,.14,1.),smoothstep(18.,43.,-vSpore.z));
+        float bands=smoothstep(.51,.97,cos(q.y*1.88+sin(q.x*.57+q.z*.34)));
+        float pulse=thread*(.092+.36*bands)+rush*(.46+2.6*thread);
+        ${cap ? `
+          float r=length(vGroveCap.xz);
+          float rays=pow(.5+.5*cos(atan(vGroveCap.z,vGroveCap.x)*16.+sin(r*2.)),6.);
+          float rings=pow(.5+.5*cos(r*10.+.42*sin(vGroveCap.z*7.)),8.);
+          diffuseColor.rgb*=.68+.32*rings;
+          totalEmissiveRadiance+=biolume*(pulse*.44+rays*.55+rings*.26);
+        ` : `
+          diffuseColor.rgb*=vec3(.41,.61,.83);
+          totalEmissiveRadiance+=biolume*pulse;
+        `}
+      `);
+  };
+  material.customProgramCacheKey=()=>key+(cap?'spore-cap':'spore-bark');
+}
+
+export function glowGrove(scene,world) {
+  const frames=Array.from({length:3},()=>new THREE.Vector4(0,0,0,4));
+  const waves={value:frames};
+  const unique=new Set();
+  scene.traverse(o=>{
+    const m=o.material;
+    if(!m?.userData?.fungal || unique.has(m))return;
+    unique.add(m);
+    veins(m,waves,m.userData.fungal==='cap');
+  });
+  let slot=0;
+  for(const pad of world.jumpPads) {
+    if(pad.kind!=='mushroom')continue;
+    const trigger=pad.onTrigger;
+    pad.onTrigger=ch=>{
+      trigger(ch);
+      frames[slot].set(pad.x,pad.y,pad.z,0);
+      slot=(slot+1)%frames.length;
+    };
+  }
+  world.anim.push(dt=>{
+    for(const p of frames) p.w=Math.min(4,p.w+dt);
+  });
+  const positions=[],colors=[];
+  for(let k=0;k<3;k++)for(let i=0;i<42;i++){
+    const a=i*2.4, r=.5+(i*17%33)*.064;
+    positions.push(Math.sin(a)*r,i%9*.3,Math.cos(a)*r);
+    colors.push(...new THREE.Color([0xffb0ed,0x62fffd,0xffe787][i%3]).multiplyScalar(2).toArray());
+  }
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  const material=new THREE.ShaderMaterial({
+    uniforms:{waves},vertexColors:true,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+    vertexShader:`
+      uniform vec4 waves[3];varying vec3 tint;
+      void main() {
+        vec4 wave=waves[gl_VertexID/42];
+        float age=wave.w;
+        tint=color*max(0.,1.-age*.63);
+        vec3 p=position;
+        p.xz*=1.+age*1.54;
+        p.y=age*(p.y+6.)-3.64*age*age;
+        vec4 eye=modelViewMatrix*vec4(p+wave.xyz,1.);
+        gl_Position=projectionMatrix*eye;
+        gl_PointSize=clamp(100./-eye.z,1.,18.);
+      }`,
+    fragmentShader:`
+      varying vec3 tint;
+      void main(){
+        float f=max(0.,1.-length(gl_PointCoord-.5)*2.);
+        gl_FragColor=vec4(tint,f*f);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  const dust=new THREE.Points(geo,material);
+  dust.name='Cap spores';
+  dust.frustumCulled=false;
+  scene.add(dust);
+  world.anim.push(()=>{dust.visible=frames.some(f=>f.w<1.58);});
 }

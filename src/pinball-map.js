@@ -190,15 +190,18 @@ function grandstand(scene, world) {
   fan.box(0xc6b1bd,-.45,1.04,0,.19,1.04,.24,0,.3);
   fan.box(0xfff8ea,-.63,1.62,0,.21,.39,.2,0,.35);
   const beat = { value: 0 };
+  world.crowdEnergy = {value:0};
   const material = new THREE.MeshBasicMaterial({ vertexColors: true });
   material.onBeforeCompile = shader => {
     shader.uniforms.beat = beat;
-    shader.vertexShader = 'uniform float beat;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+    shader.uniforms.crowdEnergy = world.crowdEnergy;
+    shader.vertexShader = 'uniform float beat,crowdEnergy;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
       vec3 transformed = position;
       vec2 seat = instanceMatrix[3].xz;
       float wave = sin(3.7*beat - .238*(seat.x + seat.y));
       float sway = sin(beat*2.6 + seat.x*4.1 + seat.y*13.3);
       transformed.x += sway*.16*position.y;
+      transformed.y += crowdEnergy*(.9+.8*sin(beat*10.+seat.x*.4+seat.y*.2));
       transformed.y += (sway*.12 + .37*pow(max(0.,wave),5.))*max(0.,position.y);
     `);
   };

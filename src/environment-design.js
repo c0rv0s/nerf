@@ -99,7 +99,8 @@ export function timberSpan(batch, start, end, width, materials, sag = 0.8) {
   const at = (t, side = 0, raise = 0) =>
     V(
       start.x + dx * t + nx * side,
-      start.y + (end.y - start.y) * t - Math.sin(Math.PI * t) * sag + raise,
+      // Keep both landings level through the overlap with the tree decks.
+      start.y + (end.y - start.y) * t - Math.sin(Math.PI * THREE.MathUtils.smoothstep(t, 0.16, 0.84)) * sag + raise,
       start.z + dz * t + nz * side,
     );
   const steps = Math.ceil(length / 0.72);

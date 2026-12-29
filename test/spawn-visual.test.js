@@ -1,9 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Vector3 } from 'three';
-import { spawnHeading, spawnRisk } from '../src/engine.js';
+import { prismUp, spawnHeading, spawnRisk } from '../src/engine.js';
 
 import { openingView, showSpawnedMesh } from '../src/spawn-visual.js';
+
+test('Prism keeps a runner on a beam but resets their gravity on a wall spawn', () => {
+  const world = { colliders: [
+    {type:'box', min:new Vector3(-25,0,-24), max:new Vector3(-24,48,24)},
+    {type:'box', min:new Vector3(-24,22,-2), max:new Vector3(24,26,2)},
+  ] };
+  const point = new Vector3(-23.4,28,0), up = new Vector3(0,1,0);
+  assert.deepEqual(prismUp(world,point,up),up);
+  assert.deepEqual(prismUp(world,point),new Vector3(1,0,0));
+  assert.equal(prismUp(world,new Vector3(0,2,0),null,1.1),null);
+});
 
 test('a first visit can open on the bridge tower without moving the bridge start', () => {
   const bridge = new Vector3(40,.1,0), tower = new Vector3(40,11.1,0);

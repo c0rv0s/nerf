@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Landscape, radialFog } from './horizon.js';
 import { Parts } from './toy-parts.js';
+import { connectRail } from './grind.js';
 
 const royal = 0x2644ab, ink = 0x222157, cobalt = 0x147acb, ochre = 0xc37332;
 const gold = 0xffb215, cream = 0xffe2b6, red = 0xde2043, aqua = 0x34ddff;
@@ -200,7 +201,7 @@ export function crownFortress(scene, world, sky, addJumpPad) {
 }
 
 // The battlement opens onto the valley. Low rails are solid and can be jumped.
-export function outerWalks(scene, world, stone, { addBox, wp, pk }) {
+export function outerWalks(scene, world, stone, { addBox, addRamp, wp, pk }) {
   const box = (x,y,z,w,h,d,color,tex = 'fortress-stone') =>
     addBox(scene,world,x,y,z,w,h,d,color,{ tex });
   const rail = (x,y,z,w,d) => box(x,y + .52,z,w,1.04,d,stone.gold);
@@ -245,12 +246,16 @@ export function outerWalks(scene, world, stone, { addBox, wp, pk }) {
     rail(s*94.78,0,0,.44,15);
     for (const t of [-1,1]) {
       rail(s*81,0,t*3.8,8,.4);
-      rail(s*89.78,0,t*7.3,9.56,.4);
+      if(t===s) {
+        rail(s*85.5,0,t*7.3,1,.4);
+        rail(s*92.78,0,t*7.3,3.56,.4);
+      } else rail(s*89.78,0,t*7.3,9.56,.4);
       rail(s*85.2,0,t*5.55,.4,3.1);
       box(s*92.2,1.05,t*4.9,2.6,2.1,2.4,stone.sandstone);
     }
     wp(world,s*76,0,0); wp(world,s*82,0,0); wp(world,s*89.6,0,0);
     pk(world,'speed',s*90,.2,0);
+    millRun(scene,world,s,{box,addRamp,wp,pk,stone});
   }
 }
 
@@ -505,4 +510,148 @@ function valley(scene,world) {
     birds.position.set(138 * Math.sin(t * .071), 21 + 4 * Math.cos(t * .45), 98 * Math.cos(t * .071));
     birds.rotation.y = t*.071 + .53;
   });
+}
+
+// Each lookout leads up to the armory, or across the gorge to the shield balcony.
+function millRun(scene,w,s,{box,addRamp,wp,pk,stone}) {
+  const p=new Parts(), trim=new Parts(), team=s>0?red:cobalt;
+  const base=(x,y,z,a,b,c,color,tex)=>box(x*s,y,z*s,a,b,c,color,tex);
+  const slope=(a,b,h,k)=>{
+    addRamp(scene,w,{axis:'z',minX:s*88.5-2.5,maxX:s*88.5+2.5,minZ:s>0?a:-b,maxZ:s>0?b:-a,
+      h0:s>0?h:k,h1:s>0?k:h,color:stone.royalMid,tex:'fortress-deck'});
+    for(const side of [-1,1]){
+      const x=88.5+side*2.74;
+      const at=(u,dy)=>[s*x,h+(k-h)*u+dy,s*(a+(b-a)*u)];
+      for(let i=0;i<4;i++){
+        const [,y,z]=at((i+.5)/4,0);
+        base(x,y-.45,z*s,.48,2.2,(b-a)/4,ink);
+        p.box(ochre,s*x,y+.6,z,.54,.19,(b-a)/4-.02);
+      }
+      p.link(gold,at(0,.91),at(1,.91),.15);
+      for(const u of [0,.5,1])p.link(gold,at(u,-.5),at(u,1.08),.13);
+    }
+  };
+  slope(7.5,18,0,4);
+  slope(26,35,4,7.6);
+  base(89,3.38,22,8,1.24,8,stone.bridge,'fortress-deck');
+  base(81.5,7.07,38,25,1.06,6,stone.royal,'fortress-deck');
+  base(93.5,8.34,38,1,1.48,6,stone.sandstone);
+  base(81,8,40.71,24,.8,.58,stone.gold);
+  for(const x of [70,74,78,82,86,90])base(x,9.11,40.71,1.4,1.42,.58,stone.sandstone);
+  for(const x of [71,76,81])base(x,8.3,35.42,2,1.4,.84,stone.sandstone);
+  for(const z of [18.67,25.33]){
+    for(const x of [85.7,92.3]){
+      base(x,-12.56,z,1.4,43.08,1.34,stone.perimeter);
+      for(const y of [4.2,7.94,8.25])p.box(y>8?gold:team,s*x,y,s*z,1.62,.26,1.55);
+      p.box(team,s*x,6.1,s*z,1.41,2.85,1.351);
+    }
+    for(const j of [-1,1]){
+      p.link(gold,[s*(89+j*3.11),7.63,s*z],[s*(89+j*1.4),9.39,s*z],.21);
+    }
+  }
+  for(const x of [85.45,92.55])base(x,4.51,22,.84,1.02,5.36,stone.gold);
+  base(89,9.62,22,8.92,1.16,8.76,stone.royal,'fortress-deck');
+  for(const z of [17.64,26.36]){
+    p.box(gold,s*89,9.68,s*z,9.15,.26,.34);
+    for(let i=-2;i<=2;i++)base(89+i*1.85,10.78,z,1.15,1.16,.66,team);
+  }
+  for(const z of [17.44,26.56]){
+    const angle=z>22?(s>0?0:Math.PI):(s>0?Math.PI:0);
+    banner(p,s*89,9.65,s*z,angle,team,.72);
+  }
+  // An overshot wheel. The counterweight side sits outside the playable bridge.
+  const x=s*98, z=s*22, wheel=new Parts(), rotor=9.5;
+  for(const end of [-1,1]){
+    spire(p,x,z+s*end*12.72,2.7,15.95,team);
+    p.box(ink,x,14.43,z+end*s*7.9,3.98,.56,10);
+    p.box(aqua,x,14.92,z+end*s*7.9,3.54,.43,10);
+    for(const i of [-1,1])p.box(gold,x+i*1.86,14.83,z+end*s*7.9,.27,.71,10);
+    for(const [r,t,color] of [[rotor,.43,ink],[rotor+.36,.16,gold],[8.17,.24,team],[1.63,.42,gold]]) {
+      wheel.paint(new THREE.TorusGeometry(r,t,6,32).rotateY(Math.PI/2),color,end*1.46,0,0);
+    }
+  }
+  for(let i=0;i<16;i++){
+    const a=i*Math.PI/8, u=Math.sin(a), v=Math.cos(a);
+    for(const side of [-1,1]){
+      wheel.link(ochre,[side*1.46,0,0],[side*1.46,rotor*u,rotor*v],.41,.25,6);
+      wheel.oval(gold,side*1.94,rotor*u,rotor*v,.16,.26,.26,6);
+    }
+    wheel.box(i%2?cream:team,0,u*rotor,v*rotor,3.92,.4,1.27,-a);
+  }
+  wheel.link(ink,[-2,0,0],[2,0,0],1.44);
+  wheel.link(gold,[-2.26,0,0],[2.26,0,0],1.23);
+  p.link(ink,[s*92.87,4.15,z],[x,4.15,z],.64);
+  const rotorMesh=new THREE.Mesh(wheel.geometry(),new THREE.MeshStandardMaterial({vertexColors:true}));
+  rotorMesh.name='Mill wheel';
+  rotorMesh.position.set(x,4.15,z);
+  rotorMesh.castShadow=rotorMesh.receiveShadow=true;
+  scene.add(rotorMesh);
+  const water=new Parts();
+  for(let i=0;i<7;i++){
+    const dx=i*.57-1.71;
+    const dz=Math.sin(i*9)*.33;
+    const c=i%3===1?0x9dfff9:i%2?0x14c2f1:0x41deff;
+    p.box(c,x+dx,-9.05,z+s*(2.88+dz),.58,47.79,.31);
+    for(let j=0;j<6;j++){
+      const h=13-j*7.72+Math.cos(i+j);
+      water.box(0xc9ffff,x+dx,h,z+s*(2.54+dz),.15,.53+Math.sin(i+j)**2*3,.16);
+      p.oval(0xf4fffa,x+dx,-32.8,z+s*(1.2+j*.72),1.9,1+Math.cos(j)**2,1.5,6);
+    }
+  }
+  const spray=new THREE.Mesh(water.geometry(),new THREE.MeshBasicMaterial({vertexColors:true}));
+  scene.add(spray);
+  let previous=true,rush=0,phase=0,speed;
+  w.anim.push((dt,t)=>{
+    speed ||= w.getPickups?.().find(it=>it.def.kind==='speed' && it.def.pos.x===s*90);
+    if(speed){
+      if(!speed.active && previous)rush=1;
+      previous=speed.active;
+    }
+    rush=Math.max(0,rush-dt*.21);
+    phase+=dt*(1+1.8*rush);
+    rotorMesh.rotation.x=-s*phase*.43;
+    spray.position.y=-(phase*11%5.9);
+    spray.material.color.setScalar(1+rush);
+  });
+
+  const route=[[88.5,0,5],[88.5,2,12.75],[88.5,4,18],[88.5,4,22],[88.5,4,26],
+    [88.5,5.8,30.5],[88.5,7.6,35],[88.5,7.6,38],[78,7.6,38],[68,7.6,38]];
+  const mirrored=([x,y,z])=>[s*x,y,s*z];
+  const path=route.map(mirrored);
+  for(const [i,point] of path.entries()){
+    wp(w,...point);
+    w.waypoints.at(-1).manualLinksOnly=true;
+    w.manualLinks.push([...(path[i-1]||mirrored([89.6,0,0])),...point]);
+  }
+  w.manualLinks.push([...path.at(-1),...mirrored([64,7.6,38])]);
+  pk(w,'health',s*89,4.2,s*22);
+  pk(w,'ammo',s*81,7.8,s*38,{weapon:s>0?'hyper':'pulsar'});
+
+  const zip=(positions)=>{
+    const coords=positions.map(mirrored);
+    const deck=([x,y,z])=>[x,y-1,z];
+    const a=deck(coords[0]),b=deck(coords.at(-1));
+    const rail=connectRail(w,coords,a,b);
+    for(const {a,b} of rail.segments){
+      p.link(ink,[a.x,a.y-.22,a.z],[b.x,b.y-.22,b.z],.25);
+      trim.link(gold,[a.x,a.y,a.z],[b.x,b.y,b.z],.102);
+      trim.link(team,[a.x,a.y-.49,a.z],[b.x,b.y-.49,b.z],.106);
+    }
+    for(const [x,y,z] of [a,b]){
+      p.box(ink,x,y+.35,z,.58,.7,.58);
+      trim.paint(new THREE.TorusGeometry(1.04,.083,5,20).rotateX(Math.PI/2),gold,x,y+.07,z);
+    }
+  };
+  zip([[88,1,-3.8],[88,1.96,-9],[85,4.3,-18],[79,8.9,-30],[73,10,-35],[66,9,-37]]);
+  zip([[62,9,-39],[59,11,-44],[54,12,-51],[46,11,-56],[39,8.3,-55],[30,6,-54.64]]);
+  w.manualLinks.push([...mirrored([66,8,-37]),...mirrored([62,8,-39])]);
+  pk(w,'dual-blaster',64*s,8.2,-38*s);
+  const art=new THREE.Mesh(p.geometry(),new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide}));
+  art.name='Mill house';
+  art.castShadow=art.receiveShadow=true;
+  scene.add(art);
+  const lines=new THREE.Mesh(trim.geometry(),new THREE.MeshBasicMaterial({vertexColors:true}));
+  lines.name='Royal zip lines';
+  scene.add(lines);
+  (w.matchLights ||= []).push(lines.material);
 }

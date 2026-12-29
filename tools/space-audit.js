@@ -1,6 +1,7 @@
 // Browser integration checks using the same movement and projectile code as play.
 import * as THREE from "three";
 import { Player } from "../src/player.js";
+import { Dash } from "../src/dash.js";
 import { ProjectileSystem, WEAPONS } from "../src/weapons.js";
 import { pointHitsWorld, triangleMeshSurfaceY } from "../src/engine.js";
 const V = (...a) => new THREE.Vector3(...a);
@@ -29,6 +30,7 @@ export function auditSpace(scene, world, map) {
     grounded: true,
     keys: {},
     moveInput: { forward: 0, strafe: 0 },
+    dash: new Dash(),
     yaw: 0,
     pitch: 0,
     paralyzeT: 0,
@@ -171,7 +173,7 @@ export function auditSpace(scene, world, map) {
       factor > 1 && shot.pierced.size === 0,
       "Hyperstrike can pierce the same target in the next layer",
     );
-    shots.geoBall.dispose();
+    shots.clear();
   } else {
     const routes =
       map === "asteroids"

@@ -23,10 +23,16 @@ function tableGeometry() {
 
 export function reefGarden(scene,rnd){
   const shelves=[],twigs=[];
-  const palette=[0xed764d,0xdd626e,0xe59852,0xc55783,0xe98967];
-  const plate=(x,y,z,r)=>shelves.push([x,y,z,r,r*(.74+rnd()*.27),rnd()*6.28,palette[Math.floor(rnd()*palette.length)]]);
+  const gardens=[
+    [0xed764d,0xff9851,0xffc458,0xff5264,0xe76d39],
+    [0x5cf5ff,0x5d8ed6,0x9a98ff,0x92eef1,0x548fe5],
+    [0x4edad5,0x90eca3,0xd4fa8b,0x40be97,0x9fda59],
+    [0xe86b9a,0xffaf8c,0xe792cb,0xd55698,0xf47755],
+  ];
+  const palette=(x,z)=>gardens[(x>0?1:0)+(z>0?2:0)];
+  const plate=(x,y,z,r)=>shelves.push([x,y,z,r,r*(.74+rnd()*.27),rnd()*6.28,palette(x,z)[Math.floor(rnd()*5)]]);
   function fan(x,y,z,size){
-    const yaw=rnd()*6.28, color=rnd()<.54?0xf7ad42:0xad659f;
+    const yaw=rnd()*6.28, color=palette(x,z)[rnd()<.54?2:3];
     function stem(start,angle,length,depth){
       const side=Math.sin(angle)*length,end=start.clone().add(new THREE.Vector3(Math.cos(yaw)*side,Math.cos(angle)*length,Math.sin(yaw)*side));
       twigs.push([start,end,length*(depth>=3?.12:.10),color]);
@@ -62,7 +68,9 @@ export function reefMaterial(stone,clock){
       float grain=sin(vReef.x*3.3+vReef.z*2.1)*sin(vReef.y*3.9-vReef.z*2.7);
       float beds=sin(vReef.y*4.7+.68*vReef.x+1.4*sin(vReef.z*1.12)+.9*sin(vReef.x*1.5)+grain*.7);
       ${stone?'diffuseColor.rgb*=.80+.15*smoothstep(-.65,.21,beds)+.09*grain;':'diffuseColor.rgb*=.93+.055*sin(p.y*4.6+sin(p.x*1.6)+.4*sin(p.y))+.028*grain;'}
-      diffuseColor.rgb+=net*vec3(.126,.113,.058);`);
+      float sun=.5+.5*cos(vReef.x*.32+vReef.z*.21+1.6*sin(vReef.z*.28+reefTime*.28));
+      diffuseColor.rgb*=.72+.28*sun;
+      diffuseColor.rgb+=net*vec3(.16,.19,.12)*(.5+sun);`);
   };
   return mat;
 }

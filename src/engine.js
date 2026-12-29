@@ -659,6 +659,7 @@ export function rampSurfaceY(r, x, z) {
 // that need a natural silhouette can provide an ordered `points: [[x,z], ...]`
 // polygon and gameplay will follow the visible outline exactly.
 export function pointInZoneXZ(zone, x, z) {
+  if (x < zone.minX || x > zone.maxX || z < zone.minZ || z > zone.maxZ) return false;
   if (!zone.points?.length) {
     return x >= zone.minX && x <= zone.maxX && z >= zone.minZ && z <= zone.maxZ;
   }
@@ -903,6 +904,12 @@ function moveCharacterStep(char, world, dt) {
   for (const ramp of world.ramps) {
     const surf = rampSupportY(ramp, char.pos.x, char.pos.z, char.radius + 0.2);
     if (surf == null) continue;
+    if (ramp.solidToGround && ramp.solidBottom>0 && previousY+char.height<=ramp.solidBottom+.01 &&
+        char.pos.y+char.height>ramp.solidBottom) {
+      char.pos.y=ramp.solidBottom-char.height;
+      char.vel.y=Math.min(char.vel.y,0);
+      continue;
+    }
     // Ordinary ramps are thin constructed slabs. Natural cliff ramps can opt
     // into a solid mass extending from their rideable top down to the ground.
     // If a capsule is beneath that top, eject it through the nearest footprint
@@ -968,6 +975,14 @@ function moveCharacterStep(char, world, dt) {
         else if (ny < -0.55 && char.vel.y > 0) char.vel.y = 0;
       }
     }
+  }
+
+  if (world.lifts && char.vel.y <= 0) for (const lift of world.lifts) {
+    if (previousY < lift.y-.12 || char.pos.y > lift.y+.02 ||
+        (char.pos.x-lift.x)**2+(char.pos.z-lift.z)**2 > (lift.radius+.08)**2) continue;
+    char.pos.y = lift.y;
+    char.vel.y = 0;
+    grounded = true;
   }
 
   // Some natural maps render a thin terrain skin over a much deeper solid
@@ -1154,6 +1169,25 @@ export function cardinal(v) {
   if (ax >= ay && ax >= az) return new THREE.Vector3(Math.sign(v.x), 0, 0);
   if (ay >= az) return new THREE.Vector3(0, Math.sign(v.y), 0);
   return new THREE.Vector3(0, 0, Math.sign(v.z));
+}
+
+// Keep the current face at seams while running. Respawns start with no bias.
+export function prismUp(world, pos, current = null, reach = Infinity) {
+  let best = null, distance = Infinity;
+  const delta = new THREE.Vector3();
+  for (const c of world.colliders) {
+    if (c.type !== 'box') continue;
+    delta.copy(pos).clamp(c.min,c.max).sub(pos).negate();
+    const d2 = delta.lengthSq();
+    if (d2 <= 1e-6 || d2 > reach*reach || d2 >= distance + (current ? 9 : 0)) continue;
+    const normal = cardinal(delta);
+    const score = current && normal.dot(current) > .9 ? d2-9 : d2;
+    if (score < distance) {
+      distance = score;
+      best = normal;
+    }
+  }
+  return best;
 }
 
 export function shellInnerNormal(box, world, target = new THREE.Vector3()) {
@@ -1399,7 +1433,10 @@ export function buildWaypointGraph(world) {
   const maxDist = world.waypointLinkDist ?? 15;
   const maxDy = world.waypointLinkDy ?? 3.5;
   const eye = new THREE.Vector3(), eye2 = new THREE.Vector3();
-  for (let i = 0; i < wps.length; i++) wps[i].links = [];
+  for (const wp of wps) {
+    wp.links = [];
+    wp.drops?.clear();
+  }
   for (let i = 0; i < wps.length; i++) {
     for (let j = i + 1; j < wps.length; j++) {
       // Some authored traversal networks (such as annular tree balconies and
@@ -1409,6 +1446,7 @@ export function buildWaypointGraph(world) {
       const a = wps[i].pos, b = wps[j].pos;
       if (a.distanceTo(b) > maxDist) continue;
       if (Math.abs(a.y - b.y) > maxDy) continue;
+      if (world.crossesRiver?.(a,b)) continue;
       eye.copy(a).y += 1.2; eye2.copy(b).y += 1.2;
       if (!clearBetween(eye, eye2, world, 1.2)) continue;
       if (world.waypointLinkClearance &&
@@ -1423,6 +1461,7 @@ export function buildWaypointGraph(world) {
       const a = near(x1, y1, z1), b = near(x2, y2, z2);
       if (a === b) continue;
       if (!wps[a].links.includes(b)) wps[a].links.push(b);
+      if (oneWay==='drop') (wps[a].drops ||= new Set()).add(b);
       if (!oneWay && !wps[b].links.includes(a)) wps[b].links.push(a);
     }
   }

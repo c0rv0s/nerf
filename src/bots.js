@@ -5,24 +5,26 @@ import { buildHorseVisual, ride } from './horse-visual.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  moveCharacter, moveCharacterUp, cardinal, cylinderShellSurfaceY, ellipsoidSurfaceY, hasLOS,
+  moveCharacter, moveCharacterUp, cardinal, prismUp, cylinderShellSurfaceY, ellipsoidSurfaceY, hasLOS,
   hasRouteClearance, findPath, nearestWaypoint, rand, pick, clamp, pointInZoneXZ,
   inRampFootprint, rampSurfaceY, triangleMeshSurfaceY,
 } from './engine.js';
 import { WEAPONS, WEAPON_ORDER } from './weapons.js';
 import { buildRunner } from './runner.js';
 import { jumpFromRail } from './grind.js';
+import { orreryCrossing } from './orrery-motion.js';
 import { HORSE_HEIGHT_DELTA } from './mount.js';
 import { sfx, startWhomperWarmup } from './audio.js';
 import { stepJetpack } from './jetpack.js';
-import { chooseCombatIntent, combatTargetScore, leadTarget, pickupUtility } from './bot-strategy.js';
-import { clearDrowningState, waterSpeedMultiplier } from './water-movement.js';
+import { chooseCombatIntent, combatTargetScore, leadTarget, pickupUtility, skirtGap, teammateInCombat } from './bot-strategy.js';
+import { clearDrowningState, liftCurrent, needsAir, waterSpeedMultiplier } from './water-movement.js';
 import { weaponShotCooldown } from './weapon-cadence.js';
 import { showSpawnedMesh } from './spawn-visual.js';
 import {
   GRAPPLE_MIN_LENGTH, applyGrapplePull, createGrappleVisual, findGrappleAnchor, updateGrappleVisual,
 } from './grapple.js';
 
+const UPY = new THREE.Vector3(0,1,0);
 const _combatRouteProbe = new THREE.Vector3();
 const WEAPON_PICKUP_AMMO = Object.fromEntries(
   Object.entries(WEAPONS).map(([id, weapon]) => [id, weapon.pickupAmmo]),
@@ -188,6 +190,7 @@ export class Bot {
     this._vineStallZone = null;
     this._waterRecoveryT = 0;
     this._waterRecoveryPath = false;
+    this._surfacing = false;
     this._jetpackThinkT = 0;
     this._jetpackWants = false;
     this._combatRouteT = 0;
@@ -198,6 +201,7 @@ export class Bot {
     this._pursuitTarget = null;
     this._lastSeenTargetPos = new THREE.Vector3();
     this._targetMemoryT = 0;
+    this._quiet = 0;
     this.horseHeading = 0;
     this.grappleAttached = false;
     this.grappleAnchor = null;
@@ -261,6 +265,7 @@ export class Bot {
 
   spawn(pos) {
     this.grind = null;
+    this.inductionArrival = false;
     this.grinding = false;
     this.grindLock = this.trainBump = 0;
     this.cancelWeaponWarmup();
@@ -310,12 +315,20 @@ export class Bot {
     this._pursuitTarget = null;
     this._lastSeenTargetPos.copy(pos);
     this._targetMemoryT = 0;
+    this._quiet = 0;
     clearDrowningState(this);
+    this._surfacing = false;
     this.up.set(0, 1, 0);
     this.horseHeading = Math.atan2(-pos.x, -pos.z);
+    this.gallopStamina = this.world.horseGallopDuration || 0;
+    this.galloping = false;
+    this._directGoal = null;
+    this._dropGoal = null;
+    this._directTime = 0;
+    this._stuckCheck = 1.5;
     // PRISM RUN: orient to whatever surface we spawned on
     if (this.world.escher) {
-      const nf = this._nearSurfAt(this.pos);
+      const nf = prismUp(this.world,this.pos);
       if (nf) this.up.copy(nf);
     }
     showSpawnedMesh(this.mesh, this.pos);
@@ -326,8 +339,9 @@ export class Bot {
   // pathing from it left bots grinding into walls until the match ended.
   reachableNearest() {
     const wps = this.world.waypoints;
+    const swimming = this._waterZone()?.underwaterArena;
     const ranked = wps.map((w, i) =>
-      [w.pos.distanceTo(this.pos) + (Math.abs(w.pos.y - this.pos.y) > 2.6 ? 60 : 0), i])
+      [w.pos.distanceTo(this.pos) + (!swimming && Math.abs(w.pos.y - this.pos.y) > 2.6 ? 60 : 0), i])
       .sort((a, b) => a[0] - b[0]);
     const eye = this.eye();
     for (let k = 0; k < Math.min(20, ranked.length); k++) {
@@ -335,7 +349,7 @@ export class Bot {
       const visible = hasLOS(eye, new THREE.Vector3(w.x, w.y + 1.5, w.z), this.world);
       const clear = !this.world.waypointLinkClearance ||
         hasRouteClearance(this.pos, w, this.world, this.world.waypointLinkClearance);
-      if (visible && clear) return ranked[k][1];
+      if (visible && clear && !this.world.crossesRiver?.(this.pos,w)) return ranked[k][1];
     }
     return ranked[0][1];
   }
@@ -388,7 +402,7 @@ export class Bot {
   think(characters) {
     const opponents = characters.filter(ch => ch !== this && ch.alive && ch.team !== this.team);
     const leaderScore = Math.max(this.score || 0, ...opponents.map(ch => ch.score || 0));
-    this.shopping = this.bestLoot({ leaderScore });
+    this.shopping = this.bestLoot({ leaderScore, characters, quiet:this._quiet>2.5 });
     const myEye = this.eye();
     const eyeOf = (ch) => ch.eye ? ch.eye() : new THREE.Vector3(
       ch.pos.x,
@@ -399,13 +413,18 @@ export class Bot {
     // Just got shot by someone new? Give the attacker a large priority boost,
     // but still let a badly hurt bot break contact for nearby sustain.
     const atk = this.lastAttacker;
-    let best = null, bestScore = -Infinity;
+    let best = null, bestScore = -Infinity, heardShot=null, nearestSound=40;
     for (const ch of opponents) {
       const d = ch.pos.distanceTo(this.pos);
       if (d > 60) continue;
       const dirTo = Math.atan2(ch.pos.x - this.pos.x, ch.pos.z - this.pos.z);
       const inFov = Math.abs(angDiff(dirTo, this.aimYaw)) < 1.22; // ~140° cone
-      const heard = d < 8;
+      const firing = this.world._t - ch.lastShotAt < .85;
+      const heard = d < 8 || (d < 27 && firing);
+      if(firing && d<nearestSound && Math.abs(this.pos.y-ch.pos.y)<8) {
+        heardShot=ch;
+        nearestSound=d;
+      }
       const alerted = this.alertTimer > 0 && ch === this.lastAttacker;
       const tracking = ch === this.target;
       if (!inFov && !heard && !alerted && !tracking) continue;
@@ -421,6 +440,22 @@ export class Bot {
       this.reactionTimer = best === atk && this.alertTimer > 0 ? rand(0.3, 0.6) : rand(0.4, 0.9);
     }
     this.target = best;
+    if(best) this._quiet = 0;
+    if (!best && heardShot && this._quiet>3 && this._targetMemoryT<=0 &&
+        !characters.some(c=>c!==this && c.alive && c._strategyGoal===heardShot)) {
+      // Follow a sound to its last location. Firing still requires sight.
+      this._pursuitTarget=heardShot;
+      this._lastSeenTargetPos.copy(heardShot.lastShotPos);
+      this._targetMemoryT=3.6;
+    }
+    if (!best && this._targetMemoryT <= 0 && this._quiet > 4) {
+      const ally = teammateInCombat(this, characters);
+      if (ally) {
+        this._pursuitTarget = ally.target;
+        this._lastSeenTargetPos.copy(ally._lastSeenTargetPos);
+        this._targetMemoryT = 5;
+      }
+    }
     if (best) {
       this._pursuitTarget = best;
       this._lastSeenTargetPos.copy(best.pos);
@@ -436,7 +471,7 @@ export class Bot {
     // seen instead of forgetting a fight the instant someone rounds a corner.
     if (!this.target && this._targetMemoryT > 0 && this._pursuitTarget?.alive &&
         (this.hp || 0) + (this.shield || 0) >= 65 &&
-        ((this._pursuitTarget.score || 0) >= (this.score || 0) || !this.shopping)) {
+        ((this._pursuitTarget.score || 0) >= (this.score || 0) || !this.shopping || this._quiet>3)) {
       this.combatIntent = 'pursue';
     }
     this.repath(false);
@@ -449,8 +484,20 @@ export class Bot {
     for (const it of items) {
       if (!it.active || it === this.avoid) continue;
       const d = it.def.pos.distanceTo(this.pos);
-      if (d > 95) continue;
-      const utility = pickupUtility(this, it.def, d, { ...context, weaponPickupAmmo: WEAPON_PICKUP_AMMO });
+      if (d > (this.world.mounted ? 155 : 95)) continue;
+      // A dropped badge is a local scramble, not a map-wide beacon.
+      if (it.temporary && d > 32 && this.lootLock <= 0 && !this._noticedDropPending) continue;
+      let ahead = 0, crowd = 0, rivals = 0;
+      for (const rival of context.characters || []) {
+        if (!rival.alive || rival === this) continue;
+        const d2 = rival.pos.distanceToSquared(it.def.pos);
+        if (rival._strategyGoal === it && d2 < d*d) ahead += rival.team === this.team ? 2 : 1;
+        if (d2 < 15*15) crowd++;
+        if (rival.team!==this.team && (d2 < 15*15 || (rival._strategyGoal===it && d2 < 38*38))) rivals++;
+      }
+      const utility = pickupUtility(this, it.def, d, {
+        leaderScore: context.leaderScore, ahead, crowd, rivals, quiet:context.quiet, weaponPickupAmmo: WEAPON_PICKUP_AMMO,
+      }) + (this._strategyGoal === it ? 10 : 0);
       if (utility > bs) { bs = utility; best = it; }
     }
     this._lootUtility = bs;
@@ -459,6 +506,7 @@ export class Bot {
 
   // Repath occasionally, or when the path is exhausted
   repath(force) {
+    if (this.grind || this._directGoal) return;
     // Kill notifications can arrive inside the damage/death call stack. Defer
     // all waypoint visibility checks and pathfinding to this staggered think.
     if (this._noticedDropPending) {
@@ -520,7 +568,7 @@ export class Bot {
       route = this._pathTowardPosition(from, loot.def.pos);
     } else {
       const to = this._randomRoamWaypoint(from);
-      goal = `roam:${to}`;
+      goal = null;
       route = this._findPath(from, to, { avoidWater: true });
     }
     this._strategyGoal = goal;
@@ -541,6 +589,41 @@ export class Bot {
       return path;
     }
     return null;
+  }
+
+  // A new destination can still start with the same blocked approach.
+  // Back out along a clear lane before asking the graph for another route.
+  _breakStall() {
+    const blocked = this.world.waypoints[this.path?.[this.pathIdx]]?.pos || this.shopping?.def.pos;
+    const bearing = blocked ? Math.atan2(blocked.x-this.pos.x, blocked.z-this.pos.z) : this.aimYaw;
+    const swimming = this._waterZone()?.underwaterArena;
+    const goal = this.pos.clone();
+    let best = -Infinity;
+    for (let i=0; i<12; i++) {
+      const angle = bearing + i*Math.PI/6;
+      const dx = Math.sin(angle), dz = Math.cos(angle);
+      for (const length of [10,6,3]) {
+        const x = this.pos.x + dx*length, z = this.pos.z + dz*length;
+        goal.set(x,this.pos.y,z);
+        if (!hasRouteClearance(this.pos,goal,this.world,this.radius) ||
+            !hasLOS(this.eye(),goal.clone().addScaledVector(UPY,1.35),this.world)) continue;
+        if (!swimming && (this._inLava(x,this.pos.y,z) || this._isOpenWaterAt(x,z) ||
+            !this._hasWalkableSupportAt(x,z))) continue;
+        const score = length - Math.cos(angle-bearing)*3 + rand(0,2);
+        if (score>best) {
+          best = score;
+          this._directGoal = goal.clone();
+        }
+        break;
+      }
+    }
+    this._directTime = this._directGoal ? (swimming ? 3 : 1.65) : 0;
+    this.path = null;
+    this._strategyGoal = null;
+    this._strategyGoalType = null;
+    this.lootLock = 0;
+    if (this.shopping) { this.avoid = this.shopping; this.avoidT = 12; }
+    this.shopping = null;
   }
 
   _evasionWaypoint(from, target) {
@@ -628,22 +711,7 @@ export class Bot {
   // biased toward the current up so it doesn't flip-flop between two surfaces.
   _nearSurf() {
     const mid = this.pos.clone().addScaledVector(this.up, this.height * 0.5);
-    return this._nearSurfAt(mid);
-  }
-
-  _nearSurfAt(point) {
-    let best = null, bd = Infinity;
-    for (const c of this.world.colliders) {
-      if (c.type !== 'box') continue;
-      const cx = clamp(point.x, c.min.x, c.max.x), cy = clamp(point.y, c.min.y, c.max.y), cz = clamp(point.z, c.min.z, c.max.z);
-      const dx = point.x - cx, dy = point.y - cy, dz = point.z - cz;
-      let d2 = dx * dx + dy * dy + dz * dz;
-      if (d2 <= 1e-4) continue;
-      const n = cardinal(new THREE.Vector3(dx, dy, dz));
-      if (n.dot(this.up) > 0.9) d2 -= 9;
-      if (d2 < bd) { bd = d2; best = n; }
-    }
-    return best;
+    return prismUp(this.world,mid,this.up);
   }
 
   /* PRISM RUN: bots wall-walk too. They head for a goal (an enemy, else a
@@ -652,7 +720,6 @@ export class Bot {
   updateEscher(dt, characters, fire) {
     if (!this.up) this.up = new THREE.Vector3(0, 1, 0);
     if (!this._nrm) this._nrm = new THREE.Vector3();
-    const UPY = new THREE.Vector3(0, 1, 0);
     const up = this.up;
 
     this.thinkTimer -= dt;
@@ -700,7 +767,7 @@ export class Bot {
 
     // move toward the goal, flattened onto the surface we're standing on
     const moveScale = this.world.characterMoveScale?.(this) || 1;
-    const speed = this.world.playerSpeed * moveScale * 0.8 * (this.speedMult || 1);
+    let speed = this.world.playerSpeed * moveScale * 0.8 * (this.speedMult || 1);
     const toGoal = new THREE.Vector3().subVectors(goal, this.pos);
     const goalUp = toGoal.dot(up);                         // how far the goal is "above" us
     const mv = toGoal.clone().addScaledVector(up, -goalUp);
@@ -792,6 +859,7 @@ export class Bot {
       return;
     }
 
+    this._quiet += dt;
     this.thinkTimer -= dt;
     if (this.thinkTimer <= 0) {
       this.thinkTimer = 0.4;
@@ -803,6 +871,13 @@ export class Bot {
     this.avoidT -= dt;
     this._targetMemoryT = Math.max(0, this._targetMemoryT - dt);
     this._combatRouteT = Math.max(0, this._combatRouteT - dt);
+    this._directTime -= dt;
+    this._waterRecoveryT = Math.max(0, this._waterRecoveryT - dt);
+    if (this._directGoal && (this._directTime <= 0 || this.pos.distanceToSquared(this._directGoal)<2)) {
+      this._directGoal = null;
+      this.path = null;
+      this.thinkTimer = 0;
+    }
     if (this.avoidT <= 0) this.avoid = null;
 
     // Stuck detection: no progress while wanting to move → hop (clears ledge
@@ -811,17 +886,12 @@ export class Bot {
     this._stuckCheck -= dt;
     if (this._stuckCheck <= 0) {
       this._stuckCheck = 1.5;
-      const wantsMove = this.target || (this.path && this.pathIdx < this.path.length);
-      if (wantsMove && this.pos.distanceTo(this._lastPos) < 0.6) this.stuckT += 1.5;
+      const wantsMove = this.target || this.shopping || this.path?.length;
+      if (wantsMove && this.pos.distanceTo(this._lastPos) < 2.4) this.stuckT += 1.5;
       else this.stuckT = 0;
       this._lastPos.copy(this.pos);
       if (this.stuckT >= 3) {
-        if (this.shopping) { this.avoid = this.shopping; this.avoidT = 12; }
-        this.shopping = null;
-        this.lootLock = 0;
-        this._strategyGoal = null;
-        this._strategyGoalType = null;
-        this.repath(true);
+        this._breakStall();
         this._combatRouteT = 2.5;
         this.stuckT = 0;
       } else if (this.stuckT >= 1.5 && this.grounded) {
@@ -843,11 +913,22 @@ export class Bot {
     if (!water && !vine) this._waterRecoveryPath = false;
     const moveScale = this.world.characterMoveScale?.(this) || 1;
     const waterMoveMult = water?.waterfall ? 0.68 : waterSpeedMultiplier(this, water);
-    const speed = this.world.playerSpeed * moveScale * 0.82 * (this.speedMult || 1) * waterMoveMult;
+    let speed = this.world.playerSpeed * moveScale * 0.82 * (this.speedMult || 1) * waterMoveMult;
     // Solar Flare exterior (and similar) override gravity via gravityAt — use the
     // local field so roof fights don't strafe like indoor full-G combat.
     const localGrav = this.world.gravityAt?.(this.pos, this) ?? this.world.gravity;
     const lowGrav = localGrav < 12;
+    const exposed = !!(this.world.orrery || this.world.cometField);
+    if (this.world.orrery && this.grounded && !this._directGoal &&
+        (!this.target || this.pos.distanceToSquared(this.target.pos)>18*18)) {
+      const pose = this.world.orrery.pose;
+      const end = orreryCrossing(this.pos,pose,this.world.playerSpeed*.82);
+      if (end) {
+        this._directGoal = new THREE.Vector3(...end);
+        this._directTime = pose.seconds;
+        this.vel.y = 0;
+      }
+    }
     let moveX = 0, moveZ = 0;
 
     // --- navigation ---
@@ -855,8 +936,26 @@ export class Bot {
     if (this.path && this.pathIdx < this.path.length) {
       wpTarget = this.world.waypoints[this.path[this.pathIdx]].pos;
       const flatD = Math.hypot(wpTarget.x - this.pos.x, wpTarget.z - this.pos.z);
-      // flat platform tops now — no sphere shoulders to avoid, keep it tight
-      if (flatD < 2.2 && Math.abs(wpTarget.y - this.pos.y) < 3) this.pathIdx++;
+      const from = this.path[this.pathIdx], to = this.path[this.pathIdx+1];
+      const link = flatD<2.2 && this.world.skateLinks?.find(l=>l.nodes.includes(from) && l.nodes.includes(to));
+      const drop = this.world.waypoints[from].drops?.has(to);
+      if(drop && this.grounded && flatD<1.12 && Math.abs(wpTarget.y-this.pos.y)<.6) {
+        this._directGoal = this._dropGoal = this.world.waypoints[to].pos;
+        this._directTime = this.pos.distanceTo(this._dropGoal)/speed+.4;
+        this.pathIdx++;
+      } else if (link && link.rail!==this.world.induction && this.grounded && !this.grindLock &&
+          flatD<1.25 && Math.abs(wpTarget.y-this.pos.y)<.45) {
+        const sign = link.nodes[0]===from ? 1 : -1;
+        const segment = sign===1 ? link.rail.segments[0] : link.rail.segments.at(-1);
+        const intercept = wpTarget.clone().addScaledVector(segment.dir,sign*3.5);
+        this.vel.subVectors(intercept,this.pos).multiplyScalar(1.7);
+        this.vel.y = this.world.jumpVel;
+        this._canalLaunch = true;
+        this.grounded = false;
+        this.pathIdx++;
+      } else if (!link && !drop && flatD < (this.world.mounted ? 5 : 2.2) && Math.abs(wpTarget.y-this.pos.y)<3) {
+        this.pathIdx++;
+      }
     }
 
     // Final approach: waypoints only get you *near* an item — walk the last
@@ -867,8 +966,10 @@ export class Bot {
       const lp = shop.def.pos;
       const fd = Math.hypot(lp.x - this.pos.x, lp.z - this.pos.z);
       // low grav: only beeline on the same flat — a straight walk can cross a void gap
-      const [maxD, maxDy] = lowGrav ? [5, 1] : [12, 2.5];
-      if (fd < maxD && Math.abs(lp.y - this.pos.y) < maxDy) wpTarget = lp;
+      const [maxD, maxDy] = lowGrav ? [5, 1] : this.world.mounted ? [42, 5] :
+        water?.underwaterArena ? [12, 12] : [12, 2.5];
+      if (fd < maxD && Math.abs(lp.y - this.pos.y) < maxDy &&
+          hasRouteClearance(this.pos,lp,this.world,.38) && !this.world.crossesRiver?.(this.pos,lp)) wpTarget = lp;
     }
 
     // Water is a navigation hazard for bots: normal combat/loot steering can
@@ -889,7 +990,15 @@ export class Bot {
     }
 
     const bank = this._strategyGoalType === 'bank' ? this.world.jackpot : null;
-    if (bank && bank.progress < 1 && bank.zone === this._strategyGoal) {
+    if (this._directGoal && !waterRecoveryGoal && !waterVineGoal) {
+      wpTarget = this._directGoal;
+      const dx = wpTarget.x-this.pos.x, dz = wpTarget.z-this.pos.z;
+      const distance = Math.max(.1,Math.hypot(dx,dz));
+      moveX = dx/distance;
+      moveZ = dz/distance;
+      this.facing = this.target ? Math.atan2(this.target.pos.x-this.pos.x,this.target.pos.z-this.pos.z)
+        : Math.atan2(dx,dz);
+    } else if (bank && bank.progress < 1 && bank.zone === this._strategyGoal) {
       const goal = this.pos.distanceToSquared(bank.zone) < 30 ? bank.zone : (wpTarget || bank.zone);
       const x = goal.x - this.pos.x, z = goal.z - this.pos.z;
       const d = Math.hypot(x, z);
@@ -928,8 +1037,11 @@ export class Bot {
         const hca = Math.cos(this.moveAngle), hsa = Math.sin(this.moveAngle);
         const hopX = to.x * hca - to.z * hsa;
         const hopZ = to.z * hca + to.x * hsa;
+        const flight = this.world.jumpVel / localGrav;
         if (this.grounded && Math.random() < 0.22 &&
-            this._hasWalkableSupportAt(this.pos.x + hopX * 2.6, this.pos.z + hopZ * 2.6)) {
+            this._hasWalkableSupportAt(this.pos.x + hopX * 2.6, this.pos.z + hopZ * 2.6) &&
+            (!exposed || this._hasWalkableSupportAt(this.pos.x + (this.vel.x+hopX*speed)*flight,
+              this.pos.z + (this.vel.z+hopZ*speed)*flight))) {
           this.vel.y = this.world.jumpVel;
         }
       }
@@ -1007,8 +1119,9 @@ export class Bot {
       const lavaNow = this._inLava(this.pos.x, this.pos.y, this.pos.z);
       const probeX = this.pos.x + moveX * 2.1;
       const probeZ = this.pos.z + moveZ * 2.1;
-      const lipX = this.pos.x + moveX * 4.4;
-      const lipZ = this.pos.z + moveZ * 4.4;
+      const lookAhead = wpTarget && !this.target ? clamp(this.pos.distanceTo(wpTarget),2.1,4.4) : 4.4;
+      const lipX = this.pos.x + moveX * lookAhead;
+      const lipZ = this.pos.z + moveZ * lookAhead;
       if (this._inLava(probeX, this.pos.y, probeZ)) {
         const away = this._lavaAvoidVector(probeX, probeZ);
         moveX = away.x;
@@ -1019,7 +1132,7 @@ export class Bot {
         moveX = away.x;
         moveZ = away.z;
         if (this.grounded) this.vel.y = Math.max(this.vel.y, this.world.jumpVel * 0.75);
-      } else if ((!water || wading) && (
+      } else if ((!water || wading) && (this.grounded || !this.world.riverExit) && (
         this._isOpenWaterAt(probeX, probeZ) || this._isOpenWaterAt(lipX, lipZ)
       )) {
         // Prefer the nearer hazard so we don't "avoid" a far lip while already
@@ -1034,21 +1147,39 @@ export class Bot {
         if (this.grounded && !this._isOpenOceanAt(hazardX, hazardZ)) {
           this.vel.y = Math.max(this.vel.y, this.world.jumpVel * 0.35);
         }
-      } else if (this.grounded && !vine && (!water || wading) && (
-        !this._hasWalkableSupportAt(probeX, probeZ) ||
-        !this._hasWalkableSupportAt(lipX, lipZ)
-      )) {
-        // Asteroid lips / Solar Flare outer hull: no floor ahead means void.
-        const nearVoid = !this._hasWalkableSupportAt(probeX, probeZ);
-        const away = this._voidAvoidVector(
-          nearVoid ? probeX : lipX,
-          nearVoid ? probeZ : lipZ,
-        );
-        moveX = away.x;
-        moveZ = away.z;
+      } else if (this.grounded && !vine && (!water || wading) &&
+        !(this._directGoal && this._directGoal===this._dropGoal)) {
+        const nearVoid = !this._supportedLane(probeX,probeZ);
+        if (nearVoid || !this._supportedLane(lipX,lipZ)) {
+          const x=nearVoid ? probeX : lipX, z=nearVoid ? probeZ : lipZ;
+          if(exposed) {
+            const away = skirtGap(this.pos,this.vel,x,z,(x,z)=>this._supportedLane(x,z));
+            moveX = away.x;
+            moveZ = away.z;
+          } else {
+            const dx=this.pos.x-x-x*.08, dz=this.pos.z-z-z*.08, length=Math.hypot(dx,dz)||1;
+            moveX=dx/length;
+            moveZ=dz/length;
+          }
+        }
       }
       if (this.world.mounted && Math.hypot(moveX, moveZ) > 0.05) {
         const desiredHorseHeading = Math.atan2(moveX, moveZ);
+        const turn = Math.abs(angDiff(desiredHorseHeading,this.horseHeading));
+        const distance = wpTarget ? this.pos.distanceTo(wpTarget) : 0;
+        this.galloping = turn < .48 && distance > 22 && !this.target &&
+          this.gallopStamina > (this.galloping ? .001 : 3);
+        if (this.galloping) {
+          this.gallopStamina = Math.max(0,this.gallopStamina-dt);
+          speed = this.world.horseGallopSpeed * (this.speedMult || 1);
+        } else {
+          this.gallopStamina = Math.min(this.world.horseGallopDuration,
+            this.gallopStamina + dt*this.world.horseGallopRecharge);
+          // A full-speed turn has a wider radius than a pickup.
+          if (!this.target || this.combatIntent !== 'engage') {
+            speed *= clamp(1 - turn*.68,.09,1) * clamp(distance/9,.35,1);
+          }
+        }
         const maxHorseTurn = (this.world.horseTurnRate || 1.45) * dt;
         this.horseHeading += clamp(
           angDiff(desiredHorseHeading, this.horseHeading),
@@ -1070,9 +1201,8 @@ export class Bot {
     if (vine) this._applyVineMotion(vine, dt, moveX, moveZ, wpTarget);
     else if (water && !wading && !this._canalLaunch) {
       this._applyWaterMotion(water, dt, wpTarget);
-      // Open-ocean recovery: keep a real swim toward the ladder. Default water
-      // drag otherwise leaves bots paddling forever far from the rig.
-      if (water.openOcean && waterRecoveryGoal) {
+      // Carry enough speed through the water to reach the ladder or bank.
+      if ((water.openOcean || this.world.riverExit) && waterRecoveryGoal) {
         const toX = waterRecoveryGoal.x - this.pos.x;
         const toZ = waterRecoveryGoal.z - this.pos.z;
         const d = Math.hypot(toX, toZ);
@@ -1131,7 +1261,7 @@ export class Bot {
     if (this.horseVisual) {
       this.horseVisual.rotation.y = this.horseHeading - this.aimYaw;
       const pace = Math.min(1, Math.hypot(this.vel.x, this.vel.z) / Math.max(1, this.world.playerSpeed));
-      const gait = performance.now() * 0.012;
+      const gait = performance.now() * (this.galloping ? .019 : .012);
       ride(this.horseVisual, this.horseLegs, gait, pace);
       this.horseVisual.position.y = Math.abs(Math.sin(gait * 2)) * 0.035 * pace;
     }
@@ -1263,7 +1393,7 @@ export class Bot {
       if (
         pointInZoneXZ(z, this.pos.x, this.pos.z) &&
         midY >= (z.bottomY ?? z.surfaceY - 4) - 0.4 &&
-        this.pos.y < z.surfaceY + 0.35
+        this.pos.y < z.surfaceY + (z.surfaceMargin ?? .35)
       ) return z;
     }
     return null;
@@ -1326,7 +1456,6 @@ export class Bot {
 
   _waterRecoveryGoal(zone, dt) {
     if (zone.waterfall) return null;
-    this._waterRecoveryT = Math.max(0, (this._waterRecoveryT || 0) - dt);
     this.lootLock = 0;
     this.shopping = null;
 
@@ -1338,6 +1467,15 @@ export class Bot {
         this._waterRecoveryPath = false;
         return ladderGoal;
       }
+    }
+
+    if (this.world.riverExit) {
+      if (this._waterRecoveryT<=0) {
+        this._directGoal = this.world.riverExit(this.pos);
+        this._directTime = this._waterRecoveryT = this._directGoal
+          ? 1.5 + this.pos.distanceTo(this._directGoal)/4 : .8;
+      }
+      if (this._directGoal) return this._directGoal;
     }
 
     const vineGoal = this._nearbyVineGoal(urgent ? 26 : 16);
@@ -1383,7 +1521,7 @@ export class Bot {
 
   _pointInAnyWater(pos) {
     for (const zone of this.world.waterZones || []) {
-      if (!this._pointInWater(pos, zone)) continue;
+      if (zone.underwaterArena || !this._pointInWater(pos, zone)) continue;
       // Waypoints on a flooded slab still have dry footing — keep them on the
       // dry graph so pathfinding doesn't abandon the whole platform.
       if (this._hasDrySupportOverWater(pos.x, pos.z, zone.surfaceY, pos.y)) continue;
@@ -1417,7 +1555,7 @@ export class Bot {
       if (x < c.min.x || x > c.max.x || z < c.min.z || z > c.max.z) continue;
       const top = c.max.y;
       // Wading: a floor near our feet counts even when flood water sits above it.
-      if (top > refY - 2.6 && top < refY + 1.2) return true;
+      if (top > surfaceY - 1.5 && top > refY - 2.6 && top < refY + 1.2) return true;
       // Bridges / platforms above the waterline (classic river case).
       if (top > surfaceY + 0.05 && top < refY + 1.2) return true;
     }
@@ -1426,6 +1564,21 @@ export class Bot {
 
   // Walkable footing under an XZ sample — used to stay on asteroid / Solar
   // Flare platforms instead of walking into the kill void.
+  _supportedLane(x,z) {
+    if (this._hasWalkableSupportAt(x,z)) return true;
+    // Compare a steep approach to the slope underfoot, including its landing.
+    const {x:sx,y,z:sz}=this.pos;
+    for(const ramp of this.world.ramps || []){
+      if(!inRampFootprint(ramp,(sx+x)*.5,(sz+z)*.5,.25))continue;
+      const h0=rampSurfaceY(ramp,sx,sz);
+      if(Math.abs(h0-y)>.8)continue;
+      const h1=rampSurfaceY(ramp,x,z);
+      if(Math.abs(h1-h0)<.2)continue;
+      if(inRampFootprint(ramp,x,z) || this._hasWalkableSupportAt(x,z,h1))return true;
+    }
+    return false;
+  }
+
   _hasWalkableSupportAt(x, z, refY = this.pos.y) {
     for (const c of this.world.colliders || []) {
       if (c.type === 'box') {
@@ -1449,21 +1602,8 @@ export class Bot {
       }
     }
     for (const r of this.world.ramps || []) {
-      if (r.oriented) {
-        if (!inRampFootprint(r, x, z)) continue;
-        const surf = rampSurfaceY(r, x, z);
-        if (surf > refY - 2.8 && surf < refY + 1.4) return true;
-        continue;
-      }
-      const along = r.axis === 'x' ? x : z;
-      const cross = r.axis === 'x' ? z : x;
-      const min = r.axis === 'x' ? r.minX : r.minZ;
-      const max = r.axis === 'x' ? r.maxX : r.maxZ;
-      const crossMin = r.axis === 'x' ? r.minZ : r.minX;
-      const crossMax = r.axis === 'x' ? r.maxZ : r.maxX;
-      if (cross < crossMin || cross > crossMax || along < min || along > max) continue;
-      const t = (along - min) / Math.max(1e-6, max - min);
-      const surf = r.h0 + (r.h1 - r.h0) * t;
+      if (!inRampFootprint(r, x, z)) continue;
+      const surf = rampSurfaceY(r, x, z);
       if (surf > refY - 2.8 && surf < refY + 1.4) return true;
     }
     // Hatch / maintenance ladders: the column is an intentional drop, not void.
@@ -1473,16 +1613,6 @@ export class Bot {
       if (v.maxY > refY - 2 && v.minY < refY + 3) return true;
     }
     return false;
-  }
-
-  _voidAvoidVector(x, z) {
-    // Retreat from the unsupported sample toward current footing / map center.
-    let ax = this.pos.x - x;
-    let az = this.pos.z - z;
-    ax += -x * 0.08;
-    az += -z * 0.08;
-    const len = Math.hypot(ax, az) || 1;
-    return { x: ax / len, z: az / len };
   }
 
   _nearestDrySupportGoal() {
@@ -1611,23 +1741,18 @@ export class Bot {
     }
 
     const eyeY = this.pos.y + 1.55;
-    let targetVy = eyeY < zone.surfaceY - 0.25 ? 1.05 : -0.25;
+    let targetVy;
     if (zone.underwaterArena) {
-      // Underwater arenas are intentional combat volumes, not hazards to
-      // escape horizontally. Dive toward the current route/loot/opponent, but
-      // spend the last part of the breath window swimming straight for air.
-      const desiredY = (this._drownT || 0) > 28
-        ? zone.surfaceY + 0.2
-        : (wpTarget?.y ?? this.target?.pos?.y ?? zone.surfaceY - 5);
-      targetVy = clamp((desiredY - this.pos.y) * 0.65, -4.2, 5.4);
+      const rise = this.world.playerSpeed * .82;
+      this._surfacing = this._drownT > 0 && (this._surfacing ||
+        needsAir(this._drownT, zone.surfaceY - eyeY, rise));
+      const desiredY = wpTarget?.y ?? this.target?.pos?.y ?? this.pos.y;
+      targetVy = this._surfacing ? rise : clamp((desiredY - this.pos.y) * 1.7, -7.5, rise);
+      if (this._surfacing) targetVy = liftCurrent(zone, this.pos, targetVy);
+    } else {
+      targetVy = eyeY < zone.surfaceY+.15 ? this.world.playerSpeed*.82 : this.world.jumpVel*.78;
     }
-    const nearSurface = eyeY > zone.surfaceY - 0.35;
-    if (!zone.underwaterArena && nearSurface && (this.grounded || (this._waterHopT || 0) <= 0)) {
-      targetVy = this.world.jumpVel * 0.72;
-      this._waterHopT = 0.8;
-    }
-    this._waterHopT = Math.max(0, (this._waterHopT || 0) - dt);
-    this.vel.y = THREE.MathUtils.damp(this.vel.y, targetVy + this.world.gravity * dt, 8, dt);
+    this.vel.y = THREE.MathUtils.damp(this.vel.y, targetVy, 8, dt) + this.world.gravity * dt;
     const drag = Math.exp(-2.8 * dt);
     this.vel.x *= drag;
     this.vel.z *= drag;

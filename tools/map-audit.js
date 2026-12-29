@@ -110,7 +110,7 @@ export function auditEnvironment(scene, world, mapId) {
       for (let i = 1; i < 20; i++) {
         const t = i / 20,
           p = start.clone().lerp(end, t);
-        p.y -= Math.sin(Math.PI * t) * route.sag;
+        p.y -= Math.sin(Math.PI * THREE.MathUtils.smoothstep(t, 0.16, 0.84)) * route.sag;
         for (const side of [-0.4, 0, 0.4]) {
           const sample = p.clone().addScaledVector(normal, route.width * side);
           check(
@@ -310,7 +310,7 @@ export function auditEnvironment(scene, world, mapId) {
   if (
     world.environmentRoutes ||
     world.environmentBasinRoute ||
-    ["mycelium", "arena", "fortress", "city"].includes(mapId)
+    ["mycelium", "arena", "fortress", "city", "reef"].includes(mapId)
   )
     check(components.length === 1, "Disconnected environment navigation");
   const blockedSpawns = world.spawns.ffa
@@ -326,7 +326,7 @@ export function auditEnvironment(scene, world, mapId) {
       return pointHitsWorld(p.clone().add(up), 0.35, world);
     })
     .map((p) => p.toArray());
-  if (mapId !== "reef") check(blockedSpawns.length === 0, "Spawn clearance");
+  check(blockedSpawns.length === 0, "Spawn clearance");
   return {
     map: mapId,
     transit,

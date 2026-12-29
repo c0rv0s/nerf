@@ -59,7 +59,7 @@ const stats = page => page.evaluate(() => {
 async function open(name, room = '', relay = false) {
   const page = await browser.newPage({ viewport: { width: 1160, height: 730 }, serviceWorkers: 'block' });
   pages.push(page);
-  page.on('pageerror', e => { errors.push(e); console.error(name, e.message); });
+  page.on('pageerror', e => { if (!errors.length) console.error(name, e.stack); errors.push(e); });
   page.on('console', msg => {
     if (msg.type() === 'error') console.error(name, msg.text().slice(0, 250));
   });
@@ -181,6 +181,42 @@ try {
   await wait(fallback, () => !!document.pointerLockElement && __game().player.alive);
   const start = await fallback.evaluate(() => __game().player.pos.toArray());
   const id = (await stats(fallback)).slot;
+  const direction = () => {
+    const t=__game().world.tide;
+    return [t.seed,t.directionX,t.directionZ];
+  };
+  let wave;
+  if(arena==='tidebreaker'){
+    wave=await host.evaluate(direction);
+    assert.deepEqual(await guest.evaluate(direction),wave);
+    assert.deepEqual(await fallback.evaluate(direction),wave);
+  }
+  if (arena === 'reef') {
+    await host.evaluate(id => {
+      const ch = __game().remoteHumans.get(id);
+      ch._drownT = 23;
+    }, id);
+    await wait(fallback, () => __game().player._drownT >= 23);
+    await wait(fallback, () => document.querySelector('#jetpackstatus').textContent.includes('AIR '));
+    console.log('Relay swimmer received the breath countdown');
+  }
+  if (arena === 'arena') {
+    for (const page of [host, guest, fallback]) {
+      assert.deepEqual(await page.evaluate(() => {
+        const {world:w} = __game();
+        return [w.lifts.length, w.skateLinks.length, w.scoreTargets.filter(t => t.points === 100).length];
+      }), [5,8,3]);
+    }
+    await host.evaluate(() => {
+      const g = __game(), t = g.world.scoreTargets.at(-1);
+      g.projectiles.fire(g.player,t.pos.clone().setZ(t.pos.z + 4),t.normal.clone().negate(),'blaster');
+    });
+    await Promise.all([host,guest,fallback].map(page => wait(page, () => {
+      const t = __game().world.scoreTargets.at(-1);
+      return t.cooldown > 20 && !t.mesh.visible;
+    })));
+    console.log('Range hit reached both peers and broke the target');
+  }
   if (arena === 'city') {
     const seePose = (grounded, moving = false) => Promise.all([host, guest].map(page =>
       page.waitForFunction(({ id, grounded, moving }) => {
@@ -337,6 +373,11 @@ try {
   assert.equal(after[1].humans, 2);
   assert.ok(Math.abs(after[0].time - after[1].time) < 1);
   assert.equal(after[1].slot, id);
+  if(wave){
+    assert.deepEqual(await guest.evaluate(direction),wave);
+    assert.deepEqual(await fallback.evaluate(direction),wave);
+    console.log('Wave schedule survived join and host migration',wave);
+  }
   assert.ok(after[0].time <= before.time + 1);
   console.log('Reconnected and migrated', JSON.stringify(after));
   assert.deepEqual(errors, []);

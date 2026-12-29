@@ -3,6 +3,19 @@
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
+// Follow a supported tangent. On a ring the center can be the hazard.
+export function skirtGap(pos, velocity, x, z, supported) {
+  const d = Math.hypot(x-pos.x,z-pos.z) || 1;
+  const nx = (pos.x-x)/d, nz = (pos.z-z)/d;
+  const side = nz*velocity.x > nx*velocity.z ? 1 : -1;
+  for (const sign of [side,-side]) {
+    const tx = nx*.28 + nz*sign*.96, tz = nz*.28 - nx*sign*.96;
+    if (supported(pos.x+tx*2.6,pos.z+tz*2.6)) return {x:tx, z:tz};
+  }
+  if (supported(pos.x+nx*1.7,pos.z+nz*1.7)) return {x:nx,z:nz};
+  return {x:0,z:0};
+}
+
 export function leadTarget(point, origin, velocity, weapon, gravity) {
   if (!(weapon.speed > 0)) return;
   const time = Math.min(1.45, origin.distanceTo(point) / weapon.speed);
@@ -12,6 +25,24 @@ export function leadTarget(point, origin, velocity, weapon, gravity) {
 
 export function effectiveHealth(character) {
   return Math.max(0, Number(character?.hp) || 0) + Math.max(0, Number(character?.shield) || 0);
+}
+
+// Send one free teammate to the nearest unassisted fight.
+export function teammateInCombat(bot, characters) {
+  if (bot.team !== 'blue' && bot.team !== 'red') return null;
+  let nearest = null, rangeSq = 72 * 72;
+  for (const ally of characters) {
+    if (ally === bot || ally.team !== bot.team || !ally.alive || !ally.target?.alive ||
+        ally.target.team === bot.team || !ally._lastSeenTargetPos) continue;
+    const d2 = bot.pos.distanceToSquared(ally._lastSeenTargetPos);
+    if (d2 >= rangeSq) continue;
+    const covered = characters.some(ch => ch !== bot && ch !== ally && ch.alive && ch.team === bot.team &&
+      (ch.target === ally.target || ch._strategyGoal === ally.target));
+    if (covered) continue;
+    rangeSq = d2;
+    nearest = ally;
+  }
+  return nearest;
 }
 
 export function combatTargetScore(bot, enemy, distance, options = {}) {
@@ -49,7 +80,7 @@ export function pickupUtility(bot, def, distance, context = {}) {
   else if (kind === 'shield') value = shield >= 75 ? 0 : 70 + (75 - shield) * 1.45;
   else if (kind === 'speed') value = bot?.speedMult > 1 ? 0 : 92;
   else if (kind === 'jetpack') value = bot?.jetpack ? 0 : 78;
-  else if (kind === 'grapple') value = bot?.grapple ? 0 : 84;
+  else if (kind === 'grapple') value = bot?.grapple ? 0 : d < 14 ? 161 : 90;
   else if (kind === 'dual-blaster') value = bot?.dualBlaster ? 0 : 126;
   else if (kind === 'weapon' || kind === 'drop') {
     const weapon = def.weapon;
@@ -65,7 +96,17 @@ export function pickupUtility(bot, def, distance, context = {}) {
   }
 
   if (value <= 0) return -Infinity;
-  return value - d * 1.7;
+  // Nearby loot stays worth fighting over. Split long runs when another
+  // skater is already winning the race, especially on the same team.
+  const need = (kind === 'health' || kind === 'shield') && hp < 55;
+  // Allow a duel before sending the rest of the pack elsewhere.
+  const ahead = context.ahead || 0, crowd = context.crowd || 0;
+  const pressure = Math.min(1,ahead)*12 + Math.max(0,ahead-1)*58
+    + Math.min(1,crowd)*7 + Math.max(0,crowd-1)*26;
+  const contest = clamp((d - 7) / 18, 0, 1) * (need ? .25 : 1);
+  const duel = context.quiet && context.rivals===1 && crowd<=1 && ahead<=1 && !need;
+  const intercept = duel ? 52 * clamp((55-d)/22,0,1) : 0;
+  return value + intercept - d * (bot.world?.mounted ? .95 : 1.7) - contest * Math.min(145, pressure);
 }
 
 export function chooseCombatIntent(bot, target, loot, context = {}) {
