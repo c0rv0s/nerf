@@ -59,6 +59,7 @@ const CORE_ASSETS = [
   './src/neon-boulevard.js',
   './src/neon-routes.js',
   './src/solar-relay.js',
+  './src/soundtrack.js',
   './src/canopy-lodges.js',
   './src/neon-transit.js',
   './src/net-codec.js',

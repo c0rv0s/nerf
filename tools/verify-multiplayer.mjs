@@ -5,6 +5,7 @@ import { createServer, connect } from 'node:net';
 import { once } from 'node:events';
 import { mkdir } from 'node:fs/promises';
 import { LOBBY_MAPS, mapPlayerLimit } from '../src/map-rules.js';
+import { ARENA_THEMES } from '../src/soundtrack.js';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = new URL(process.env.NERF_TEST_URL || 'http://127.0.0.1:3000');
 assert.ok(['localhost', '127.0.0.1'].includes(base.hostname));
@@ -65,6 +66,9 @@ async function open(name, room = '', relay = false) {
   });
   page.setDefaultTimeout(18000);
   await page.addInitScript(({ relay, skew, delay, relayPort }) => {
+    window.Audio = class extends Audio {
+      constructor(...args) { super(...args); window.soundtrack = this; }
+    };
     const now = Date.now;
     Date.now = () => now() + skew;
     window.RTCPeerConnection = relay ? undefined : class extends RTCPeerConnection {
@@ -177,6 +181,12 @@ try {
   assert.deepEqual(direct.map(m => m.roster), [limit,limit], 'host and guest roster');
   const fallback = await open('Zip', room, true);
   await ready(fallback);
+  if (ARENA_THEMES[arena]) {
+    for (const client of [host, guest, fallback]) {
+      await client.waitForFunction(title => tracktitle.textContent === title &&
+        soundtrack.currentTime > .1 && !soundtrack.error, ARENA_THEMES[arena].title);
+    }
+  }
   await wait(fallback, () => traffic.frames > 25 && __mp().characters.filter(c => c.human).length === 3);
   assert.equal((await stats(fallback)).network, 'ws');
   assert.ok(await fallback.evaluate(() => traffic.frames > 5 * traffic.fullFrames));
@@ -392,6 +402,8 @@ try {
   }, { start, id, lastShot });
   if (arena === 'canopy') assert.equal(await host.evaluate(() => window.relaySide), -1, 'left-hand relay shot');
   const before = await stats(fallback);
+  const playhead = client => client.evaluate(() => [tracktitle.textContent, soundtrack.currentTime]);
+  const musicBefore = await Promise.all([playhead(guest), playhead(fallback)]);
   assert.equal(before.roster, limit, 'late join roster');
   console.log('Late join and firing', JSON.stringify(before));
   await fallback.evaluate(async () => {
@@ -406,6 +418,12 @@ try {
   await fallback.waitForFunction(epoch => __mp().authorityEpoch > epoch && __mp().seq >= 8, before.epoch);
   await ready(fallback);
   const after = await Promise.all([stats(guest), stats(fallback)]);
+  const musicAfter = await Promise.all([playhead(guest), playhead(fallback)]);
+  for (const [i, [title, time]] of musicAfter.entries()) {
+    assert.equal(title, musicBefore[i][0]);
+    assert.ok(time >= musicBefore[i][1], 'Music restarted during host migration');
+  }
+  console.log('Music continued through reconnection and host change', musicAfter);
   assert.deepEqual(after.map(m => m.roster), [limit,limit], 'migrated roster');
   assert.equal(after[0].epoch, after[1].epoch);
   assert.equal(after[1].humans, 2);

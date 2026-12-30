@@ -27,8 +27,9 @@ try {
   });
   assert.ok(installed.includes('/assets/vendor/three-r187.js'));
   assert.ok(installed.includes('/src/arena-outfits.js'));
+  assert.ok(installed.includes('/src/soundtrack.js'));
   assert.ok(installed.includes('/textures/pinball-grandstand.webp'));
-  assert.ok(installed.includes('/music/track1.mp3'));
+  assert.deepEqual(installed.filter(path => path.startsWith('/music/')), ['/music/track1.mp3']);
   for (const id of ['afterhours','powderkeg'])
     assert.ok(installed.includes('/assets/arenas/'+id+'.webp'));
   console.log(installed.length, 'core assets installed');
@@ -74,6 +75,15 @@ try {
     await enterPortal(page,id);
     // Finish background requests before navigating away.
     await page.evaluate(async()=> (await import('./src/audio.js')).warmAudioSamplesInBackground());
+    await page.waitForFunction(() => soundtrack.currentTime > .1 && !soundtrack.error);
+    if (await page.evaluate(() => navigator.onLine)) {
+      // Chrome can suspend a long stream before reading the final bytes.
+      await page.evaluate(() => { soundtrack.currentTime = soundtrack.duration * .65; });
+      await page.waitForFunction(() => !soundtrack.seeking && soundtrack.buffered.length &&
+        soundtrack.buffered.end(soundtrack.buffered.length - 1) >= soundtrack.duration - .1);
+    } else {
+      assert.equal(await page.textContent('#tracktitle'), 'Foam Dart Rumble');
+    }
   }
   for (const id of ['afterhours','powderkeg','oldwest']) {
     // Red Rock textures cache on the first visit.

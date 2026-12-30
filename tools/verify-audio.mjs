@@ -1,5 +1,6 @@
 // Check the live audio graph in a disposable Chrome profile.
 import { enterPortal } from './atrium.mjs';
+import { ARENA_THEMES, SHARED_MUSIC } from '../src/soundtrack.js';
 import assert from 'node:assert/strict';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const url = new URL(process.env.NERF_TEST_URL || 'http://127.0.0.1:3000');
@@ -71,14 +72,32 @@ try {
   assert.deepEqual(await values(), ['100', '0', '0', '100']);
   await enterPortal(page, 'pinball');
   await page.waitForFunction(() => __audio().musicRouted && soundtrack.currentTime > .25 && peak() > .01);
-  const first = await page.evaluate(() => {
-    const name = tracktitle.textContent;
-    soundtrack.currentTime = soundtrack.duration - .25;
-    return name;
-  });
-  await page.waitForFunction(name => tracktitle.textContent !== name && !soundtrack.paused &&
-    soundtrack.currentTime > .25 && peak() > .01, first);
-  console.log('Music-only playback and track transition', first, '→', await page.textContent('#tracktitle'));
+  async function finishTrack(name) {
+    await page.evaluate(() => { soundtrack.currentTime = soundtrack.duration - .25; });
+    await page.waitForFunction(title => tracktitle.textContent !== title && !soundtrack.paused &&
+      soundtrack.currentTime > .25 && peak() > .01, name);
+  }
+  const played = new Set();
+  while (played.size < SHARED_MUSIC.length) {
+    const [name, src] = await page.evaluate(() => [tracktitle.textContent, soundtrack.currentSrc]);
+    assert.ok(!played.has(name), 'Early repeat: ' + name);
+    played.add(name);
+    const track = SHARED_MUSIC.find(t => t.title === name);
+    assert.ok(track, 'Unexpected track on Pinball Panic: ' + name);
+    assert.equal(src, new URL(track.src, url).href);
+    await finishTrack(name);
+  }
+  console.log('Shared music rotation and reshuffle OK', [...played].join(' → '));
+  for (const [arena, theme] of Object.entries(ARENA_THEMES)) {
+    await page.evaluate(id => __start(id, 'ffa'), arena);
+    await page.waitForFunction(title => tracktitle.textContent === title && !soundtrack.paused &&
+      soundtrack.currentTime > .25 && peak() > .01, theme.title);
+    assert.equal(await page.evaluate(() => soundtrack.currentSrc), new URL(theme.src, url).href);
+    await finishTrack(theme.title);
+    const next = await page.textContent('#tracktitle');
+    assert.ok(played.has(next), 'Expected shared music after ' + theme.title);
+    console.log(arena, theme.title, '→', next);
+  }
   await page.evaluate(() => document.exitPointerLock());
   await page.click('#pauseprefs');
   await page.fill('#musicslider', '0');

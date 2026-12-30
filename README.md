@@ -194,6 +194,10 @@ Mouse look follows your system pointer settings. Mouse and touch sensitivity
 save separately from 10% to 300%.
 Settings saves separate levels for Master, Effects, Announcer and Music.
 
+Powder Keg, Red Rock Range, After Hours, the Orrery and Olympus Mons
+each open with an exclusive theme. Online play shuffles eleven shared tracks
+between themes and remembers the rotation across visits.
+
 ## Offline play
 
 On Android, open Settings for the install prompt. On iPhone and iPad,
@@ -250,7 +254,7 @@ movement, jumping and firing on High and counts live frame gaps over 50 ms.
 | `src/engine.js`, `src/bots.js` | Collision, line of sight, navigation and combat decisions |
 | `src/maps.js`, `src/map-rules.js` | Arena builders, starts and match rules |
 | `src/player.js`, `src/weapons.js`, `src/pickups.js` | Movement, blasters, projectiles and items |
-| `src/audio.js`, `src/audio-cues.js` | Web Audio mixer and sample library |
+| `src/audio.js`, `src/audio-cues.js`, `src/soundtrack.js` | Web Audio mixer, samples and music rotation |
 | `src/multiplayer.js`, `src/net-codec.js`, `server/index.js` | Transport, snapshots, lobbies and leaderboard |
 
 See [arcade artwork](docs/arcade-art.md) for the original illustration prompts.

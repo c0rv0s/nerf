@@ -36,6 +36,7 @@ import {
 } from './weapons.js';
 import { PickupManager } from './pickups.js';
 import { HUD } from './hud.js';
+import { createMusicRotation } from './soundtrack.js';
 import {
   sfx, setEffectsVolume, setEquipmentAudio, setListener, setMasterVolume, setMusicLevel,
   setRainAmbience, startWhomperWarmup, warmAudioSamplesInBackground,
@@ -124,23 +125,11 @@ const SOLAR_FLARE = { name: 'Solar Flare', color: '#ff4b24', isPlayer: false, ki
 const EVENT_BLAST_RADIUS = 10;
 const EVENT_BLAST_DAMAGE = 50;
 
-// Integrated loudness measured from each complete MP3, before the music fader.
-const MUSIC = [
-  { title: 'Foam Dart Rumble', src: './music/track1.mp3', lufs: -12.5 },
-  { title: 'Neon Foam Frenzy', src: './music/track2.mp3', lufs: -13 },
-  { title: 'Photon Draft', src: './music/photon-draft.mp3', lufs: -13.8 },
-  { title: 'Pixel Rush', src: './music/pixel-rush.mp3', lufs: -13.3 },
-  { title: 'Pixel Arena', src: './music/pixel-arena.mp3', lufs: -12.5 },
-  { title: 'Blaster Circuit', src: './music/blaster-circuit.mp3', lufs: -13.6 },
-  { title: 'Pixel Blast', src: './music/pixel-blast.mp3', lufs: -13.8 },
-];
+const soundtrack = createMusicRotation();
 const MUSIC_STALL_RECOVERY_MS = 6000;
 const MUSIC_MAX_RECOVERY_ATTEMPTS = 2;
 let musicEl = null;
-let musicIdx = -1;
-let loadedMusicIdx = -1;
-let preparedMusicIdx = -1;
-let currentTrackTitle = '';
+let loadedTrack = null;
 let musicShouldPlay = false;
 let musicRecoveryTimer = 0;
 let musicRecoveryAttempts = 0;
@@ -149,20 +138,13 @@ let musicUnlockAttempted = false;
 
 function updateTrackTitle() {
   const el = byId('tracktitle');
-  el.parentElement.hidden = !currentTrackTitle;
-  setText(el, currentTrackTitle || '');
+  el.parentElement.hidden = !musicShouldPlay;
+  setText(el, musicShouldPlay ? loadedTrack.title : '');
 }
 
 function syncMusicLevel() {
   if (!musicEl) return;
-  setMusicLevel(musicEl, musicShouldPlay ? musicMix : 0, MUSIC[loadedMusicIdx]?.lufs ?? -13);
-}
-
-function nextMusicIndex() {
-  if (!navigator.onLine || MUSIC.length <= 1) return 0;
-  let next = Math.floor(Math.random() * MUSIC.length);
-  while (next === musicIdx) next = Math.floor(Math.random() * MUSIC.length);
-  return next;
+  setMusicLevel(musicEl, musicShouldPlay ? musicMix : 0, loadedTrack?.lufs ?? -13);
 }
 
 function clearMusicRecovery() {
@@ -185,8 +167,7 @@ function recoverMusic() {
   musicRecoveryTimer = 0;
   if (!musicEl || !musicShouldPlay || document.hidden) return;
   if (musicRecoveryAttempts >= MUSIC_MAX_RECOVERY_ATTEMPTS) {
-    musicRecoveryAttempts = 0;
-    playMusicIndex(nextMusicIndex());
+    playNextTrack();
     return;
   }
   musicRecoveryAttempts++;
@@ -215,9 +196,7 @@ function ensureMusicElement() {
   musicEl.preload = 'auto';
   syncMusicLevel();
   musicEl.addEventListener('ended', () => {
-    clearMusicRecovery();
-    musicRecoveryAttempts = 0;
-    playMusicIndex(nextMusicIndex());
+    if (musicShouldPlay) playNextTrack();
   });
   musicEl.addEventListener('playing', () => {
     clearMusicRecovery();
@@ -232,43 +211,31 @@ function ensureMusicElement() {
   return musicEl;
 }
 
-function playMusicIndex(idx) {
-  if (!navigator.onLine) idx = 0;
-  const track = MUSIC[idx];
-  if (!track) return;
+function loadTrack(track) {
   ensureMusicElement();
-  musicShouldPlay = true;
-  clearMusicRecovery();
-  musicIdx = idx;
-  preparedMusicIdx = -1;
-  currentTrackTitle = track.title;
-  updateTrackTitle();
-  if (loadedMusicIdx !== idx) {
+  if (loadedTrack !== track) {
     musicEl.src = track.src;
-    loadedMusicIdx = idx;
+    loadedTrack = track;
   }
-  // A track change normally resets this implicitly, but make the new-match
-  // contract explicit even when the browser reuses a cached audio resource.
   try { musicEl.currentTime = 0; } catch { /* metadata may not be ready yet */ }
+}
+
+function playNextTrack(openingArena) {
+  clearMusicRecovery();
+  musicRecoveryAttempts = 0;
+  loadTrack(soundtrack.take(navigator.onLine, openingArena));
+  musicShouldPlay = true;
+  updateTrackTitle();
   syncMusicLevel();
   tryMusicPlay();
 }
 
-function prepareMusic(unlockPlayback = false) {
-  ensureMusicElement();
-  if (preparedMusicIdx < 0) {
-    const idx = nextMusicIndex();
-    const track = MUSIC[idx];
-    if (!track) return;
-    preparedMusicIdx = idx;
-    musicEl.src = track.src;
-    loadedMusicIdx = idx;
-    try { musicEl.currentTime = 0; } catch { /* metadata may not be ready yet */ }
-    musicEl.load();
-  }
-  if (!unlockPlayback || musicUnlockAttempted) return;
+function unlockMusic() {
+  if (musicShouldPlay || musicUnlockAttempted) return;
   musicUnlockAttempted = true;
-  syncMusicLevel();
+  ensureMusicElement();
+  // Unlock mobile playback with 10 ms of silence before the arena is known.
+  if (!loadedTrack) musicEl.src = 'data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==';
   musicEl.play().then(() => {
     if (!musicShouldPlay) {
       musicEl.pause();
@@ -280,19 +247,9 @@ function prepareMusic(unlockPlayback = false) {
 }
 
 function musicPlay() {
-  ensureMusicElement();
-  musicShouldPlay = true;
-  if (loadedMusicIdx < 0) {
-    startMatchMusic();
-    return;
-  }
+  if (!musicShouldPlay) return playNextTrack(G?.mapDef?.id);
   syncMusicLevel();
   tryMusicPlay();
-}
-
-function startMatchMusic() {
-  const idx = preparedMusicIdx >= 0 ? preparedMusicIdx : nextMusicIndex();
-  playMusicIndex(idx);
 }
 
 function musicStop() {
@@ -300,7 +257,6 @@ function musicStop() {
   clearMusicRecovery();
   musicEl?.pause();
   syncMusicLevel();
-  currentTrackTitle = '';
   updateTrackTitle();
 }
 
@@ -796,7 +752,7 @@ const vr = new VRControls({
     !(multiplayer.overlay && !multiplayer.overlay.hidden) && !multiplayer.isChatOpen(),
   onEnter: () => {
     clickcatch.classList.remove('arrival');
-    prepareMusic(true);
+    unlockMusic();
     perfTelemetry.frameMs.length = perfTelemetry.workMs.length = 0;
     document.exitPointerLock?.();
     mobileControls.reset();
@@ -1633,6 +1589,11 @@ function startHallOfFame() {
 
 async function startMatchProgressively(mapDef, mode, loadingToken, network = null) {
   const guest = network?.role === 'guest';
+  const freshMusic = network?.freshMusic !== false || !musicShouldPlay || G?.mapDef?.id !== mapDef.id;
+  if (freshMusic) {
+    musicStop();
+    loadTrack(soundtrack.peek(navigator.onLine, mapDef.id));
+  }
   const stage = async (progress, title) => {
     if (!setMapLoadingProgress(progress, title, loadingToken)) return false;
     await paintLoadingStage();
@@ -1878,7 +1839,7 @@ async function startMatchProgressively(mapDef, mode, loadingToken, network = nul
   setStyle(clickcatch, 'display', gameplayOverlayDisplay());
   renderFrame();
   requestPointerLock();
-  if (network?.freshMusic !== false) startMatchMusic();
+  if (freshMusic) playNextTrack(mapDef.id);
   else musicPlay();
   G.lastT = performance.now();
   startGameLoop();
@@ -4733,7 +4694,7 @@ voiceSlider.addEventListener('change', () => {
 });
 window.addEventListener('pointerdown', warmAudioSamplesInBackground, { capture: true, passive: true });
 window.addEventListener('keydown', warmAudioSamplesInBackground, true);
-multiplayer.overlay.addEventListener('click', () => prepareMusic(true), { once:true, capture:true });
+multiplayer.overlay.addEventListener('click', unlockMusic, { once:true, capture:true });
 updateGraphicsUI();
 updateTrackTitle();
 
@@ -4865,7 +4826,7 @@ const mobileControls = new MobileControls({
   },
   onPause: openMobilePause,
   onEngage() {
-    if (G?.atrium) prepareMusic(true);
+    if (G?.atrium) unlockMusic();
     enterMobileImmersiveMode();
   },
   shouldShow: () => !vr.active && !!G && !G.over && !G.paused && !mobilePauseOpen && !mapLoadInProgress &&
@@ -4913,7 +4874,7 @@ document.addEventListener('pointerlockchange', () => {
 });
 clickcatch.addEventListener('click', () => {
   warmAudioSamplesInBackground();
-  if (G?.atrium) prepareMusic(true);
+  if (G?.atrium) unlockMusic();
   else if (G && !G.over) musicPlay();
   if (G?.mpConnectionPaused) return;
   if (usesMobileControls()) {
@@ -7066,7 +7027,7 @@ window.__hall = () => startHallOfFame();
 
 function engage() {
   mobilePauseOpen = false;
-  prepareMusic(true);
+  unlockMusic();
   if (usesMobileControls()) enterMobileImmersiveMode();
   else requestPointerLock();
 }
