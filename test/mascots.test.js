@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BOT_NAMES, shuffledRoster } from '../src/map-rules.js';
-import { buildRunner } from '../src/skater-model.js';
+import { buildRunner, setRunnerDesign } from '../src/skater-model.js';
 import { buildRobot } from '../src/mascots.js';
 import { Parts } from '../src/toy-parts.js';
 import { SnapshotDeltaDecoder, SnapshotDeltaEncoder } from '../src/net-codec.js';
@@ -45,6 +45,43 @@ test('full and delta snapshots keep skaters separate from display names', () => 
     const [remote] = dec.decode(JSON.parse(JSON.stringify(enc.encode(snap)))).players;
     assert.equal(remote.design, design);
     assert.equal(remote.name, 'Nate');
+  }
+});
+
+test('every cast member keeps the arena outfit through design changes', () => {
+  const rider = buildRunner(0xffffff,true);
+  const skier = buildRunner(0xffffff,false,undefined,{skis:true});
+  const legs = buildRunner(0xffffff,false,undefined,{skis:true,legsOnly:true});
+  const standard = buildRunner(0xffffff,false);
+  for(const name of BOT_NAMES) {
+    const outfits = new Set();
+    for(const actor of [rider,skier,legs,standard]) {
+      setRunnerDesign(actor,name);
+      const {body,skis,mounted,legsOnly} = actor.runner;
+      const {attributes,groups} = body.geometry;
+      outfits.add(body.geometry);
+      assert.equal(body.name,name);
+      assert.equal(groups.length,2);
+      const joints = new Set();
+      const front=[-Infinity,-Infinity],back=[Infinity,Infinity];
+      let hat=0;
+      for(let i=0;i<attributes.position.count;i++) {
+        const j=attributes.skinIndex.getX(i);
+        joints.add(j);
+        if(j===2)hat=Math.max(hat,Math.abs(attributes.position.getX(i)));
+        if(j!==9&&j!==10)continue;
+        const z=attributes.position.getZ(i);
+        front[j-9]=Math.max(front[j-9],z);
+        back[j-9]=Math.min(back[j-9],z);
+      }
+      assert.ok(attributes.position.array.every(Number.isFinite));
+      assert.ok([...joints].every(i=>body.skeleton.bones[i]));
+      if(legsOnly)assert.deepEqual([...joints].sort((a,b)=>a-b),[0,3,4,5,6,9,10]);
+      if(mounted)assert.ok(hat>.43 && back.every(z=>z<-.31),name+' brim and spurs');
+      if(skis)assert.ok(front.every(z=>z>1.1) && back.every(z=>z<-.9),name+' tips and tails');
+      assert.equal(actor.runner.legs[0].wheels.length,skis||mounted ? 0 : 3);
+    }
+    assert.equal(outfits.size,4);
   }
 });
 

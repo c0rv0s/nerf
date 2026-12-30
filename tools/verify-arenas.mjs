@@ -203,6 +203,26 @@ try {
     });
     await page.waitForSelector('#endscreen.visible');
     await page.waitForTimeout(460);
+    await page.evaluate(id=>{
+      const g=__game(), slots=g.podiumPresentation.winnerSlots;
+      const skis=id==='powderkeg', mounted=id==='oldwest';
+      const legs=g.scene.getObjectByName('First-person skis');
+      if (!!legs!==skis || legs?.visible) throw Error(id+' first-person skis on podium');
+      if (g.world.skiSpray?.visible) throw Error(id+' ski spray on podium');
+      const check=(group,design)=>{
+        const rig=group.runner;
+        if(rig.skis!==skis || !!rig.horse!==mounted || rig.body.name!==design ||
+          rig.legs.some(l=>l.wheels.length!==(mounted||skis?0:3))) throw Error(id+' outfit for '+design);
+      };
+      for(const c of g.characters)if(c.mesh)check(c.mesh,c.design);
+      slots.forEach((slot,i)=>{
+        const {body}=slot.group.runner;
+        check(slot.group,g.victoryTransition.result.ranked[i].design);
+        body.computeBoundingBox();
+        const peak=slot.baseY+slot.hopHeight+(body.boundingBox.max.y+body.position.y)*slot.baseScale;
+        if(peak>=slot.name.position.y-slot.name.scale.y*.5) throw Error(id+' name covers '+body.name);
+      });
+    },id);
     await snap(id + '-podium');
     console.log(id, JSON.stringify({ ...stats, ...state }));
     if (stats.near.length) errors.push(id + " blocked spawns " + JSON.stringify(stats.near));

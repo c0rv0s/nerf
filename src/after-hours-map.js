@@ -173,12 +173,11 @@ function routes(park) {
   grid(regular,[-38,-29,29,38],14);
   grid([-46,-39.8,-32,-26,26,32,39.8,46],[-22,-12,-7,0,7,12,22],14);
   for(const [weapon,x,y,z] of [['hyper',-46,0,0],['zooka',48.1,0,0],['whomper',-30.8,0,35.4],
-    ['parasite',17.5,0,-35],['scatter',-46,7,30],['sidewinder',46,7,-30],['pulsar',-44,14,2],
-    ['blaster',44,14,-2]])loot('weapon',x,y,z,weapon);
+    ['parasite',17.5,0,-35],['scatter',-46,7,30],['sidewinder',46,7,-30],['pulsar',-44,14,2]])
+    loot('weapon',x,y,z,weapon);
   for(const [weapon,x,y,z] of [['scatter',-42,7,30],['sidewinder',42,7,-30],['zooka',-43,14,-6],['hyper',42,14,7]])
     loot('ammo',x,y,z,weapon);
   loot('gold',-2,0,36);loot('silver',0,0,-35);
-  loot('dual-blaster',-19.5,0,-32.4);
   loot('speed',30.14,0,36.5);
   for(const s of sides) {
     loot('health',s*49,0,31*s);

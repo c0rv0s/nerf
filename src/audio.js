@@ -384,7 +384,7 @@ export function flyBy(p) {
 
 export function audioStats() {
   return { state: ctx?.state, arena, activeSamples, activeSpatial,
-    jetpack: motors.has('motor'), winch: motors.has('winch'), rail: motors.has('rail'),
+    jetpack: motors.has('motor'), winch: motors.has('winch'), rail: motors.has('rail'), skis: motors.has('skis'),
     effects: sampleBuffers.has(SPRITE), calls: sampleBuffers.has(ANNOUNCER),
     ambience: !!bed, waterfalls:falls.length, underwater, cutoff: mixer?.surface.frequency.value,
     compression: mixer?.limiter.reduction || 0, musicRouted: !!mixer?.track,
@@ -732,12 +732,43 @@ function railMotor(speed) {
   motor.pulse.frequency.setTargetAtTime(speed/1.8,now,.09);
 }
 
-export function setEquipmentAudio(thrust = false, reeling = false, grindSpeed = 0) {
+function skiGlide(speed) {
+  const now = ctx.currentTime;
+  let skis = motors.get('skis');
+  if (speed < 1) {
+    if (!skis) return;
+    skis.level.setTargetAtTime(0,now,.04);
+    skis.source.stop(now+.24);
+    motors.delete('skis');
+    return;
+  }
+  if (!skis) {
+    const source = ctx.createBufferSource(), edge = ctx.createBiquadFilter(), gain = ctx.createGain();
+    source.buffer = noiseBuffer(ctx,1.7);
+    source.loop = true;
+    edge.type = 'bandpass';
+    edge.Q.value = .66;
+    gain.gain.value = 0;
+    source.connect(edge).connect(gain).connect(bus());
+    source.onended = () => gain.disconnect();
+    source.start();
+    skis = { source, level:gain.gain, frequency:edge.frequency, speed:0 };
+    motors.set('skis',skis);
+  }
+  if (Math.abs(skis.speed-speed)<.25) return;
+  skis.speed = speed;
+  const pace = Math.min(1,speed/25);
+  skis.frequency.setTargetAtTime(670+pace*2260,now,.09);
+  skis.level.setTargetAtTime(.12*pace,now,.06);
+}
+
+export function setEquipmentAudio(thrust = false, reeling = false, grindSpeed = 0, skiSpeed = 0) {
   if (!mixer) return;
   const audible = !quiet && ctx.state === 'running' && masterVolume > 0 && effectsVolume > 0;
   drive('motor', audible && thrust);
   drive('winch', audible && reeling);
   railMotor(audible ? grindSpeed : 0);
+  skiGlide(audible && !grindSpeed ? skiSpeed : 0);
 }
 
 // The Whomper's ratchet speeds up as the spring loads.

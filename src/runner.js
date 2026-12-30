@@ -1,4 +1,5 @@
-export { buildRunner, setKitColor, setRunnerDesign } from './skater-model.js';
+import { buildRunner, setKitColor, setRunnerDesign } from './skater-model.js';
+import { snowHeight } from './powder-slope.js';
 import * as THREE from 'three';
 import { poseSkater } from './skating.js';
 import { createGrindPass } from './grind-visual.js';
@@ -7,6 +8,8 @@ import { keepResource } from './render-resources.js';
 import { WEAPONS, applyBlasterSkin, blasterSkin, buildBlaster, buildGrappleLauncher, updateWeaponWarmupVisual } from './weapons.js';
 import { updateGrappleVisual } from './grapple.js';
 import { inRampFootprint, rampSurfaceY } from './engine.js';
+
+export { buildRunner, setKitColor, setRunnerDesign };
 
 const ink = 0x10122b, cream = 0xfffaf1;
 const local = new THREE.Vector3(), inverse = new THREE.Quaternion();
@@ -126,11 +129,30 @@ export function createSkaterPass(scene, world) {
   scene.add(shadow);
   const matrix = new THREE.Matrix4(), orient = new THREE.Quaternion();
   const up = new THREE.Vector3(0,1,0), scale = new THREE.Vector3(), position = new THREE.Vector3();
+  let skiLegs, skiColor;
   return (characters,dt) => {
     grindPass?.(characters);
     let n=0;
     for (const ch of characters) {
-      const root = ch.mesh, rig = root?.runner;
+      let root = ch.mesh;
+      if (ch.isPlayer && world.skis) {
+        if (!skiLegs) {
+          skiColor = ch.color;
+          skiLegs = buildRunner(skiColor,false,ch.design,{ skis:true,legsOnly:true });
+          skiLegs.name = 'First-person skis';
+          scene.add(skiLegs);
+        }
+        skiLegs.visible = ch.alive && !scene.userData.end;
+        if (skiLegs.runner.body.name !== ch.design) setRunnerDesign(skiLegs,ch.design);
+        if (skiColor !== ch.color) {
+          skiColor = ch.color;
+          setKitColor(skiLegs, skiColor);
+        }
+        skiLegs.position.copy(ch.pos);
+        skiLegs.rotation.y = ch.yaw + Math.PI;
+        root = skiLegs;
+      }
+      const rig = root?.runner;
       if (!rig || !root.visible || !ch.alive) continue;
       const normal = rig.slope.copy(up).applyQuaternion(root.quaternion);
       const {x,y,z} = root.position;
@@ -139,6 +161,9 @@ export function createSkaterPass(scene, world) {
         const v = ch.snapshotVel || ch.vel;
         if (v.x || v.z) normal.set(-v.x*v.y,v.x*v.x+v.z*v.z,-v.z*v.y).normalize();
       } else if (grounded && !world.escher) {
+        if (rig.skis && Math.abs(snowHeight(x,z)-y)<.16) {
+          normal.set(snowHeight(x-.5,z)-snowHeight(x+.5,z),1,snowHeight(x,z-.5)-snowHeight(x,z+.5)).normalize();
+        }
         for (const r of world.ramps) {
           if (!inRampFootprint(r,x,z) || Math.abs(rampSurfaceY(r,x,z)-y)>.11) continue;
           const incline = (r.h1-r.h0)/(r.oriented ? r.length :
@@ -148,8 +173,12 @@ export function createSkaterPass(scene, world) {
           break;
         }
       }
-      equipRunner(ch);
-      poseRunner(ch,dt);
+      if (rig.legsOnly) {
+        poseSkater(rig,dt,root.quaternion,ch.vel,grounded,0,-1,false,0,!!ch.grind);
+      } else {
+        equipRunner(ch);
+        poseRunner(ch,dt);
+      }
       if (ch.grappleAttached && ch._grappleMuzzle) {
         updateGrappleVisual(ch.grappleVisual, ch._grappleMuzzle.getWorldPosition(position), ch.grappleAnchor);
       }

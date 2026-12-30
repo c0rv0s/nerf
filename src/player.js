@@ -548,12 +548,13 @@ export class Player {
     const underwater = inWater && this.pos.y + this.eyeHeight < water.surfaceY - 0.1;
     const wading = inWater && this.grounded && !underwater;
     const moving = (this.grounded || inWater) ? (this._speedRatio || 0) : 0;
-    const skating = !this.world.mounted && !inWater;
+    const skiing = this.world.skis;
+    const skating = !skiing && !this.world.mounted && !inWater;
     const previousFoot = this.skatePhase < .5;
     if (skating && this.grounded && !this.grind) this.skatePhase = (this.skatePhase+dt*skateRate(this.vel.length()))%1;
     const wave = (this.skatePhase-.14)*Math.PI*2;
-    const bobY = (skating ? Math.cos(wave*2)*.004 : Math.sin(now*.012)*.012)*moving - this.dash.remaining*.42;
-    const bobX = (skating ? Math.cos(wave)*.014 : Math.cos(now*.006)*.008)*moving;
+    const bobY = (skiing ? -.013 : skating ? Math.cos(wave*2)*.004 : Math.sin(now*.012)*.012)*moving - this.dash.remaining*.42;
+    const bobX = skiing ? 0 : (skating ? Math.cos(wave)*.014 : Math.cos(now*.006)*.008)*moving;
     this.syncHandPose(bobX, bobY);
     if (this.horseViewmodel) {
       const gait = this.galloping ? 0.019 : 0.013;
@@ -589,7 +590,7 @@ export class Player {
     else if (!this.grind && wasGrinding) sfx(this.trainBump ? 'railHit' : 'railRelease');
     else if (this.grounded && !wasGrounded && fallSpeed < -4.5) sfx('land');
     if (this.grind?.warning && !trainWarning) sfx('railWarning');
-    const canStep = this.grounded && (!inWater || wading);
+    const canStep = !skiing && this.grounded && (!inWater || wading);
     if (canStep && skating) {
       if (moving > .16 && previousFoot !== (this.skatePhase < .5)) stepSound(false);
     } else if (canStep && moving > 0.16) {

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Relief } from './relief.js';
 import { pi, noise, painted, sides, V } from './arena-kit.js';
-import { runsX, runsZ, runHeight, snowHeight } from './powder-slope.js';
+import { runsX, runsZ, runHeight, snowHeight, onPiste } from './powder-slope.js';
 
 export const navy=0x14244d, steel=0x365580, snow=0xd6edff, cyan=0x56eaff;
 export const cherry=0xe31d57, amber=0xffb735, lamp=0xffdd81, gold=0xff782d, spruce=0x0e3454;
@@ -291,6 +291,51 @@ function flurries({scene,world}) {
   world.anim.push((dt,t)=>clock.value=t);
 }
 
+// Follow the snow behind each skier, including the halfpipe walls.
+function skiSpray({scene,world}) {
+  const points=new THREE.BufferAttribute(new Float32Array(32*16*3),3);
+  points.setUsage(THREE.DynamicDrawUsage);
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',points);
+  const map=painted(32,32,g=>{
+    const falloff=g.createRadialGradient(16,16,0,16,16,16);
+    falloff.addColorStop(0,'white');
+    falloff.addColorStop(1,'rgba(255,255,255,0)');
+    g.fillStyle=falloff;
+    g.fillRect(0,0,32,32);
+  });
+  const spray=new THREE.Points(geometry,new THREE.PointsMaterial({
+    map,size:.21,transparent:true,depthWrite:false,opacity:.74,toneMapped:false,
+  }));
+  spray.name='Ski spray';
+  world.skiSpray=spray;
+  spray.frustumCulled=false;
+  spray.visible=false;
+  scene.add(spray);
+  world.anim.push((dt,t,characters)=>{
+    let n=0;
+    for(const ch of characters) {
+      if(!ch.alive || !ch.grounded || ch.grind || ch.grinding || !onPiste(ch))continue;
+      const v=ch.snapshotVel || ch.vel;
+      const speed=Math.hypot(v.x,v.z);
+      if(speed<5)continue;
+      const dx=v.x/speed,dz=v.z/speed;
+      const amount=Math.min(1,(speed-5)/16+Math.abs(ch.mesh?.runner?.bank || 0));
+      for(let i=0;i<Math.ceil(32*amount) && n<points.count;i++) {
+        const age=(t*4+i*.618)%1;
+        const across=(i%2?1:-1)*(.2+age*amount*(.17+(i%5)*.11));
+        const back=.48+age*speed*.092;
+        const x=ch.pos.x-dx*back+dz*across,z=ch.pos.z-dz*back-dx*across;
+        const rise=age*(1-age)*amount*(.76+(i%7)*.26);
+        points.setXYZ(n++,x,snowHeight(x,z)+rise,z);
+      }
+    }
+    spray.visible=n>0;
+    geometry.setDrawRange(0,n);
+    if(n)points.needsUpdate=true;
+  });
+}
+
 export function winterNight(park) {
-  aurora(park);mountains(park.scene);treeline(park);flurries(park);
+  aurora(park);mountains(park.scene);treeline(park);flurries(park);skiSpray(park);
 }

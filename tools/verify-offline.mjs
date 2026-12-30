@@ -17,7 +17,7 @@ try {
   page.setDefaultTimeout(25000);
   page.on('pageerror', error => errors.push(error.message));
   page.on('requestfailed', r => {
-    if (/\/(src|textures|assets|music)\//.test(r.url())) failed.push(r.url());
+    if (/\/(src|textures|assets|music)\//.test(r.url())) failed.push([r.url(),r.failure()?.errorText].join(' '));
   });
   await page.goto(base.href, { waitUntil:'domcontentloaded' });
   await page.waitForFunction(() => navigator.serviceWorker?.controller);
@@ -26,6 +26,7 @@ try {
     return (await (await caches.open(key)).keys()).map(r => new URL(r.url).pathname);
   });
   assert.ok(installed.includes('/assets/vendor/three-r187.js'));
+  assert.ok(installed.includes('/src/arena-outfits.js'));
   assert.ok(installed.includes('/textures/pinball-grandstand.webp'));
   assert.ok(installed.includes('/music/track1.mp3'));
   for (const id of ['afterhours','powderkeg'])
@@ -68,11 +69,32 @@ try {
   });
   assert.deepEqual(ranges, [[206,32], [206,25], [416,0]]);
   assert.ok(report.draws > 10 && report.time > 0);
-  for (const id of ['afterhours','powderkeg']) {
-    await page.goto(base.href+'?source=pwa', { waitUntil:'domcontentloaded' });
+  async function visit(id, query='') {
+    await page.goto(base.href+query, { waitUntil:'domcontentloaded' });
     await enterPortal(page,id);
-    const ready=await page.evaluate(()=>__game().characters.length===8 && __bench(0).drawCalls>10);
+    // Finish background requests before navigating away.
+    await page.evaluate(async()=> (await import('./src/audio.js')).warmAudioSamplesInBackground());
+  }
+  for (const id of ['afterhours','powderkeg','oldwest']) {
+    // Red Rock textures cache on the first visit.
+    if (id==='oldwest') {
+      await page.context().setOffline(false);
+      await visit(id);
+      await page.waitForFunction(async()=>!!(await caches.match('/textures/horse-coat.webp')));
+      await page.context().setOffline(true);
+    }
+    await visit(id,'?source=pwa');
+    await page.waitForFunction(()=>__audio().effects && __audio().ambience);
+    const ready=await page.evaluate(id=>{
+      const {characters}=__game();
+      return characters.length===8 && __bench(0).drawCalls>10 && characters.every(ch=>{
+        if(ch.isPlayer)return true;
+        const rig=ch.mesh.runner;
+        return rig.body.name===ch.design && !!rig.horse===(id==='oldwest') && rig.skis===(id==='powderkeg');
+      });
+    },id);
     assert.ok(ready,id+' offline gate');
+    console.log('Offline roster OK',id);
   }
   assert.deepEqual([...new Set(failed)], []);
   assert.deepEqual(errors, []);

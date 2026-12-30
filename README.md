@@ -142,10 +142,10 @@ to secret maps.
 | Pinball Panic | Spring pads, raised banks and a rotating jackpot |
 | The Orrery | Eight turning gears, a rotating bridge, four steam valves and 15 grind rails |
 | After Hours | Three mall floors, two glass lifts, 32 rails and security shutters |
-| Powder Keg | Two halfpipes, ten rails, gondolas, chairlifts and alternating avalanches |
+| Powder Keg | Downhill skiing, two halfpipes, ten rails, gondolas, chairlifts and alternating avalanches |
 | Blast Complex | Six training rooms, a subway, five lifts, eight grind rails and eleven jump pads |
 | Fortress Falls | Canal jets, bridge towers and grind rails through two watermills |
-| Red Rock Range | Mounted combat through town and across the mesas. Ride through a lit horseshoe to refill your gallop. |
+| Red Rock Range | Ride through town and across the mesas in cowboy hats and spurred boots. Pass a lit horseshoe to refill your gallop. |
 | Asteroid Belt | Long jumps in low gravity above a fatal void |
 | Canopy | Grapple between four treetop lodges or follow the colored trails across the river |
 | Mycelium Grove | Bouncing mushroom caps, upper branches and a waterfall cave |

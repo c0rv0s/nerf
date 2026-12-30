@@ -180,6 +180,19 @@ try {
   await wait(fallback, () => traffic.frames > 25 && __mp().characters.filter(c => c.human).length === 3);
   assert.equal((await stats(fallback)).network, 'ws');
   assert.ok(await fallback.evaluate(() => traffic.frames > 5 * traffic.fullFrames));
+  if (['oldwest','powderkeg','afterhours'].includes(arena)) {
+    for(const page of [host,guest,fallback]) await page.waitForFunction(id=>{
+      const g=__game(), skier=id==='powderkeg', rider=id==='oldwest';
+      const legs=g.scene.getObjectByName('First-person skis');
+      if(!!legs!==skier || (legs && legs.runner.body.name!==g.player.design)) return false;
+      return g.characters.every(ch=>{
+        if (ch.isPlayer) return true;
+        const rig=ch.mesh?.runner;
+        return rig?.skis===skier && !!rig.horse===rider && rig.body.name===ch.design &&
+          rig.legs.every(l=>l.wheels.length===(skier||rider?0:3));
+      });
+    },arena);
+  }
   if(arena==='afterhours') {
     await host.evaluate(()=>__game().world.scoreTargets[0].setCooldown(9));
     for(const peer of [guest,fallback])await wait(peer,()=>{
@@ -341,6 +354,14 @@ try {
   }, start);
   await fallback.mouse.up();
   await fallback.keyboard.up('w');
+  if(arena==='oldwest') {
+    for(const page of [host,guest])await page.waitForFunction(id=>{
+      const ch=__game().characters.find(c=>c.id===id);
+      if(!ch?.horseVisual || ch.horseHeading==null) return false;
+      const dir=ch.horseVisual.getWorldDirection(ch.pos.clone());
+      return dir.x*Math.sin(ch.horseHeading)+dir.z*Math.cos(ch.horseHeading)>.99;
+    },id);
+  }
   const lastShot = await fallback.evaluate(async () => {
     const { multiplayer } = await import('./src/multiplayer.js');
     return multiplayer.shotSeq;

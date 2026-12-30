@@ -166,7 +166,7 @@ function routes(park) {
   link([35,13,0],[24,13,0]);
   for(const [weapon,x,y,z] of [['hyper',-47,13,0],['zooka',54,13,0],['parasite',-54,20,11],
     ['whomper',48,23,0],['sidewinder',0,26,-70],['scatter',0,0,69],
-    ['pulsar',-54,0,54],['blaster',53,26,-54]])loot('weapon',x,y,z,weapon);
+    ['pulsar',-54,0,54]])loot('weapon',x,y,z,weapon);
   for(const [weapon,x,y,z] of [['zooka',39,13,-5],['hyper',-34,20,11],['sidewinder',6,26,-69],['scatter',-6,0,69]])
     loot('ammo',x,y,z,weapon);
   for(const s of sides) {
@@ -184,7 +184,7 @@ function routes(park) {
 
 export function buildPowderKeg(scene,kit) {
   const park=arenaKit(scene,kit,'powderkeg',{
-    podiumAnchor:V(0,26.09,-60),toneMappingExposure:1.03,playerSpeed:12.7,
+    podiumAnchor:V(0,26.09,-60),toneMappingExposure:1.03,playerSpeed:12.7,skis:true,
     waypointLinkDist:16,waypointLinkDy:4.3,characterTraction:ch=>onPiste(ch) ? .47 : 1,groundMotion:carve,
   });
   scene.background=new THREE.Color(0x7189d6);

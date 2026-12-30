@@ -113,6 +113,13 @@ try {
     assert.ok(await page.evaluate(() => peak() < .001));
   }
   console.log('Jetpack and winch loops remain audible past the loop point and fade on release');
+  await page.evaluate(() => gear.setEquipmentAudio(false,false,0,20));
+  await page.waitForFunction(() => gear.audioStats().skis && peak()>.004);
+  await page.evaluate(() => gear.setEquipmentAudio(false,false,18,20));
+  assert.ok(await page.evaluate(() => !gear.audioStats().skis && gear.audioStats().rail));
+  await page.evaluate(() => gear.setEquipmentAudio());
+  await page.waitForTimeout(550);
+  assert.ok(await page.evaluate(() => peak() < .001));
   // Simulate a failed clip download. Keep triggers distinct from weather.
   await page.route('**/assets/sfx/arcade/effects.mp3', route => route.abort());
   await page.evaluate(async () => {

@@ -900,7 +900,7 @@ function syncRecursivePlayerAvatar(player) {
   let state = player._recursiveAvatarState;
   if (!state) {
     const color = colorHex(player);
-    const { group, jetpack } = buildBotMesh(color, player.world.mounted, player.design);
+    const { group, jetpack } = buildBotMesh(color, player.world, player.design);
     group.name = 'infinite-bloom-local-player-source';
     state = {
       root: group,
@@ -2291,7 +2291,7 @@ function updateRemoteHuman(ch, dt, fire) {
     if (ch.horseVisual) {
       const horizontalSpeed = Math.hypot(ch.vel.x, ch.vel.z);
       if (horizontalSpeed > 0.08) ch.horseHeading = Math.atan2(ch.vel.x, ch.vel.z);
-      ch.horseVisual.rotation.y = (ch.horseHeading || 0) - (ch.yaw || 0);
+      alignRemoteHorse(ch);
       const gait = performance.now() * 0.012;
       const pace = Math.min(1, horizontalSpeed / Math.max(1, G.world.playerSpeed));
       ride(ch.horseVisual, ch.horseLegs, gait, pace);
@@ -2391,7 +2391,7 @@ function ensureRemoteSlot(state) {
   if (remote) return remote;
   const { group, jetpack, horse, horseLegs } = buildBotMesh(
     parseInt(String(state.color || '#ffffff').replace('#', ''), 16),
-    G.world.mounted, state.design || state.name,
+    G.world, state.design || state.name,
   );
   group.visible = false;
   G.scene.add(group);
@@ -2828,6 +2828,13 @@ function orientRemoteMesh(ch, pose = null) {
   ch.mesh.quaternion.setFromRotationMatrix(matrix);
 }
 
+// Remote avatars face local +Z, while the player's camera faces -Z.
+function alignRemoteHorse(ch) {
+  const {x,z} = ch._networkFrame.heading;
+  const forward = Math.atan2(x,z);
+  ch.horseVisual.rotation.y = (ch.horseHeading ?? forward) - forward;
+}
+
 function updateRemoteSlots(dt) {
   if (!G?.remoteSlots) return;
   const now = performance.now();
@@ -2848,7 +2855,7 @@ function updateRemoteSlots(dt) {
       const dx = remote.pos.x - beforeX;
       const dz = remote.pos.z - beforeZ;
       if (dx * dx + dz * dz > 1e-6) remote.horseHeading = Math.atan2(dx, dz);
-      remote.horseVisual.rotation.y = (remote.horseHeading || 0) - (remote.yaw || 0);
+      alignRemoteHorse(remote);
       const gait = performance.now() * 0.012;
       const pace = Math.min(1, Math.hypot(dx, dz) / Math.max(0.001, dt * G.world.playerSpeed));
       ride(remote.horseVisual, remote.horseLegs, gait, pace);
@@ -3435,12 +3442,12 @@ function resolvePodiumAnchor(world) {
 }
 
 function createVictoryWinnerSlot(stage, spec, place) {
-  const avatar = buildBotMesh(0xffd23c, G.world.mounted);
+  const avatar = buildBotMesh(0xffd23c, G.world);
   const group = avatar.group;
   const mounted = !!avatar.horse;
   const baseRotY = place === 1 ? -.34 : place === 2 ? .34 : 0;
   if (mounted) avatar.horse.rotation.y = (place === 2 ? 1 : -1) * .96 - baseRotY;
-  const baseScale = mounted ? (place === 0 ? .744 : .69) : (place === 0 ? 1.18 : 1.05);
+  const baseScale = mounted ? (place === 0 ? .744 : .69) : (place === 0 ? 1.1 : 1.05);
   group.position.set(spec.x, spec.h + 0.02, -0.08);
   group.rotation.y = baseRotY;
   group.scale.setScalar(baseScale);
@@ -3466,7 +3473,7 @@ function createVictoryWinnerSlot(stage, spec, place) {
     scale: [2.98, .83],
     font: 'italic 900 69px Kanit, Impact, sans-serif',
   });
-  name.position.set(spec.x, spec.h + (mounted ? 2.99 : 2.75), 0.05);
+  name.position.set(spec.x, spec.h + 2.99, 0.05);
   name.material.depthTest = false;
   name.renderOrder = 20;
   stage.add(name);
@@ -3479,7 +3486,7 @@ function createVictoryWinnerSlot(stage, spec, place) {
     baseRotY,
     baseScale,
     phase: place * 0.23,
-    hopHeight: mounted ? .148 : place === 0 ? .42 : .3,
+    hopHeight: mounted ? .148 : place === 0 ? .21 : .28,
     hopSpeed: place === 0 ? 1.55 : 1.35,
   };
 }
@@ -3612,7 +3619,7 @@ const victoryPodiumPrewarms = new Map();
 function victoryPodiumPrewarmKey() {
   return [
     G?.scene?.fog ? 'fog' : 'clear',
-    G?.world?.mounted ? 'mounted' : 'foot',
+    G?.world?.mounted ? 'mounted' : G?.world?.skis ? 'skis' : 'foot',
     usesLightRenderPath() ? 'direct' : 'composer',
     renderer.shadowMap.enabled ? 'shadows' : 'no-shadows',
   ].join(':');
@@ -3928,6 +3935,7 @@ function finishVictoryPodiumSetup(game) {
   game.projectiles.clear();
   game.pickups.clear();
   if (game.world.jackpotBeacon) game.world.jackpotBeacon.visible = false;
+  if (game.world.skiSpray) game.world.skiSpray.visible = false;
   game.fxPool.clear();
   camera.remove(game.player.viewmodel);
   camera.remove(game.player.dualBlasterViewmodel);
@@ -5442,7 +5450,7 @@ function tick(_presentationTime, xrFrame) {
   }
   const local = !G.paused && !G.over && G.player.alive && !mobilePauseOpen && !vr.paused ? G.player : null;
   setEquipmentAudio(!!local?.jetpack?.active, !!local?.grappleAttached && local.grappleRopeLength > GRAPPLE_MIN_LENGTH,
-    local?.grind?.speed || 0);
+    local?.grind?.speed || 0, local?.world.skis && local.grounded ? Math.hypot(local.vel.x,local.vel.z) : 0);
   if (!vr.active) updateDeathCamera(dt);
   updateUnderwaterFx(dt);
   updateFoliageFx(dt);

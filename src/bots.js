@@ -101,8 +101,9 @@ export function syncJetpackVisual(character, dt = 0, visual = character?.jetpack
   flames.scale.set(1, 0.82 + Math.sin(visual._phase) * 0.14, 1);
 }
 
-export function buildBotMesh(color, mounted = false, name) {
-  const g = buildRunner(color, mounted, name);
+export function buildBotMesh(color, world, name) {
+  const { mounted, skis } = world;
+  const g = buildRunner(color, mounted, name, { skis });
   const jetpack = buildJetpackVisual();
   let horse = null;
   let horseLegs = [];
@@ -110,16 +111,8 @@ export function buildBotMesh(color, mounted = false, name) {
     const lift = 0.95 + HORSE_HEIGHT_DELTA;
     jetpack.position.y += lift;
 
-    const hat = new THREE.Group();
-    const felt = new THREE.MeshStandardMaterial({ color: 0x4a2b1d, roughness: 0.96 });
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.08, 16), felt);
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.33, 0.38, 12), felt);
-    crown.position.y = 0.22;
-    hat.add(brim, crown);
-    hat.position.y = 2.79 + HORSE_HEIGHT_DELTA;
-    g.add(hat);
-
     ({ horse, horseLegs } = buildHorseVisual());
+    g.runner.horse = horse;
     g.add(horse);
   }
   g.add(jetpack);
@@ -235,7 +228,7 @@ export class Bot {
     this._grappleGoalY = null;
     this.grappleVisual = world.grappleEnabled ? createGrappleVisual(scene, 0x88d95a) : null;
 
-    const { group, jetpack, horse, horseLegs } = buildBotMesh(color, world.mounted, design);
+    const { group, jetpack, horse, horseLegs } = buildBotMesh(color, world, design);
     this.mesh = group;
     this.jetpackVisual = jetpack;
     this.horseVisual = horse;

@@ -17,6 +17,12 @@ export function auditPark(g,report) {
   const tick=n=>{for(let j=0;j<n;j++)frame();};
   const hops=(a,b)=>waypointRoutes(w,nearestWaypoint(w,q.set(...a))).hops[nearestWaypoint(w,q.set(...b))];
   const blocked=v=>[.45,.92,1.35].some(h=>pointHitsWorld(q.copy(v).setY(v.y+h),.4,w));
+  for(const item of w.pickups) {
+    if(item.weapon==='blaster'||item.kind==='dual-blaster')fail('Secret Shot on the ground',item.pos);
+  }
+  for(const id of w.availableWeapons) {
+    if(id!=='blaster'&&!w.pickups.some(d=>d.kind==='weapon'&&d.weapon===id))fail('missing '+id);
+  }
   clock(0);
   g.pulse.kill(p,g.characters[1]);
   g.pulse.kill(p,g.characters[2]);
@@ -30,6 +36,8 @@ export function auditPark(g,report) {
   for(const {pos} of w.waypoints)if(pointHitsWorld(q.copy(pos).setY(pos.y+1.16),.37,w))fail('blocked route',pos);
   for(const start of w.spawns.ffa) {
     spawn(...start.toArray());
+    if(!p.weapons.blaster||p.weapon!=='blaster'||p.ammo.blaster!==Infinity||p.dualBlaster)
+      fail('invalid Secret Shot loadout',start);
     tick(33);
     if(!p.grounded||p.pos.distanceTo(start)>.43)fail('unstable spawn '+start.toArray());
   }
@@ -179,12 +187,16 @@ export function auditPark(g,report) {
   clock(0);
   spawn(0,26,-55);
   p.yaw=Math.PI;p.keys.KeyW=true;
-  let max=0;
+  let max=0, spray=false;
   for(let i=0;i<460&&p.pos.z<52;i++){
     frame();max=Math.max(max,p.vel.z);
+    if(p.vel.z>20 && w.skiSpray?.visible && w.skiSpray.geometry.drawRange.count>0)spray=true;
   }
   report.speed=+max.toFixed(1);
   if(max<21||p.pos.z<51.5)fail('downhill momentum');
+  if(!spray)fail('missing ski spray');
+  p.wantJump=true;frame();frame();
+  if(w.skiSpray?.visible)fail('ski spray in midair');
   for(const s of [-1,1]) {
     spawn(0,snowHeight(0,-29),-29);
     p.yaw=-s*Math.PI/2;p.keys.KeyW=true;

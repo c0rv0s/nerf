@@ -94,6 +94,7 @@ const CORE_ASSETS = [
   './src/scenery.js',
   './src/runner.js',
   './src/mascots.js',
+  './src/arena-outfits.js',
   './src/skater-picker.js',
   './src/skater-model.js',
   './assets/skaters.webp',

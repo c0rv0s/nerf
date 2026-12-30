@@ -33,8 +33,8 @@ function inkEdges(parts) {
   }
 }
 
-// One kit draw and one trim draw, including the rolling wheels.
-function kitGeometry(name) {
+// Batch the outfit with the robot, keeping two draws per character.
+function kitGeometry(name, rig) {
   const team = new Parts(), detail = new Parts();
   const batches = [[], []];
   function bind(index) {
@@ -44,25 +44,27 @@ function kitGeometry(name) {
       batches[i].push(parts.rigid(index));
     }
   }
-  buildRobot(name,detail,team,bind);
+  buildRobot(name,detail,team,bind,rig);
   return keepResource(mergeGeometries(batches.map(parts=>mergeGeometries(parts)),true));
 }
 
 export function setKitColor(group, color) {
   const paint = group.runner.body.material[0];
-  paint.color.setHex(color).offsetHSL(0,.1,-.065);
+  paint.color.set(color).offsetHSL(0,.1,-.065);
   paint.emissive.copy(paint.color);
 }
 
-function kit(name) {
-  const key = BOT_NAMES.includes(name) ? name : BOT_NAMES[0];
-  if (!kits.has(key)) kits.set(key, kitGeometry(key));
+function kit(name, rig) {
+  const design = BOT_NAMES.includes(name) ? name : BOT_NAMES[0];
+  const outfit = rig.mounted ? 'rider' : rig.legsOnly ? 'legs' : rig.skis ? 'skis' : 'skates';
+  const key = design + '/' + outfit;
+  if (!kits.has(key)) kits.set(key, kitGeometry(design,rig));
   return kits.get(key);
 }
 
 export function setRunnerDesign(group, name) {
   const rig = group.runner;
-  rig.body.geometry = kit(name);
+  rig.body.geometry = kit(name,rig);
   rig.body.name = name;
   const heavy = ['Tornado','Quake','Meteor','Turbo'].includes(name);
   rig.drop = name === 'Nova' ? 0 : heavy ? 1.68 : name === 'Zapper' ? 1 : 1.4;
@@ -71,18 +73,20 @@ export function setRunnerDesign(group, name) {
   rig.tilt = ['Cyclone','Zapper','Riptide','Nova','Ember'].includes(name) ? .12 : 0;
 }
 
-export function buildRunner(color, mounted, name) {
+export function buildRunner(color, mounted, name, { skis=false, legsOnly=false }={}) {
   const group = new THREE.Group();
-  const rig = createSkaterRig(mounted);
-  const body = new THREE.SkinnedMesh(kit(name), [
+  const rig = createSkaterRig(mounted,skis);
+  rig.legsOnly = legsOnly;
+  const body = new THREE.SkinnedMesh(kit(name,rig), [
     new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.37, emissiveIntensity:.22 }),
     new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.49, envMapIntensity:.62 }),
   ]);
   // Detached bones also drive the player's copies in Infinite Bloom.
   body.bindMode = THREE.DetachedBindMode;
   body.bind(new THREE.Skeleton(rig.bones), identities);
-  body.boundingSphere = new THREE.Sphere(new THREE.Vector3(0,.92,0),1.58);
-  body.castShadow = body.receiveShadow = true;
+  body.boundingSphere = new THREE.Sphere(new THREE.Vector3(0,.92,0),skis ? 1.9 : 1.58);
+  body.castShadow = !legsOnly;
+  body.receiveShadow = true;
   body.position.y = mounted ? .95 + HORSE_HEIGHT_DELTA : 0;
   group.add(body);
   rig.body = body;

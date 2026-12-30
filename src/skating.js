@@ -10,7 +10,7 @@ export const WHEEL_RADIUS = .056;
 export const WHEEL_CENTERS = [-.078,.045,.168];
 
 // Bone order matches the rigid pads in kitGeometry.
-export function createSkaterRig(mounted) {
+export function createSkaterRig(mounted=false, skis=false) {
   const bones = [];
   function bone(parent, x,y,z) {
     const b = new THREE.Bone();
@@ -28,14 +28,14 @@ export function createSkaterRig(mounted) {
   });
   const arms = [-1,1].map(s => bone(chest,s*.303,.236,.013));
   for (const leg of legs) leg.foot = bone(leg.lower,0,-.305,-.013);
+  const elbows = arms.map((arm,i) => bone(arm,(2*i-1)*.087,-.286,-.003));
   for (const leg of legs) {
-    leg.wheels = WHEEL_CENTERS.map(z => bone(leg.foot,0,WHEEL_RADIUS-.145,z));
+    leg.wheels = mounted || skis ? [] : WHEEL_CENTERS.map(z => bone(leg.foot,0,WHEEL_RADIUS-.145,z));
     leg.spin = 0;
     leg.roll = 0;
   }
-  const elbows = arms.map((arm,i) => bone(arm,(2*i-1)*.087,-.286,-.003));
   hips.updateMatrixWorld(true);
-  return { elbows, bones, hips, chest, head, arms, legs, mounted, phase:0, pace:0, air:0,
+  return { elbows, bones, hips, chest, head, arms, legs, mounted, skis, phase:0, pace:0, air:0,
     steer:0, direction:1, reverse:false, bank:0, landing:0, slide:0, stance:1,
     slope:up.clone(), travel:new THREE.Vector3() };
 }
@@ -58,16 +58,49 @@ export function skateRate(speed) {
   return Math.min(1.36,.62+.05*speed) * Math.min(1,speed/3.5);
 }
 
+function plantLegs(hips,legs) {
+  // Drop the pelvis before the downhill leg loses contact.
+  for(const leg of legs) {
+    delta.copy(leg.upper.position).applyQuaternion(hips.quaternion).add(hips.position).sub(leg.ankle);
+    const reach = Math.sqrt(Math.max(.01,(thigh+shin-.001)**2-delta.x**2-delta.z**2));
+    hips.position.y = Math.min(hips.position.y,leg.ankle.y+reach);
+  }
+  for (const leg of legs) bendLeg(hips,leg);
+}
+
+function ski(rig, speed, drive) {
+  const { hips, legs, steer, air, slide, bank, direction } = rig;
+  const tuck = smoothstep(speed,7,25)*drive;
+  const edge = -bank*direction;
+  hips.position.set(-edge*.42,.766-.092*drive-.083*tuck-.13*slide-.074*rig.landing,0)
+    .applyAxisAngle(up,steer);
+  // Keep the waist behind the first-person view without stretching the outside leg.
+  if (rig.legsOnly) hips.position.z -= .22+.13*Math.cos(steer);
+  hips.rotation.y = rig.legsOnly ? steer*.55 : steer;
+  for (let i=0; i<2; i++) {
+    const leg = legs[i], s = 2*i-1;
+    const width = .176+.024*drive+.074*slide-.024*air;
+    const ahead = s*(.072*drive+.16*edge+.105*air);
+    leg.ankle.set(s*width,.145+Math.abs(edge)*.08+air*(.172+s*.023),ahead)
+      .applyAxisAngle(up,steer).applyQuaternion(floor);
+    leg.yaw = steer;
+    toe.set(-air*(.14-s*.036),steer,edge);
+    leg.foot.quaternion.setFromEuler(toe).premultiply(floor);
+  }
+  plantLegs(hips,legs);
+}
+
 function skate(rig, dt, facing, grounded, speed, grinding) {
   const { hips, legs, pace, air, slide } = rig;
-  if (grounded && !grinding) rig.phase = (rig.phase + dt*skateRate(speed)) % 1;
+  if (grounded && !grinding && !rig.skis) rig.phase = (rig.phase + dt*skateRate(speed)) % 1;
   const drive = pace * (1-air)*(1-slide);
   const side = local.x/Math.max(1,speed), forward = local.z/Math.max(1,speed);
   // Hysteresis keeps the hips from flipping when the player aims across a strafe.
   if (forward < -.47) rig.reverse = true;
   if (forward > .47 || speed < .4) rig.reverse = false;
   const sign = rig.reverse ? -1 : 1;
-  let heading = speed > .4 ? clamp(Math.atan2(side*sign,forward*sign),-1.16,1.16) : 0;
+  const limit = rig.skis ? Math.PI/2 : 1.16;
+  let heading = speed > .4 ? clamp(Math.atan2(side*sign,forward*sign),-limit,limit) : 0;
   if (grinding) {
     // Stand across the rail, with the upper body free to aim down either side.
     if (side*rig.stance<-.38) rig.stance *= -1;
@@ -83,6 +116,10 @@ function skate(rig, dt, facing, grounded, speed, grinding) {
   }
   local.copy(rig.slope).applyQuaternion(inverse);
   floor.setFromUnitVectors(up,local);
+  if (rig.skis) {
+    ski(rig,speed,drive);
+    return 0;
+  }
   const reachScale = Math.max(.23,1-Math.hypot(local.x,local.z)*1.07);
   const wave = (rig.phase-.14)*Math.PI*2;
   const weight = -Math.cos(wave)*drive*reachScale;
@@ -112,12 +149,8 @@ function skate(rig, dt, facing, grounded, speed, grinding) {
     leg.spin = grounded && lift < .01 && !grinding ? speed*rig.direction/WHEEL_RADIUS : leg.spin*Math.exp(-1.35*dt);
     leg.roll = (leg.roll+leg.spin*dt)%(2*Math.PI);
     for (const wheel of leg.wheels) wheel.rotation.x = leg.roll;
-    // Drop the pelvis on slopes before the downhill skate loses contact.
-    delta.copy(leg.upper.position).applyQuaternion(hips.quaternion).add(hips.position).sub(leg.ankle);
-    const reach = Math.sqrt(Math.max(.01,(thigh+shin-.001)**2-delta.x**2-delta.z**2));
-    hips.position.y = Math.min(hips.position.y,leg.ankle.y+reach);
   }
-  for (const leg of legs) bendLeg(hips,leg);
+  plantLegs(hips,legs);
   return weight;
 }
 
@@ -135,19 +168,26 @@ export function poseSkater(rig, dt, facing, velocity, grounded, pitch, main, off
   rig.slide = damp(rig.slide,grinding ? 1 : 0,23,dt);
   let weight = 0;
   if (mounted) {
-    hips.position.y = .683-.018*rig.pace;
+    // Keep the legs astride the saddle while the chest follows aim.
+    hips.position.y = .567+(rig.horse?.position.y || 0);
+    hips.rotation.y = rig.horse?.rotation.y || 0;
     for (const [i,leg] of rig.legs.entries()) {
       const s = i*2-1;
-      leg.upper.rotation.set(-.91,0,s*1.02);
-      leg.lower.rotation.set(1.33,0,-s*.94);
-      leg.foot.rotation.x = -.38;
+      leg.upper.rotation.set(-.38,0,s*1.2,'YZX');
+      inverse.copy(leg.upper.quaternion).invert();
+      leg.lower.rotation.set(.26,0,s*.39,'YZX');
+      leg.lower.quaternion.premultiply(inverse);
+      inverse.copy(leg.upper.quaternion).multiply(leg.lower.quaternion).invert();
+      leg.foot.rotation.set(-.055,s*.12,0);
+      leg.foot.quaternion.premultiply(inverse);
     }
   } else {
     weight = skate(rig,dt,facing,grounded,speed,grinding);
   }
   const drive = rig.pace*(1-rig.air);
   const rest = mounted ? 0 : (1-rig.pace)*(1-rig.air)*(1-rig.slide);
-  const lean = mounted ? .14*drive : (rig.crouch || 0)*rest*3.4+.31*drive+.16*rig.air+.1*rig.landing;
+  const lean = mounted ? .14*drive : (rig.crouch || 0)*rest*3.4+.31*drive+.16*rig.air+.1*rig.landing
+    + (rig.skis ? .16*smoothstep(speed,7,25)*drive : 0);
   const roll = (rig.tilt || 0)*rest-weight*.11-side*drive*.135-rig.bank;
   chest.rotation.set(lean-pitch*.25,-hips.rotation.y+weight*.083,roll,'YXZ');
   head.rotation.set(-pitch*.59-chest.rotation.x*.79,-weight*.088,-roll*.83);

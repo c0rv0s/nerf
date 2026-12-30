@@ -383,6 +383,13 @@ try {
         return report;
       }
       if(id==='oldwest') {
+        const stage=w.podiumAnchor;
+        const camera=stage.clone().add(p.pos.clone().set(0,4.15,11.85));
+        for(const x of [-4,-3,0,3,4])for(const y of [.45,1.5,2.75]) {
+          const seat=stage.clone().add(p.pos.clone().set(x,y,0));
+          if(pointHitsWorld(seat,.38,w)||!hasLOS(camera,seat,w))fail('obstructed horse podium',seat);
+        }
+        if(!w.pickups.some(d=>d.kind==='dual-blaster'))fail('missing dual Secret Shot');
         const {entry,exit,roof}=w.mine;
         const ride=(from,to,charge=false)=>{
           spawn(...from.toArray());

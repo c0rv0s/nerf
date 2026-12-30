@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WHEEL_CENTERS, WHEEL_RADIUS } from './skating.js';
+import { cowboyHat, bootShaft, cowboyBoot, powderSki } from './arena-outfits.js';
 
 const ink=0x171520, black=0x090914, iron=0x41404e, steel=0x928b91, bone=0xfff1d7;
 const red=0xe62e27, blue=0x2542a6, yellow=0xffbe10, lime=0xb4ea19, violet=0x8131b9;
@@ -64,7 +65,7 @@ function tools(p, y0=0) {
   return {box,rod,ball,disk,mesh,shell,plate,star,cable};
 }
 
-function robotHead(name,p) {
+function robotHead(name,p,mounted) {
   const {box,rod,ball,disk,shell,plate,star,cable}=tools(p,160);
   const accent=suits[name][1];
   function helmet(c,eye,crest) {
@@ -77,7 +78,7 @@ function robotHead(name,p) {
       plate(c,s*8,6,2,[[-17,-4],[12,-5],[21,5],[-4,10],[-13,4]],13,-Math.PI/2);
     }
     plate(c,0,8,15,[[-16,4],[-10,8],[10,8],[16,4],[13,-3],[0,-7],[-13,-3]],9);
-    if(crest) rod(crest,[0,12,18],[0,24,-17],4,.2,4);
+    if(crest&&!mounted) rod(crest,[0,12,18],[0,24,-17],4,.2,4);
   }
   switch(name) {
     case 'Whiplash':
@@ -86,8 +87,9 @@ function robotHead(name,p) {
       for(let i=-3;i<=3;i++) {
         const a=Math.abs(i);
         const path=[[0,10,-8],[i*4,27-a*3,-18],[i*8,33-a*4,-36],[i*11,28-a*6,-57],[i*13,12-a*7,-74+a*4],[i*14,-7-a*8,-82+a*5]];
+        if(mounted) for(let j=1;j<=4;j++)path[j][1]-=[0,19,23,19,7][j];
         cable(i%2?red:0xb41424,path,4,1.5);
-        rod(ink,path[2],[i*8.45,32-a*4,-39],3.7);
+        rod(ink,path[2],[i*8.45,path[2][1]-1,-39],3.7);
         rod(ink,path[4],path[5],2.6,0);
       }
       break;
@@ -107,7 +109,7 @@ function robotHead(name,p) {
         rod(lime,[s*18,0,0],[s*22,0,0],12);
         cable(steel,[[s*20,0,0],[s*17,17,0],[0,21,0]],1.8);
       }
-      rod(ink,[-19,6,0],[-26,29,0],1);
+      rod(ink,[-19,6,0],mounted?[-31,12,-20]:[-26,29,0],1);
       break;
     case 'Vortex':
       shell(0x471363,0,0,0,20,37,21,1.14);
@@ -118,14 +120,14 @@ function robotHead(name,p) {
     case 'Blitz':
       helmet(yellow,red);
       for(let i=0;i<10;i++) {
-        const a=i*.265;
+        const a=mounted?1.39+i*.14:i*.265;
         const reach=39+i*2.6;
         rod(i%2?steel:bone,[0,10*Math.cos(a),-10*Math.sin(a)],[-i*1.2,reach*Math.cos(a),-reach*Math.sin(a)],6,0,4);
       }
       break;
     case 'Comet':
       helmet(bone,red);
-      for(const s of sides) rod(bone,[s*9,8,-6],[s*14,24,-42],8,0,4);
+      for(const s of sides) rod(bone,[s*9,8,-6],[s*14,mounted?9:24,-42],8,0,4);
       box(red,0,12,20,4,7,1);
       break;
     case 'Turbo':
@@ -141,8 +143,9 @@ function robotHead(name,p) {
       box(black,0,0,18,36,26,2,-.09);
       for(const s of sides) {
         box(lime,s*9,4,20,9,4,1,s*.5);
-        cable(iron,[[s*9,13,0],[s*18,31,0],[s*14,38,0]],1);
-        ball(steel,s*14,38,0,2.5);
+        const tip=mounted?[s*28,9,-36]:[s*14,38,0];
+        cable(iron,[[s*9,13,0],mounted?[s*19,11,-22]:[s*18,31,0],tip],1);
+        ball(steel,...tip,2.5);
         for(let i=0;i<4;i++) box(ink,s*21,i*3-5,0,3,1.5,12);
       }
       for(let i=-3;i<=3;i++) box(lime,i*3,-6+(i%2?2:0),20,3.1,3,1);
@@ -159,22 +162,25 @@ function robotHead(name,p) {
       helmet(bone,cyan);
       for(let i=-2;i<=2;i++) {
         const x=i*5;
-        cable(i%2?0x338ada:cyan,[[x,9,9],[x,17,-7],[x,17,-25],[x*1.45,8,-48],[x*1.75,-8,-64+Math.abs(i)*8]],7,0,5);
+        const h=mounted?7:17;
+        cable(i%2?0x338ada:cyan,[[x,9,9],[x,h,-7],[x,h,-25],[x*1.45,8,-48],[x*1.75,-8,-64+Math.abs(i)*8]],7,0,5);
       }
       break;
-    case 'Nova':
+    case 'Nova': {
       shell(pink,0,0,0,16,29,16,.71);
       box(ink,0,1,13,29,11,6);
       star(yellow,0,2,18,14);
+      const h=mounted?2:13;
       for(const s of sides) {
-        rod(ink,[s*9,5,0],[s*31,13,0],5);
-        disk(0x8f134e,s*30,13,1,15,20,16);
-        disk(pink,s*30,13,12,15,4,16);
-        disk(ink,s*30,13,15,12,3,16);
-        for(let i=0;i<7;i++) box(pink,s*30,13,17,1.7,23,1,i*Math.PI/7);
-        disk(steel,s*30,13,18,4,2);
+        rod(ink,[s*9,5,0],[s*31,h,0],5);
+        disk(0x8f134e,s*30,h,1,15,20,16);
+        disk(pink,s*30,h,12,15,4,16);
+        disk(ink,s*30,h,15,12,3,16);
+        for(let i=0;i<7;i++) box(pink,s*30,h,17,1.7,23,1,i*Math.PI/7);
+        disk(steel,s*30,h,18,4,2);
       }
       break;
+    }
     case 'Quake':
       box(iron,0,-10,2,32,26,31);
       box(steel,0,2,3,31,6,33);
@@ -196,15 +202,16 @@ function robotHead(name,p) {
         disk(steel,s*11,0,22,10,4);
         disk(yellow,s*11,0,25,8,4);
         disk(bone,s*11-2,3,28,2,1);
-        rod(iron,[s*10,9,0],[s*17,30,0],1);
-        ball(ink,s*17,30,0,2);
+        const tip=mounted?[s*24,10,-35]:[s*17,30,0];
+        rod(iron,[s*10,9,0],tip,1);
+        ball(ink,...tip,2);
       }
       break;
     case 'Tempest':
       helmet(bone,cyan);
       for(let i=-4;i<=4;i++) {
         const x=i*3;
-        rod(i%2?0xb9e7fa:bone,[x,9,1],[x*2,32-Math.abs(i)*9,-54+Math.abs(i)*5],8,0,4);
+        rod(i%2?0xb9e7fa:bone,[x,9,1],[x*2,(mounted?10:32)-Math.abs(i)*9,-54+Math.abs(i)*5],8,0,4);
       }
       break;
     case 'Ember':
@@ -212,10 +219,13 @@ function robotHead(name,p) {
       for(let i=-3;i<=3;i++) box(bone,i*2.6,-8+i*i*.45,17,2,6,2,i*.13);
       for(let i=-3;i<=3;i++) {
         const x=i*4, h=Math.abs(i)*3;
-        cable(i%2?orange:0xe53113,[[x,10,7],[x,22-h,14],[x,35-h,1],[x*1.6,39-h,-19],[x*2,36-h,-38],[x*2.4,47-h,-53]],8,0,5);
+        const path=mounted?[[x,3,0],[x,8-h,-12],[x*1.6,7-h,-25],[x*2,9-h,-42],[x*2.4,19-h,-60]]
+          :[[x,10,7],[x,22-h,14],[x,35-h,1],[x*1.6,39-h,-19],[x*2,36-h,-38],[x*2.4,47-h,-53]];
+        cable(i%2?orange:0xe53113,path,8,0,5);
       }
       break;
   }
+  if(mounted) cowboyHat(name,tools(p,160),accent);
 }
 
 function torso(name,p,team) {
@@ -430,7 +440,7 @@ function arm(name,p,team,s,i,bind) {
   box(iron,s*(30-f*.91),112,35,f*.51,f*.92,f);
 }
 
-function leg(name,p,team,s,i,bind) {
+function leg(name,p,team,s,i,bind,{mounted,skis}) {
   const {box,rod,shell,ball,star}=tools(p);
   const [,a,pants,boot,,,thigh,shin]=suits[name];
   const x=s*14.6, baggy=thigh>12;
@@ -453,6 +463,13 @@ function leg(name,p,team,s,i,bind) {
   bind(3+i*2);
   rod(iron,[x,46,1],[x,18,0],Math.min(shin*.73,8),5);
   ball(ink,x,45,1,Math.min(shin,10));
+  if(mounted) {
+    bootShaft(tools(p),x,s,a);
+    bind(4+i*2);
+    cowboyBoot(tools(p),x,s);
+    bind(9+i);
+    return;
+  }
   const flare=name==='Nova';
   if(shin>8) {
     rod(steel,[x,45,1],[x+s*10,45,1],5);
@@ -468,25 +485,37 @@ function leg(name,p,team,s,i,bind) {
   box(ink,x,13,5,21,5,37);
   box(boot,x,18,1,20,12,27);
   shell(boot,x,21,-2,11,11,12,1.06);
-  box(bone,x,16,16,20,6,15,0,.19);
-  box(ink,x,10,5,8,4,33);
+  box(bone,x,16,16,19.4,6,15,0,.19);
+  if(skis) powderSki(tools(p),x,s,a,boot);
+  else box(ink,x,10,5,8,4,33);
   box(bone,x+s*10,17,1,2,3,21,0,-.22);
   box(a,x+s*10,20,0,2,3,13,0,.27);
   for(let n=0;n<3;n++) box(n===0?a:bone,x,24-n*2,9+n*3,15,1.6,3,0,.4);
   tools(team).box(bone,x,21,-12,18,5,3);
   bind(9+i);
+  if(skis) return;
   const r=WHEEL_RADIUS*100;
   for(const [j,z] of WHEEL_CENTERS.entries()) {
     for(const [width,radius,col] of [[4,r,ink],[4.4,3.9,a],[4.7,2,iron]])
       rod(col,[x-width,r,z*100],[x+width,r,z*100],radius,radius,10);
     box(bone,x,r+4,z*100,9,1,2);
-    bind(11+i*3+j);
+    bind(13+i*3+j);
   }
 }
 
-export function buildRobot(name,p,team,bind) {
+export function buildRobot(name,p,team,bind,rig={}) {
   const {shell,box,mesh}=tools(p);
-  const [,a,pants,,,,t]=suits[name];
+  const [c,a,pants,,,,t]=suits[name];
+  if(rig.legsOnly) {
+    // The camera sits forward of the waist in a downhill tuck.
+    shell(pants,0,85,-5,23,19,13,.9);
+    shell(ink,0,93,-6,24,6,13);
+    box(a,0,93,7,10,6,3);
+    shell(c,0,113,-18,26,45,14,.85,0,-.58);
+    bind(0);
+    for(const [i,s] of sides.entries())leg(name,p,team,s,i,bind,rig);
+    return;
+  }
   shell(pants,0,84,0,t+12,18,t+6,.89);
   shell(ink,0,93,0,t+12,7,t+7);
   box(a,0,93,t+7,10,6,3);
@@ -496,11 +525,11 @@ export function buildRobot(name,p,team,bind) {
   bind(0);
   torso(name,p,team);
   bind(1);
-  robotHead(name,p);
+  robotHead(name,p,rig.mounted);
   bind(2);
   for(const [i,s] of sides.entries()) {
     arm(name,p,team,s,i,bind);
-    bind(17+i);
-    leg(name,p,team,s,i,bind);
+    bind(11+i);
+    leg(name,p,team,s,i,bind,rig);
   }
 }
