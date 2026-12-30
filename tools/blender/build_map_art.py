@@ -119,7 +119,8 @@ def statue(kind):
                 start=Vector((side*.5,2.82,-.6))
                 end=Vector((side*(1.1+i*.26),5.15-i*.2,-.66))
                 d=end-start; across=Vector((-d.y,d.x,0)).normalized()*.14
-                blade('overlapping flight feather',[tuple(start),tuple(start+d*.38+across),tuple(start+d*.85+across*.8),tuple(end),tuple(start+d*.8-across*.7),tuple(start+d*.26-across)],.1,gold if i%2 else 0xb9893f)
+                feather=blade('overlapping flight feather',[tuple(start),tuple(start+d*.38+across),tuple(start+d*.85+across*.8),tuple(end),tuple(start+d*.8-across*.7),tuple(start+d*.26-across)],.1,gold if i%2 else 0xb9893f)
+                feather.location.y=.04*i
         if kind=='hermes':
             for side in (-1,1):
                 for i in range(3): leaf('winged helmet',(side*.57,4.34,0),(side*(1.1+i*.18),4.58+i*.25,-.18),.13,gold)

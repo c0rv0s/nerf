@@ -280,6 +280,8 @@ try {
         return report;
       }
       if (id==='olympus') {
+        const {auditPalaceSurfaces}=await import('/tools/map-audit.js');
+        auditPalaceSurfaces(g.scene,(ok,message)=>{if(!ok)report.errors.push(message);});
         // The overhead water must not repel a runner on a lower floor.
         const runner=g.characters.find(c=>!c.isPlayer);
         const nodeAt=([x,y,z])=>w.waypoints.findIndex(({pos})=>pos.x===x && pos.y===y && pos.z===z);

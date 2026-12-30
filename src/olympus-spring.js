@@ -106,12 +106,12 @@ function fountains({scene,world,trim}){
 
 function panel(m,w,h,stone,accent) {
   m.box(black,0,0,0,w,h,.15);
-  m.box(gold,0,0,.09,w-.23,h-.32,.14);
+  m.box(gold,0,0,.09,w-.36,h-.32,.14);
   m.box(stone,0,0,.16,w-.43,h-.64,.11);
   for(const s of [-1,1]){
     m.box(accent,0,s*(h/2-.8),.22,w-.52,.28,.07);
-    m.box(ivory,s*(w/2-.31),0,.26,.38,h,.45);
-    for(const k of [-1,1])m.box(gold,s*(w/2-.31),k*(h/2-.47),.26,.62,.38,.62);
+    m.box(ivory,s*(w/2-.31),0,.26,.38,h-.14,.45);
+    for(const k of [-1,1])m.box(gold,s*(w/2-.31),k*(h/2-.47),.26,.52,.38,.62);
   }
 }
 

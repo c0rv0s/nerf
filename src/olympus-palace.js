@@ -88,7 +88,8 @@ function colonnade(scene,world,material) {
   const instances=world.palaceColumns;
   const mesh=new THREE.InstancedMesh(shaft.geometry(),material,instances.length);
   const matrix=new THREE.Matrix4();
-  instances.forEach(([x,z,base,h,width],i)=>mesh.setMatrixAt(i,matrix.makeScale(width,h/12,width).setPosition(x,base,z)));
+  // Seat each capital just inside the lintel, clear of the arch's top face.
+  instances.forEach(([x,z,base,h,width],i)=>mesh.setMatrixAt(i,matrix.makeScale(width,(h+.04)/12,width).setPosition(x,base,z)));
   mesh.name='Fluted marble colonnades';
   mesh.receiveShadow=true;
   mesh.castShadow=true;
@@ -98,7 +99,7 @@ function colonnade(scene,world,material) {
 
 // One moulding spans the face of each lintel, with dark reveals below the lip.
 function cornice(m,w,d=1,scale=1) {
-  for(const [color,y,h,p] of [[bronze,-.72,.22,0],[ivory,-.42,.38,.1],[dark,-.12,.22,.22],
+  for(const [color,y,h,p] of [[bronze,-.72,.22,0],[ivory,-.42,.38,.1],[dark,-.105,.25,.22],
       [gold,.12,.21,.3],[marble,.39,.35,.46],[gilt,.61,.13,.57]]) {
     m.box(color,0,y*scale,0,w+p*scale,h*scale,d+p*scale);
   }
@@ -126,8 +127,9 @@ function vault(hall,x,top,z,w,rise,d,yaw=0) {
       band(.65,.78,bronze,.04);
     }
     face.slab(gold,[[-.57,-.09],[.57,-.09],[.34,-1.57],[0,-1.82],[-.34,-1.57]],.15,.36,bronze);
+    // Fit a strip to each face. The stone owns the top of the arch.
+    face.box(gold,0,-.13,.075,w,.18,.15);
   }
-  m.box(gold,0,-.095,0,w,.19,d+.3);
 }
 
 function templeRoof(hall,x,y,z,w,d,h,accent) {
@@ -136,10 +138,12 @@ function templeRoof(hall,x,y,z,w,d,h,accent) {
   shell.slab(wine,[[-w/2,1.82],[w/2,1.82],[0,h+1.82]],0,d,0x8a2530);
   const edge=hall.trim.at(x,y,z);
   cornice(edge.at(0,1.56,0),w+.5,d+.5,.78);
-  edge.box(gold,0,.085,0,w+.22,.17,d+.22);
   const angle=Math.atan2(h,w/2);
   const len=Math.hypot(w/2,h);
   for(const s of [-1,1]) {
+    // The gilded eave frames the soffit without duplicating its underside.
+    edge.box(gold,0,.06,s*(d/2-.08),w+.22,.22,.38);
+    edge.box(gold,s*(w/2-.08),.06,0,.38,.22,d-.54);
     const face=edge.at(0,1.85,s*d/2,s===1?0:pi);
     face.slab(accent,[[-w*.465,.06],[w*.465,.06],[0,h-.08]],.22,.46,bronze);
     face.box(bronze,0,.18,.34,w+.8,.18,.48);
@@ -159,7 +163,8 @@ function templeRoof(hall,x,y,z,w,d,h,accent) {
       const u=w*((i+.5)/count-.5);
       face.box(i%3===0?gold:marble,u,-1.21,.07,.68,.87,.26);
     }
-    for(let i=0;i<d/2;i++)edge.box(gold,s*(w*.5+.04),.65,(i+.5)*2-d/2,.24,.81,.48);
+    const studs=Math.ceil(d/2);
+    for(let i=0;i<studs;i++)edge.box(gold,s*(w*.5+.04),.65,d*((i+.5)/studs-.5),.24,.81,.48);
   }
   edge.box(gilt,0,h+2.41,0,.66,.64,d+2.5);
 }
@@ -171,11 +176,11 @@ function stairs(hall,position,w,len,dh,cool=false) {
   const angle=Math.atan2(dh,len);
   const incline=m.at(0,dh/2,len/2,0,-angle);
   const span=Math.hypot(len,dh);
-  incline.box(basalt,0,-.68,0,w,1.04,span);
+  incline.box(basalt,0,-.68,0,w-.12,1.04,span-.12);
   for(const side of [-1,1]){
-    incline.box(gold,side*w/2,-1.04,0,.19,.18,span);
+    incline.box(gold,side*w/2,-1.04,0,.19,.18,span-.2);
     incline.box(marble,side*(w/2-.31),-.24,0,.75,.62,span);
-    incline.box(gold,side*(w/2-.31),.09,0,.22,.07,span);
+    incline.box(gold,side*(w/2-.31),.09,0,.22,.07,span-.08);
   }
   // Inlay the runner between the stone edges, flush around each nosing.
   const width=w*.58;
@@ -206,12 +211,11 @@ function coffers(m,w,d,cols,rows,paint) {
     }
     cell.face(paint,...edge);
     if(cols===1 && rows===1)continue;
-    const star=cell.at(0,-.1,0,0,0,0,Math.min(dx,dz)*.19);
-    for(let j=0;j<8;j++){
-      const petal=star.at(0,0,0,j*pi/4);
-      petal.face(j%2?bronze:gold,[-.24,0,.25],[.24,0,.25],[0,0,j%2?.86:1.29]);
-    }
-    star.face(gilt,[0,-.01,-.42],[.42,-.01,0],[0,-.01,.42],[-.42,-.01,0]);
+    const star=cell.at(0,-.135,0,0,0,0,Math.min(dx,dz)*.19);
+    const point=(i,r)=>[r*Math.cos(i*pi/4),0,r*Math.sin(i*pi/4)];
+    const hub=Array.from({length:8},(_,j)=>point(j-.5,.46));
+    star.face(gilt,...hub);
+    for(let j=0;j<8;j++)star.face(j%2?bronze:gold,hub[j],point(j,j%2?.86:1.29),hub[(j+1)%8]);
   }
 }
 
@@ -257,8 +261,8 @@ function terraces(hall) {
   vault(hall,0,102.5,10,21.6,6.2,2.16);
   cornice(m.at(0,103,8.45),63,1.5,1.49);
   cornice(m.at(0,90,39.7),64,.94,.93);
-  cornice(m.at(0,74,47.2),120,.75,.7);
-  cornice(m.at(0,74,-16.2),49,.78,.74);
+  cornice(m.at(0,74,47.2),120.16,.75,.7);
+  cornice(m.at(0,73.94,-16.2),49,.78,.74);
   // Upper aqueduct. The arch over each lane clears the two vine exits.
   for(const [x,w] of [[-26.35,7.3],[-14.35,16.7],[-.5,11]])vault(hall,x,90.5,-26,w,5,3.7);
   solid.box(marble,4.5,90.8,-26,3,.6,6);
@@ -308,7 +312,8 @@ function sanctums(hall) {
     for(const offset of [-10,10]){
       for(const z of [-22,-11,0,14,22])palaceColumn(world,x+offset,z,74.5,11.5);
       solid.box(ivory,x+offset,86.55,0,2.15,1.1,46);
-      cornice(m.at(x+offset,86.78,0,half),46,2,.92);
+      // Return the bronze moulding under the beam where it meets each roof.
+      cornice(m.at(x+offset,86.68,0,half),46.4,2.34,.92);
     }
     for(const z of [-20,20]) {
       templeRoof(hall,x,86,z,24,6,2.14,tint);
@@ -342,7 +347,7 @@ function sanctums(hall) {
       face.box(gold,0,17.7,4.63,9.2,1.1,.43);
     }
     cornice(t.at(0,18.73,0),11,11,1.4);
-    cornice(t.at(0,21.04,0),10.8,10.8);
+    cornice(t.at(0,21.04,0),11,11);
     solid.at(56*s,81.62,-55).turn([[3.75,0,basalt],[4,4,bronze],[4.89,5,dark],[4.74,6.75,gold],[5.7,7.23,gilt],[5.8,7.78,glow],[0,7.8]],12);
     for(let i=0;i<12;i++) {
       const cup=t.at(0,0,0,i*pi/6);
@@ -363,6 +368,7 @@ function sanctums(hall) {
   cornice(m.at(0,99.71,37.68),21,1,.84);
   for(const x of [-7.94,7.94])palaceColumn(world,x,37.72,90.5,5.1,.77);
   templeRoof(hall,0,91,-58.32,51.5,11,7.6,0x1f4766);
+  coffers(m.at(0,91,-58.32),45.6,10.2,6,1,0x233055);
   templeRoof(hall,0,75.8,62,27.4,4,4.8,0x61182f);
   vault(hall,0,76.4,-81.6,9.5,4.1,2.15);
   for(const z of [-62,-54.65])vault(hall,0,91,z,15.6,5,1.88);
@@ -395,12 +401,12 @@ function shrines(hall) {
         outside.box(gold,u,6.5,.43,.49,10.6,.15);
       }
       outside.box(dark,0,.45,.24,33,.91,.58);
-      outside.box(gold,0,.95,.31,33,.13,.65);
+      outside.box(gold,0,.95,.31,33.14,.13,.65);
     }
     for (const z of [-1,1]) {
       const north=m.at(15*s,60.5,z<0?-63.5:-28.5,z<0?pi:0);
-      north.box(basalt,0,.67,.07,18,1.35,.22);
-      north.box(gold,0,1.35,.09,18,.23,.23);
+      north.box(basalt,0,.67,.07,17.8,1.35,.22);
+      north.box(gold,0,1.35,.11,18.14,.23,.26);
       if(z<0)for(const u of [-8.25,0,8.25]) {
         north.box(ivory,u,8.5,.07,1,17,.47);
         north.box(gold,u,7.25,.38,.18,12,.29);
@@ -460,7 +466,7 @@ function shrines(hall) {
     const sill=m.at(44.08*s,94,28,s*half);
     sill.box(dark,0,0,0,15.93,6.84,.19);
     sill.box(tint,0,0,.11,14.61,5.71,.19);
-    cornice(sill.at(0,3.32,-.96),16.76,2.32,.77);
+    cornice(sill.at(0,3.32,-.9),16.76,2.52,.77);
     cornice(sill.at(0,-3.85,-.96),16.67,2.22,.93);
     wings(sill.at(0,-.36,.28),.82);
     rosette(sill.at(0,0,.52),1.32,glow);
@@ -472,32 +478,33 @@ function shrines(hall) {
       for(const b of [-1,1])flank.box(ivory,b*2.65,0,.22,.51,7.67,.26);
       rayLamp(flank.at(0,.37,.26),glow);
     }
-    cornice(m.at(s*31.11,102.77,24,half),32.48,1.66,.96);
+    cornice(m.at(s*31.21,102.77,24,half),32.24,1.66,.96);
     // The gods' balcony light court opens onto the champion below.
     cornice(m.at(20.5*s,89.65,8.2),23,1.22,.74);
     const altar=m.at(0,91.15,27,s<0?pi:0);
-    altar.box(dark,0,0,5.05,14,.81,.14);
-    altar.box(gold,0,.59,5.03,14,.3,.22);
+    altar.box(dark,0,0,5.05,13.84,.81,.14);
+    altar.box(gold,0,.59,5.03,14.12,.3,.22);
     for(const x of [-5.5,5.5])rosette(altar.at(x,0,5.15),.36,glow);
   }
   // Tie the long eastern approach into the flanking basalt.
   const bridge=m.at(74.5,73.25,54,0,0,-Math.atan2(2.5,29));
   // A shallow arched landing meets the last floating crown.
   const span=Math.hypot(29,2.5);
-  bridge.box(basalt,0,-.8,0,span,1.2,9.94);
+  bridge.box(basalt,0,-.8,0,span-.16,1.2,9.94);
   bridge.box(marble,0,-.19,0,span,.38,10);
   solid.box(marble,90,71.82,54,2.02,.36,7.63);
+  m.box(bronze,90,72.024,54,2.08,.064,7.74);
   for(let j=0;j<14;j++){
     const x=span*((j+.5)/14-.5);
-    bridge.box(j%2?blue:0x123665,x,.02,0,span/14,.044,5.76);
+    bridge.box(j%2?blue:0x123665,x,.024,0,span/14,.04,5.76);
     for(const s of [-1,1]){
-      bridge.box(j%2?ivory:marble,x,.019,s*4,span/14-.042,.042,2);
+      bridge.box(j%2?ivory:marble,x,.019,s*4,span/14-.042,.042,1.9);
       const tip=bridge.at(x,.073,s*3.32,-half);
       tip.face(gold,[-.24,0,-.42],[0,0,.42],[.24,0,-.42]);
     }
   }
   for(const z of [-4.92,-3.67,-2.97,-2.76,2.76,2.97,3.67,4.92])
-    bridge.box(gold,0,.051,z,span,.044,.114);
+    bridge.box(gold,0,.051,z,span-.14,.044,.114);
   for(const s of [-1,1]){
     bridge.box(gold,0,-.42,s*5,29.1,.5,.2);
     bridge.box(bronze,0,-1.35,s*4.81,29.1,.22,.46);
@@ -553,8 +560,8 @@ function sanctuary(hall,wp,pk) {
   // Walk out of the water in either direction without jumping the lip.
   world.ramps.push({axis:'x',minX:-35,maxX:-32,minZ:20.55,maxZ:47,h0:91.1,h1:90.5,crestBlend0:.5});
   const apron=trim.at(-33.5,90.8,33.775,0,0,-Math.atan(.2));
-  apron.box(marble,0,-.13,0,Math.hypot(3,.6),.29,26.45);
-  for (const x of [-1.35,1.3])apron.box(gold,x,.025,0,.14,.035,26.45);
+  apron.box(marble,0,-.13,0,Math.hypot(3,.6),.29,26.34);
+  for (const x of [-1.35,1.3])apron.box(gold,x,.035,0,.14,.045,26.2);
   for(const z of [32,43.5])wp(world,0,103.3,z);
   world.manualLinks.push([0,103.3,32,0,103.3,43.5]);
   pk(world,'weapon',0,103.65,32,{weapon:'thunderbolt'});

@@ -12,6 +12,36 @@ import { auditNeonTransit } from "./neon-audit.js";
 import { rayTriangleCandidates } from "../src/triangle-ray-grid.js";
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
+// The palace combines stone and trim in separate meshes outside the box audit.
+export function auditPalaceSurfaces(scene, check) {
+  const meshes = ["Olympian vaults", "Olympian sculpture"].map((name) =>
+    scene.getObjectByName(name),
+  );
+  if (meshes.some((m) => !m)) return check(false, "Missing palace geometry");
+  scene.updateMatrixWorld(true);
+  const up = V(0, 1, 0);
+  function probe(label, origin, direction = up) {
+    const ray = new THREE.Raycaster(origin, direction, 0, 0.65);
+    const [first, next] = ray.intersectObjects(meshes, false);
+    check(
+      !!first && (!next || next.distance - first.distance > 0.001),
+      `Missing or coincident ${label} at ${origin.toArray()}`,
+    );
+  }
+  // Sample the roof itself behind the inset ceiling panels.
+  probe("north roof", V(11.3, 90.97, -58.6));
+  probe("summit roof", V(-14.6, 119.97, 26.6));
+  probe("south roof", V(4.7, 75.77, 62.46));
+  probe("arch crown", V(16.84, 103, 10.36), V(0, -1, 0));
+  for (const x of [28.2, 47.6]) probe("dome beam", V(x, 85.5, -5.31));
+  for (const s of [-1, 1]) {
+    for (const z of [-21.55, 21.55]) probe("side roof", V(s * 35.67, 85.5, z));
+    probe("ceiling star", V(s * 17.4, 102, 17.95));
+    probe("grand stair cap", V(s * 21.69, 90.552, 8.5), V(0, 0, -1));
+    probe("summit stair cap", V(s * 9.5, 103.354, 46.69), V(s, 0, 0));
+  }
+}
+
 export function auditEnvironment(scene, world, mapId) {
   const failures = [];
   let checks = 0;
@@ -154,6 +184,7 @@ export function auditEnvironment(scene, world, mapId) {
     );
   }
   if (mapId === "olympus") {
+    auditPalaceSurfaces(scene, check);
     const blocks = (x, y, z) =>
       world.colliders.some(
         (c) =>

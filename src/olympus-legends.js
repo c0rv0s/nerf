@@ -71,7 +71,7 @@ function helm(m,plume,glow,solid) {
   const fan=(r,a)=>[r*Math.sin(a),r*Math.cos(a)];
   for(let i=0;i<14;i++){
     const a=-.72+i*.17, b=a+.17;
-    mane.slab(i%3===0?0x771534:plume, [fan(1.55,a),fan(2.71,a),fan(2.69,b-.015),fan(1.55,b)],0,.61,0x63152b);
+    mane.slab(i%3===0?0x771534:plume, [fan(1.64,a),fan(2.71,a),fan(2.69,b-.015),fan(1.64,b)],0,.61,0x63152b);
   }
   const arch=[];
   for(let k=0;k<=14;k++)arch.push(fan(1.64,-.72+k*.17));
@@ -154,9 +154,10 @@ export function courtOfThunder({solid,trim,world}) {
     m.rod(gold,[s>0?5.23:-4.82,s>0?8.76:8.25,1.97],palm,.99,.78,10);
     seat.at(...palm).turn([[0,-.72,bronze],[.66,-.67,marble],[.79,.14,ivory],[.62,.74,marble],[0,.74]],9);
   }
-  for(let i=-3;i<=3;i++){
-    const x=i*.57;
-    m.face(i%2?0xa11437:wine,[x-.3,1.3,4.54],[x+.3,1.3,4.54],[x*.83+.33,6.84,1.53],[x*.83-.33,6.84,1.53]);
+  // Share the seams between the seven folds of the champion's robe.
+  for(let i=0;i<7;i++){
+    const a=i/7-.5, b=(i+1)/7-.5;
+    m.face(i%2?wine:0xa11437,[a*4.02,1.3,4.54],[b*4.02,1.3,4.54],[b*3.5,6.84,1.53],[a*3.5,6.84,1.53]);
   }
   const body=[0,0,-.26,0,0,0,1.12];
   cuirass(m.at(...body),ivory,0xd42122,ember,seat.at(...body));

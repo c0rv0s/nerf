@@ -3109,9 +3109,10 @@ function addArenaSign(
   group.add(backing);
 
   const trimMaterial = signStyle.trim();
-  const addTrim = (px, py, pw, ph, pd = backingDepth + 0.08, pz = -backingDepth / 2 + 0.015) => {
-    const piece = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, pd), trimMaterial);
-    piece.position.set(px, py, pz);
+  const trimZ = doubleFaced ? backing.position.z : -backingDepth / 2 + 0.015;
+  const addTrim = (px, py, pw, ph) => {
+    const piece = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, backingDepth + 0.08), trimMaterial);
+    piece.position.set(px, py, trimZ);
     piece.castShadow = true;
     group.add(piece);
   };
@@ -12629,11 +12630,11 @@ function addOlympusArchitecture(scene, world) {
     const vineZ=side<0?12:-12;
     for(const [a,b] of [[-20,vineZ-2.1],[vineZ+2.1,20]]) {
       batch.box(side*22.7,73.7,(a+b)/2,2.5,.7,b-a,stone);
-      batch.box(side*22.7,74.12,(a+b)/2,2.9,.18,b-a,gold);
+      batch.box(side*22.7,74.12,(a+b)/2,2.9,.18,b-a-.12,gold);
     }
     // Ordered coffers replace the blank soffits below the side roofs.
     for (const z of [-18, -9, 0, 9, 18])
-      batch.box(side * 36, 73.44, z, 23, 0.22, 0.35, dark);
+      batch.box(side * 36, 73.44, z, 22.8, 0.22, 0.35, dark);
     for (const x of [side * 27, side * 36, side * 45])
       batch.box(x, 73.43, 0, 0.3, 0.24, 43, dark);
   }
@@ -12647,10 +12648,10 @@ function addOlympusArchitecture(scene, world) {
   // The upper hall's new light court has a clearly modeled sill and an open
   // north edge for intentional drops. No rail crosses the ramp approaches.
   for (const side of [-1, 1]) {
-    batch.box(side * 9.16, 90.04, 14, 0.22, 0.7, 12, stone);
-    batch.box(side * 9.16, 90.44, 14, 0.26, 0.08, 12, gold);
+    batch.box(side * 9.16, 90.04, 14, 0.22, 0.7, 11.88, stone);
+    batch.box(side * 9.16, 90.44, 14, 0.26, 0.08, 11.8, gold);
   }
-  batch.box(0, 90.05, 20.2, 18, 0.7, 0.3, stone);
+  batch.box(0, 90.05, 20.2, 17.88, 0.7, 0.3, stone);
   const horizon=new THREE.Mesh(martianHorizonGeometry(),
     new THREE.MeshBasicMaterial({vertexColors:true,fog:false,side:THREE.DoubleSide}));
   horizon.name='olympus-continuous-martian-horizon';
