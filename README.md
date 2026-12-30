@@ -141,6 +141,8 @@ to secret maps.
 | --- | --- |
 | Pinball Panic | Spring pads, raised banks and a rotating jackpot |
 | The Orrery | Eight turning gears, a rotating bridge, four steam valves and 15 grind rails |
+| After Hours | Three mall floors, two glass lifts, 32 rails and security shutters |
+| Powder Keg | Two halfpipes, ten rails, gondolas, chairlifts and alternating avalanches |
 | Blast Complex | Six training rooms, a subway, five lifts, eight grind rails and eleven jump pads |
 | Fortress Falls | Canal jets, bridge towers and grind rails through two watermills |
 | Red Rock Range | Mounted combat through town and across the mesas. Ride through a lit horseshoe to refill your gallop. |
@@ -150,6 +152,14 @@ to secret maps.
 | Neon Heights | Rooftop rails, a subway and an open-sided monorail. Fire or jump out between stops. |
 | The Labyrinth | Rune passages, a crypt lift and hidden shortcuts |
 | Tidebreaker | Deck arrows and a siren warn of the next wave |
+
+In After Hours, shoot a security switch to swap entrances for 12 seconds.
+Drop through the gallery to reach the food court and skate park medals.
+Skate through the cinema screen to find the projection room.
+
+In Powder Keg, carry speed up the halfpipe wall to launch from the lip.
+A siren warns of an avalanche. Ride the new snowbank onto the lodge
+balcony or glacier roof before it melts.
 
 In The Orrery, step on a lit valve to launch onto the circular rail.
 Grind either rail at the south dock to board the zeppelin and grab the Zooka.
@@ -188,7 +198,8 @@ Settings saves separate levels for Master, Effects, Announcer and Music.
 
 On Android, open Settings for the install prompt. On iPhone and iPad,
 use Share → Add to Home Screen. After a successful service worker install,
-the Atrium, gate previews and Pinball Panic work offline with “Foam Dart Rumble”.
+the Atrium, gate previews, Pinball Panic, After Hours and Powder Keg work
+offline with “Foam Dart Rumble”.
 Additional arenas cache textures as you visit them.
 
 ## Development

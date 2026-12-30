@@ -1786,6 +1786,12 @@ async function startMatchProgressively(mapDef, mode, loadingToken, network = nul
     sfx('siren');
     hud.message('SOLAR FLARE INBOUND — GET INSIDE', '#ff5638');
   };
+  world.onSlideWarning = side => {
+    sfx('siren');
+    hud.message(side<0?'AVALANCHE • LODGE':'AVALANCHE • GLACIER', '#ffba54');
+  };
+  world.onSlide = () => sfx('thunder');
+  world.onPowderHit = () => sfx('wave');
   world.onSolarFlareStrike = () => sfx('thunder');
   world.onSolarFlareHit = (ch) => {
     if (guest || !ch?.alive) return;

@@ -11,7 +11,7 @@ try {
   page.on('pageerror', e=>errors.push(e.message));
   await page.waitForFunction(()=>window.__game?.()?.player && maploading.hidden);
   const maps=['arena','olympus','orrery','oldwest','city','solar','fortress','canopy','mycelium','reef',
-    'asteroids','sanctum','tidebreaker','bloom','prism','pinball'];
+    'asteroids','sanctum','tidebreaker','bloom','prism','pinball','afterhours','powderkeg'];
   for (const id of (process.argv.length>2 ? process.argv.slice(2) : maps)) {
     await page.evaluate(id=>__start(id,'ffa'),id);
     await page.waitForFunction(id=>__game()?.mapDef.id===id && maploading.hidden,id);
@@ -22,7 +22,7 @@ try {
       g.paused=true;
       const report={errors:[],rides:0,lifts:0,pads:[],climbs:0};
       const fail=(msg,at=p.pos)=>report.errors.push(msg+' at '+at.toArray().map(n=>n.toFixed(2)));
-      if (['mycelium','canopy','fortress','oldwest','arena','reef'].includes(id)) {
+      if (['mycelium','canopy','fortress','oldwest','arena','reef','afterhours','powderkeg'].includes(id)) {
         for (const a of w.spawns.blue) for (const b of w.spawns.red) {
           if (a.distanceTo(b)<26) fail('opposing starts in close range',a);
         }
@@ -415,7 +415,8 @@ try {
         return report;
       }
       const nodes=w.waypoints;
-      if(id==='canopy'||id==='arena'){
+      const drops={canopy:15,arena:2,afterhours:20,powderkeg:2};
+      if(drops[id]){
         const bot=g.characters[1];
         report.drops=0;
         for(const [i,n] of nodes.entries())for(const j of n.drops || []){
@@ -440,7 +441,7 @@ try {
           }
           report.drops++;
         }
-        if(report.drops!==(id==='arena'?2:15))fail('missing drops');
+        if(report.drops!==drops[id])fail('missing drops');
       }
       for (const reverse of [false,true]) {
         const graph=nodes.map(()=>[]);
@@ -449,6 +450,11 @@ try {
         for(const i of reachable) for(const j of graph[i]) reachable.add(j);
         if (reachable.size!==nodes.length) report.errors.push((reverse?'no return ':'no entry ')+
           nodes.filter((n,i)=>!reachable.has(i)).map(n=>n.pos.toArray().join('/')).join(' '));
+      }
+      if(id==='afterhours'||id==='powderkeg'){
+        const {auditPark}=await import('/tools/park-audit.js');
+        auditPark(g,report);
+        return report;
       }
       if(id==='reef'){
         const zone=w.waterZones[0];
@@ -763,6 +769,8 @@ try {
     errors.push(...report.errors);
     if (id==='arena') assert.deepEqual([report.rides,report.lifts,report.pads.length,report.points],[16,5,11,300]);
     if (id==='olympus') assert.equal(report.climbs,3);
+    if (id==='afterhours') assert.deepEqual([report.rides,report.lifts,report.pads.length,report.climbs],[64,2,5,12]);
+    if (id==='powderkeg') assert.deepEqual([report.rides,report.lifts,report.pads.length,report.climbs],[20,4,4,4]);
     if (id==='asteroids') assert.equal(report.pads.length,13);
     if (id==='tidebreaker') assert.deepEqual(report.cycle,['calm','warning','surge','draining','calm']);
     if (id==='orrery') {

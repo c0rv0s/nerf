@@ -21,9 +21,11 @@ const BANKS = { shoe: 2, grit: 4, hoof: 3, blaster: 5, pulsar: 4, impact: 4 };
 const DIRECT = new Set(['hit', 'kill', 'coin', 'tap', 'cheer']);
 const REFLECTIONS = {
   arena: .13, pinball: .078, atrium: .12, orrery: .17, sanctum: .21,
+  afterhours: .19, powderkeg: .052,
   city: .067, prism: .1, fortress: .06, tidebreaker: .04, oldwest: .03,
 };
 const AMBIENCE = {
+  afterhours: ['crowd', .036, .87], powderkeg: ['forest', .079, .62],
   pinball: ['crowd', .068], arena: ['crowd', .052], atrium: ['crowd', .045],
   canopy: ['forest', .105], fortress: ['forest', .066], mycelium: ['forest', .085, .78],
   tidebreaker: ['surf', .18], reef: ['surf', .17, .65],

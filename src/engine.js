@@ -298,6 +298,7 @@ export function sphereHitsTriangleMesh(pos, radius, collider) {
   if (pos.x < collider.min.x - radius || pos.x > collider.max.x + radius ||
       pos.y < collider.min.y - radius || pos.y > collider.max.y + radius ||
       pos.z < collider.min.z - radius || pos.z > collider.max.z + radius) return false;
+  if (collider.heightAt) return pos.y-radius < collider.heightAt(pos.x,pos.z);
   const closest = closestTriangleMeshPoint(pos, collider, _meshClosest, radius);
   if (!closest.triangle) return false;
   if (closest.distanceSq < radius * radius) return true;
@@ -327,6 +328,16 @@ function resolveSphereTriangleMesh(pos, radius, collider, out) {
   if (pos.x < collider.min.x - radius || pos.x > collider.max.x + radius ||
       pos.y < collider.min.y - radius || pos.y > collider.max.y + radius ||
       pos.z < collider.min.z - radius || pos.z > collider.max.z + radius) return;
+  // A continuous height field supports feet vertically, even on a steep bank.
+  if (collider.heightAt) {
+    const surface=collider.heightAt(pos.x,pos.z)+radius;
+    if (pos.y<surface) {
+      pos.y=surface;
+      out.hit=true;
+      out.ny=1;
+    }
+    return;
+  }
   const closest = closestTriangleMeshPoint(pos, collider, _meshClosest, radius);
   if (!closest.triangle) return;
   const behindClosestFace = _meshDelta.copy(pos).sub(_meshClosest)
@@ -351,6 +362,7 @@ function resolveSphereTriangleMesh(pos, radius, collider, out) {
 // character collision instead of reconstructing a smooth proxy sphere.
 export function triangleMeshSurfaceY(collider, x, z, outNormal = null) {
   if (x < collider.min.x || x > collider.max.x || z < collider.min.z || z > collider.max.z) return null;
+  if (collider.heightAt && !outNormal) return collider.heightAt(x,z);
   let best = null;
   for (const entry of nearbyTriangleEntries(collider, x, z)) {
     const { a, b, c } = entry.triangle;
@@ -791,7 +803,7 @@ export function inRampFootprint(r, x, z, pad = 0) {
 
 // Support can continue a short distance invisibly beneath a destination deck.
 // This is collision-only: the rendered ramp still ends at the exact seam.
-function rampSupportY(r, x, z, pad = 0) {
+export function rampSupportY(r, x, z, pad = 0) {
   if (r.oriented) {
     const dx = x - r.centerX;
     const dz = z - r.centerZ;
@@ -899,6 +911,7 @@ export function moveCharacter(char, world, dt) {
     const riding = moveGrind(char,world,dt);
     if (riding != null) return riding;
   }
+  if (char.grounded && char.vel.y<=.01) world.groundMotion?.(char,dt);
   const gravity = world.gravityAt?.(char.pos, char) ?? world.gravity;
   const dash = char.dash?.active ? char.dash.velocity.length() : 0;
   const estimatedTravel = (char.vel.length() + dash) * dt + gravity * dt * dt * 0.5;
@@ -1561,9 +1574,13 @@ export function wetWaypoints(world, supported) {
   return wet;
 }
 
+export function resetWaypointRoutes(world) {
+  routeCache.set(world.waypoints, {open:[], dry:[], wet:null, water:waterCandidates(world)});
+}
+
 export function buildWaypointGraph(world) {
   const wps = world.waypoints;
-  routeCache.set(wps, {open:[], dry:[], wet:null, water:waterCandidates(world)});
+  resetWaypointRoutes(world);
   const maxDist = world.waypointLinkDist ?? 15;
   const maxDy = world.waypointLinkDy ?? 3.5;
   const eye = new THREE.Vector3(), eye2 = new THREE.Vector3();

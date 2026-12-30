@@ -161,6 +161,10 @@ try {
   await host.click('#mpModes [data-mode="tdm"]');
   await guest.click('#mpModes [data-mode="tdm"]');
   await host.waitForFunction(selector => document.querySelector(selector).textContent === '2', choice + ' strong');
+  assert.ok(await host.evaluate(()=>{
+    const cards=[...document.querySelectorAll('#mpMaps [data-arena]')].map(b=>b.getBoundingClientRect());
+    return cards.every((a,i)=>cards.slice(i+1).every(b=>a.right<=b.left||a.bottom<=b.top));
+  }),'non-overlapping ballot cards');
   await snap(host, 'room');
   await host.click('#mpStart');
   await Promise.all([ready(host), ready(guest)]);
@@ -176,6 +180,19 @@ try {
   await wait(fallback, () => traffic.frames > 25 && __mp().characters.filter(c => c.human).length === 3);
   assert.equal((await stats(fallback)).network, 'ws');
   assert.ok(await fallback.evaluate(() => traffic.frames > 5 * traffic.fullFrames));
+  if(arena==='afterhours') {
+    await host.evaluate(()=>__game().world.scoreTargets[0].setCooldown(9));
+    for(const peer of [guest,fallback])await wait(peer,()=>{
+      const w=__game().world;
+      return w.scoreTargets[0].cooldown>5 &&
+        w.colliders.some(c=>c.dynamic&&c.min.z< -27&&c.max.z> -27&&c.min.x===-4&&c.min.y>4);
+    });
+  }
+  if(arena==='powderkeg') {
+    const cable=()=>__game().scene.getObjectByName('Express gondola').position.toArray();
+    const [a,b,c]=await Promise.all([host,guest,fallback].map(page=>page.evaluate(cable)));
+    for(const other of [b,c])assert.ok(Math.hypot(...a.map((v,i)=>v-other[i]))<4,'shared lift phase');
+  }
   await fallback.bringToFront();
   if (await fallback.locator('#catchtitle').isVisible()) await fallback.click('#catchtitle');
   await wait(fallback, () => !!document.pointerLockElement && __game().player.alive);

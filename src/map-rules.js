@@ -43,6 +43,18 @@ export function mapPlayerLimit(mapOrId, fallback = DEFAULT_MAP_PLAYER_LIMIT) {
 export const SHARED_STARTS = {
   oldwest: [[-190, 0.1, -108], [190, 0.1, 108], [-190, 0.1, 108], [190, 0.1, -108], [0, 0.1, -152], [0, 0.1, 152], [-172, 0.1, 0], [172, 0.1, 0], [-97,.1,-53], [106,.1,-105], [47,.1,102], [-78,.1,85]],
   bloom: [[-24, 0.1, -24], [24, 0.1, 24], [-24, 0.1, 24], [24, 0.1, -24], [0, 0.1, -27], [0, 0.1, 27], [-27, 0.1, 0], [27, 0.1, 0], [-26,4.05,5], [26,4.05,-5]],
+  powderkeg: [
+    [-38,26.1,-56], [-35,.1,55], [-46,13.1,5], [-33.5,20.1,-9],
+    [38,26.1,-56], [35,.1,55], [45,13.1,3], [36.7,23.1,-8],
+    [10,20.66,-23], [0,26.1,-58], [-8,13.1,0], [8,13.1,0],
+    [-50,26.1,-71], [50,.1,71], [0,6.1,28], [0,20.1,-28],
+  ],
+  afterhours: [
+    [-42,.1,1], [-30,.1,13], [-31,7.1,-30], [-34,14.1,29],
+    [41,.1,1], [30,.1,-13], [31,7.1,30], [34,14.1,-29],
+    [26,.1,37.6], [34,.1,-34.8], [-3.6,.1,12.9], [0,.1,-18.5],
+    [-16,14.1,32], [16,14.1,-32], [-17,.1,-37], [11,.1,36],
+  ],
   orrery: [
     [-50,.1,10], [-50,.1,-10], [-46,.1,0], [-14,10.1,-8],
     [50,.1,10], [50,.1,-10], [46,.1,0], [14,10.1,8],
@@ -95,6 +107,8 @@ export const SHARED_STARTS = {
 export const LOBBY_MAPS = [
   { id: 'pinball', name: 'PINBALL PANIC', bounds: 41, spawns: PINBALL_STARTS },
   { id: 'orrery', name: 'THE ORRERY', bounds: { x: 65, z: 90 }, spawns: SHARED_STARTS.orrery },
+  { id: 'afterhours', name: 'AFTER HOURS', bounds: { x:52, z:42 }, spawns: SHARED_STARTS.afterhours },
+  { id: 'powderkeg', name: 'POWDER KEG', bounds: { x:60, z:76 }, spawns: SHARED_STARTS.powderkeg },
   { id: 'arena', name: 'BLAST COMPLEX', bounds: { x: 80, z: 62 }, spawns: SHARED_STARTS.arena },
   { id: 'fortress', name: 'FORTRESS FALLS', bounds: { x: 115, z: 82 }, spawns: SHARED_STARTS.fortress },
   { id: 'oldwest', name: 'RED ROCK RANGE', bounds: { x: RED_ROCK_RANGE_BOUNDS.halfX, z: RED_ROCK_RANGE_BOUNDS.halfZ }, spawns: SHARED_STARTS.oldwest },

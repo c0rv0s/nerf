@@ -7,7 +7,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   moveCharacter, moveCharacterUp, cardinal, prismUp, cylinderShellSurfaceY, ellipsoidSurfaceY, hasLOS,
   hasRouteClearance, findPath, waypointRoutes, waypointPath, wetWaypoints, nearestWaypoint, rand, pick, clamp, pointInZoneXZ,
-  inRampFootprint, rampSurfaceY, triangleMeshSurfaceY, nearbySolids, nearbyRamps,
+  inRampFootprint, rampSurfaceY, rampSupportY, triangleMeshSurfaceY, nearbySolids, nearbyRamps,
 } from './engine.js';
 import { WEAPONS, WEAPON_ORDER } from './weapons.js';
 import { buildRunner } from './runner.js';
@@ -1614,9 +1614,8 @@ export class Bot {
       }
     }
     for (const r of nearbyRamps(this.world, x, z)) {
-      if (!inRampFootprint(r, x, z)) continue;
-      const surf = rampSurfaceY(r, x, z);
-      if (surf > refY - 2.8 && surf < refY + 1.4) return true;
+      const surf = rampSupportY(r, x, z);
+      if (surf != null && surf > refY - 2.8 && surf < refY + 1.4) return true;
     }
     // Hatch / maintenance ladders: the column is an intentional drop, not void.
     for (const v of this.world.vineZones || []) {

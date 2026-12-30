@@ -11,6 +11,8 @@ export function showSpawnedMesh(mesh, position, visible = true) {
 const openings = {
   prism: [-9, 18, .43],
   bloom: [-26, 5, -.16],
+  powderkeg: [10, -23, .017],
+  afterhours: [-3.6, 12.9, .182],
   orrery: [0, -47.5, .29],
   arena: [-21.5, 20, -.13],
   fortress: [40, 0, -.18],

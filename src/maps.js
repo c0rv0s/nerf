@@ -9,6 +9,8 @@ import { canopyLodges } from './canopy-lodges.js';
 import { woodline, hollowTree } from './woodline.js';
 import { crownFortress, outerWalks } from './crown.js';
 import { lightLabyrinth } from './temple.js';
+import { buildPowderKeg } from './powder-map.js';
+import { buildAfterHours } from './after-hours-map.js';
 import { buildPinball } from './pinball-map.js';
 import { atlasTexture, canopyStandards, hallMosaics, olympusFrescoes, sanctumCarvings, solarInstruments } from './atlas-finishes.js';
 import { rescueSky, rescueFittings, rescueLandingMat, rescueDeck, rescuePaint, boatPaint } from './tidebreaker-rescue.js';
@@ -410,6 +412,8 @@ const LEVEL_ART = {
     'poster1', 'rock', 'target', 'tidebreaker-deck', 'checker'],
   pinball: ['pinball-grandstand'],
   orrery: ['orrery-celestial', 'orrery-storm'],
+  afterhours: [],
+  powderkeg: [],
   arena: ['arcade', 'hazard', 'lava', 'poster1', 'rock', 'target'],
   fortress: ['fortress-horizon', 'crate', 'crocodile-scales', 'flowers', 'grass', 'hazard', 'poster2', 'target', 'fortress-royal'],
   oldwest: ['cactus-skin', 'poster-oldwest', 'rock', 'horse-coat'],
@@ -9923,7 +9927,15 @@ function addAtriumMarquee(scene, id, text, color, x, y, z, yaw, width = 15.5) {
   // Each attraction gets a genuinely different silhouette, not one plaque
   // with a swapped icon. All keep a broad, quiet center for distant legibility.
   g.beginPath();
-  if (id === 'fortress') {
+  if (id === 'afterhours') {
+    g.moveTo(50,266); g.lineTo(88,104); g.lineTo(239,104);
+    g.bezierCurveTo(364,13,660,13,785,104); g.lineTo(979,104);
+    g.lineTo(931,266); g.lineTo(827,266); g.lineTo(769,326);g.lineTo(194,326);g.lineTo(221,266);
+  } else if (id === 'powderkeg') {
+    g.moveTo(45,308); g.lineTo(80,105);g.lineTo(234,105);g.lineTo(331,41);
+    g.lineTo(405,97); g.lineTo(509,16);g.lineTo(629,101);g.lineTo(731,60);g.lineTo(792,105);
+    g.lineTo(930,105); g.lineTo(977,295);g.lineTo(486,334);
+  } else if (id === 'fortress') {
     g.moveTo(74, 318); g.lineTo(74, 104); g.lineTo(126, 104); g.lineTo(126, 58);
     g.lineTo(204, 58); g.lineTo(204, 104); g.lineTo(820, 104); g.lineTo(820, 58);
     g.lineTo(898, 58); g.lineTo(898, 104); g.lineTo(950, 104); g.lineTo(950, 318);
@@ -10015,10 +10027,15 @@ function addAtriumMarquee(scene, id, text, color, x, y, z, yaw, width = 15.5) {
   }
   g.globalAlpha = 1;
 
-  // A tiny arena-specific glyph keeps the eight marquees from feeling cloned.
+  // Each marquee carries its own glyph.
   g.save();
   g.strokeStyle = ink; g.fillStyle = ink; g.lineWidth = 10;
-  if (id === 'fortress') {
+  if (id === 'afterhours') {
+    g.beginPath(); g.arc(142,194,49,0,Math.PI*2); g.stroke();
+    g.beginPath(); g.moveTo(142,152);g.lineTo(142,194);g.lineTo(173,211);g.stroke();
+  } else if (id === 'powderkeg') {
+    g.beginPath(); g.moveTo(92,234); g.lineTo(129,151);g.lineTo(152,191);g.lineTo(172,164);g.lineTo(201,234);g.closePath();g.fill();
+  } else if (id === 'fortress') {
     for (const bx of [92, 126, 160]) g.fillRect(bx, 150, 23, 24);
     g.fillRect(92, 170, 91, 58); g.clearRect(125, 194, 25, 34);
   } else if (id === 'asteroids') {
@@ -11029,7 +11046,7 @@ function addAtriumArcadePlaza(scene, world) {
   for (const x of [-8.5, 8.5]) for (const z of [-28, 23]) {
     addBox(scene, world, x, 0.5, z, 4.6, 1, 6, shell);
     addBox(scene, world, x, 1.04, z, 4.1, 0.12, 5.5, 0x484d33, detail);
-    addOlympusConservatoryTree(scene, world, x, 1.1, z, 7.5, Math.round(z + x + 50));
+    addOlympusConservatoryTree(scene, world, x, 1.1, z, z < 0 ? 4.3 : 7.5, Math.round(z + x + 50));
     for (const dz of [-1.9, 1.9]) addOlympusConservatoryPlant(scene, world, x, 1.1, z + dz, 0.6, Math.round(z + 35));
     for (const dx of [-3.1, 3.1]) {
       addBox(scene, world, x + dx, 0.75, z, 1.3, 0.35, 5, 0x7054a3);
@@ -11121,6 +11138,8 @@ export function buildAtrium(scene) {
   world.portals = [];
   const bays = [
     ['hall', 'HALL OF FAME', 0xffd45a, 'n', 0, 'hall'],
+    ['afterhours', 'AFTER HOURS', 0xff58ad, 'n', -20, 'map'],
+    ['powderkeg', 'POWDER KEG', 0x57dbff, 'n', 20, 'map'],
     ['pinball', 'PINBALL PANIC', 0xff3388, 's', -22, 'map'],
     ['orrery', 'THE ORRERY', 0xc3e3c1, 's', 22, 'map'],
     ['fortress', 'FORTRESS FALLS', 0x9a6fe0, 'w', 36, 'map'],
@@ -11137,7 +11156,8 @@ export function buildAtrium(scene) {
     const horiz = wall === 'n' || wall === 's';
     const sgn = (wall === 'e' || wall === 's') ? 1 : -1;
     const px = horiz ? off : sgn * 31.2, pz = horiz ? sgn * 47.2 : off;  // back face flush with wall
-    const frameId = id === 'pinball' ? 'city' : id === 'orrery' ? 'fortress' : id === 'hall' ? 'arena' : id === 'multiplayer' ? 'sanctum' : id;
+    const frameId = ({ pinball:'city', orrery:'fortress', afterhours:'city', powderkeg:'fortress',
+      hall:'arena', multiplayer:'sanctum' })[id] || id;
     const openingHeight = ATRIUM_GATE_OPENING_HEIGHT;
     const openingWidth = ATRIUM_GATE_OPENING_WIDTH;
     addAtriumGateBrickFrame(scene, world, frameId, color, px, pz, horiz);
@@ -11203,14 +11223,6 @@ export function buildAtrium(scene) {
     } else world.multiplayerPad = { x, z };
   }
 
-  addDecal(scene, 'poster1', -24, 6, -47.94, 8, 0);
-  addDecal(scene, 'target', 27, 6, -47.94, 8, 0);
-  // Mount the north-wall glow strips above the poster line, close to the wall,
-  // so they frame the Hall of Fame without washing across either poster.
-  for (const [x, z, c] of [[-19, -47.78, 0xff40a0], [19, -47.78, 0x30e0ff]]) {
-    addBox(scene, world, x, 11.35, z, 11.5, 0.55, 0.22, c, { collide: false, shadow: false, emissive: c, emissiveIntensity: 1.5 });
-  }
-
   world.spawns.ffa.push(V(0, 0.1, 43));
   world.spawns.blue.push(V(0, 0.1, 43));
   world.spawns.red.push(V(0, 0.1, 43));
@@ -11220,6 +11232,8 @@ export function buildAtrium(scene) {
 }
 
 const HALL_MAP_NAMES = {
+  afterhours: 'AFTER HOURS',
+  powderkeg: 'POWDER KEG',
   arena: 'BLAST COMPLEX',
   fortress: 'FORTRESS FALLS',
   oldwest: 'RED ROCK RANGE',
@@ -20372,6 +20386,14 @@ export const MAPS = [
     desc: 'Ride the gears of a clockwork factory. Launch onto the rotating bridge or grind the south rails to board a zeppelin.',
     thumb: 'linear-gradient(135deg,#0a2536,#427b79 52%,#d2b56e)',
     build: scene => buildOrrery(scene,{newWorld,mat,addRamp,wp,pk,mergeStatic,triangleMeshColliderFromMesh,aiTex}) },
+  { id: 'afterhours', name: 'AFTER HOURS', emoji: '🛼',
+    desc: 'Skate a three-story mall after closing. Grind the escalators, shoot the security switches and crash through the cinema screen.',
+    thumb: 'linear-gradient(135deg,#321250,#ec3c9f 48%,#48e4e9)',
+    build: scene => buildAfterHours(scene,{newWorld,baseLighting,addBox,wp,pk,mergeStatic}) },
+  { id: 'powderkeg', name: 'POWDER KEG', emoji: '🚠',
+    desc: 'Carve the halfpipes under the northern lights. Ride the lifts, raid the lodge and follow an avalanche onto the glacier.',
+    thumb: 'linear-gradient(135deg,#132254,#08bad4 48%,#ee3369)',
+    build: scene => buildPowderKeg(scene,{newWorld,baseLighting,addBox,wp,pk,mergeStatic,triangleMeshColliderFromMesh}) },
   { id: 'arena', name: 'BLAST COMPLEX', emoji: '🏟️',
     desc: 'Chain grinds, induction lifts and launch pads through a neon training facility. Race to the gold above the core.',
     thumb: 'linear-gradient(135deg,#c8461e,#d88a2b)', build: buildArena },

@@ -28,7 +28,9 @@ try {
   assert.ok(installed.includes('/assets/vendor/three-r187.js'));
   assert.ok(installed.includes('/textures/pinball-grandstand.webp'));
   assert.ok(installed.includes('/music/track1.mp3'));
-  console.log(installed.length, 'Atrium and Pinball Panic assets installed');
+  for (const id of ['afterhours','powderkeg'])
+    assert.ok(installed.includes('/assets/arenas/'+id+'.webp'));
+  console.log(installed.length, 'core assets installed');
   await page.context().setOffline(true);
   await page.goto(base.href+'?source=pwa', { waitUntil:'domcontentloaded' });
   await page.waitForFunction(() => !!window.__start);
@@ -66,6 +68,12 @@ try {
   });
   assert.deepEqual(ranges, [[206,32], [206,25], [416,0]]);
   assert.ok(report.draws > 10 && report.time > 0);
+  for (const id of ['afterhours','powderkeg']) {
+    await page.goto(base.href+'?source=pwa', { waitUntil:'domcontentloaded' });
+    await enterPortal(page,id);
+    const ready=await page.evaluate(()=>__game().characters.length===8 && __bench(0).drawCalls>10);
+    assert.ok(ready,id+' offline gate');
+  }
   assert.deepEqual([...new Set(failed)], []);
   assert.deepEqual(errors, []);
   console.log('Offline Atrium, previews, match, music playback and seeking OK');
