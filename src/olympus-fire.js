@@ -1,36 +1,6 @@
 import * as THREE from 'three';
 
-const tau = Math.PI*2;
-
-// Volcanic ring beyond the moat. The profile stays below the eclipse.
-function caldera(scene) {
-  const points=[], colors=[], index=[], count=256;
-  const tint=new THREE.Color();
-  for(let i=0;i<count;i++) {
-    const a=tau*i/count;
-    const crest=53+17*Math.sin(5*a)+16*Math.cos(11*a)+
-      18*Math.sin(a*19)+9*Math.cos(43*a)+8*Math.sin(77*a);
-    const peak=crest+52*Math.max(0,Math.sin(9*a))**7;
-    const j=points.length/3, k=(j+5)%(5*count);
-    for(const [r,h,c] of [[447,-9,0xd94920],[451,crest*.41,0x802b30],
-        [469,crest*.51,0x853132],[478,peak,0x4d2030],[497,peak+2,0xe9592b]]){
-      const radius=r+8*Math.sin(a*33)+6*Math.cos(a*12);
-      points.push(radius*Math.cos(a),h,radius*Math.sin(a));
-      tint.set(c).multiplyScalar(.9+.235*Math.cos(43*a+r)+.13*Math.sin(a*117));
-      colors.push(tint.r,tint.g,tint.b);
-    }
-    for(let n=0;n<4;n++) index.push(j+n,k+n,k+n+1,j+n,k+n+1,j+n+1);
-  }
-  const geo=new THREE.BufferGeometry();
-  geo.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
-  geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
-  geo.setIndex(index);
-  const rim=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({
-    side:THREE.DoubleSide,vertexColors:true,toneMapped:false,fog:false,
-  }));
-  rim.name='Martian rim';
-  scene.add(rim);
-}
+import { caldera } from './olympus-caldera.js';
 
 function basalts(material, impact, clock) {
   material.onBeforeCompile=s=>{
@@ -63,29 +33,30 @@ function flames(scene,world,time,impact) {
   mat.onBeforeCompile=s=>{
     s.uniforms.marsTime=time;
     s.uniforms.strike=impact;
-    s.vertexShader='uniform float marsTime; uniform vec4 strike; varying float fire;\n'+
+    s.uniforms.cheer=world.crowdEnergy;
+    s.vertexShader='uniform float cheer; uniform float marsTime; uniform vec4 strike; varying float fire;\n'+
       s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
         float phase=marsTime*7.8+instanceMatrix[3].x;
         fire=(position.y+1.)*.5;
         transformed.xz*=.68*(1.-.8*fire+.14*sin(phase+fire*7.));
-        transformed.y=fire*(1.75+.45*sin(phase)+1.2*(1.-smoothstep(0.,2.,strike.w)));
+        transformed.y=fire*(1.75+1.8*cheer+.45*sin(phase)+1.2*(1.-smoothstep(0.,2.,strike.w)));
         transformed.x+=fire*fire*.27*sin(phase+fire*3.);`);
     s.fragmentShader='varying float fire;\n'+s.fragmentShader.replace('#include <color_fragment>',
       '#include <color_fragment>\ndiffuseColor.rgb=diffuseColor.rgb*(2.4-fire)+vec3(1.5*pow(1.-fire,4.));');
   };
   const mesh=new THREE.InstancedMesh(geometry,mat,spots.length);
   const m=new THREE.Matrix4(), tint=new THREE.Color();
-  spots.forEach(({x,y,z,color},i)=>{
-    mesh.setMatrixAt(i,m.makeTranslation(x,y,z));
+  spots.forEach(({x,y,z,color,scale=1},i)=>{
+    mesh.setMatrixAt(i,m.makeScale(scale,scale,scale).setPosition(x,y,z));
     mesh.setColorAt(i,tint.set(color));
   });
   mesh.name='Shrine flames';
   scene.add(mesh);
 }
 
-export function olympusFire(scene,world) {
+export function olympusFire(scene,world,channels) {
   const impact={value:new THREE.Vector4(0,0,0,10)}, clock={value:0};
-  caldera(scene);
+  caldera(scene,world,channels,clock,impact);
   flames(scene,world,clock,impact);
   const materials=new Set();
   scene.traverse(o=>{if(o.material?.userData.basalt) materials.add(o.material);});

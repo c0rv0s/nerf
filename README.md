@@ -140,7 +140,7 @@ to secret maps.
 | Arena | Routes and hazards |
 | --- | --- |
 | Pinball Panic | Spring pads, raised banks and a rotating jackpot |
-| The Orrery | Observatory galleries and a rotating bridge with a six-light countdown |
+| The Orrery | Eight turning gears, a rotating bridge, four steam valves and 15 grind rails |
 | Blast Complex | Six training rooms, a subway, five lifts, eight grind rails and eleven jump pads |
 | Fortress Falls | Canal jets, bridge towers and grind rails through two watermills |
 | Red Rock Range | Mounted combat through town and across the mesas. Ride through a lit horseshoe to refill your gallop. |
@@ -151,11 +151,16 @@ to secret maps.
 | The Labyrinth | Rune passages, a crypt lift and hidden shortcuts |
 | Tidebreaker | Deck arrows and a siren warn of the next wave |
 
+In The Orrery, step on a lit valve to launch onto the circular rail.
+Grind either rail at the south dock to board the zeppelin and grab the Zooka.
+
 In Blast Complex, jump onto the rail at Pulse Range to ride through the
 Furnace. The two hoops pay 200 points each and recharge in 20 seconds.
 Each breakable target pays 100 points and resets in 30 seconds.
 
 Explore the atrium to discover five secret maps. Each unlock is saved locally.
+On Olympus Mons, climb from Hades to the throne room and take the palace
+stairs to the Thunderbolt beside the championship cup.
 
 ## Controls
 

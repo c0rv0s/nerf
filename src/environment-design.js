@@ -314,6 +314,8 @@ export function olympusMountainGeometry(x, z, width, depth) {
       py = p.getY(i) + 30,
       pz = p.getZ(i) + z;
     const vertical = Math.sin((Math.PI * py) / 60);
+    // Meet the marble lip flush without lifting the four vine exits.
+    if (py === 60) py += .5 * Math.min(1, (88 - Math.max(Math.abs(px),Math.abs(pz))) / 10);
     const fold = (u) =>
       3.5 + 3 * Math.sin(u * 0.15) + 1.7 * Math.sin(u * 0.43 + py * 0.04);
     if (Math.abs(px) > 87.9) {
@@ -338,29 +340,21 @@ export function martianHorizonGeometry() {
   const positions = [],
     colors = [],
     indices = [];
-  const sectors = 112,
-    rings = 22;
-  const low = new THREE.Color(0x704535),
-    high = new THREE.Color(0xa4785b);
+  const sectors=240, rings=10;
+  const low=new THREE.Color(0xae422c), high=new THREE.Color(0x401b36);
   for (let ring = 0; ring <= rings; ring++)
     for (let i = 0; i <= sectors; i++) {
       const a = (i / sectors) * Math.PI * 2;
-      const inner =
-        430 / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a)));
-      const t = ring / rings,
-        radius = inner + (1100 - inner) * t;
-      const ridgeRadius = 680 + 58 * Math.sin(a * 3) + 27 * Math.sin(a * 7);
-      const ridge = Math.exp(
-        -Math.pow((radius - ridgeRadius) / (65 + 15 * Math.sin(a * 5)), 2),
-      );
-      const skyline = 57 + 23 * Math.sin(a * 4 + 0.6) + 18 * Math.cos(a * 9);
-      const foothills = Math.sin(radius * 0.026 + Math.sin(a * 6)) * 7;
-      const y =
-        -2.4 +
-        Math.sin((Math.min(1, t * 5) * Math.PI) / 2) *
-          (ridge * skyline + foothills);
-      positions.push(Math.cos(a) * radius, y, Math.sin(a) * radius);
-      const c = low.clone().lerp(high, THREE.MathUtils.clamp(y / 90, 0, 1));
+      const t=ring/rings;
+      const radius=365+t*268+Math.sin(a*13)*31+Math.sin(28*a+t)*11;
+      const ridge=1-Math.abs(2*t-1);
+      const intensity=.65+.22*Math.sin(6*a)+.18*Math.cos(17*a)+.11*Math.sin(50*a)+.086*Math.cos(111*a);
+      const spurs=18*Math.sin(81*a+5*t)+17*Math.sin(13*a+4*t)+8*Math.cos(43*a-7*t);
+      const y=-11+ridge*(175*intensity+spurs);
+      positions.push(Math.cos(a)*radius,y,Math.sin(a)*radius);
+      const c=low.clone().lerp(high,THREE.MathUtils.smoothstep(y,-10,96));
+      c.multiplyScalar(.86+.18*Math.sin(i*2.3+t*8)+.11*Math.sin(i*.74));
+      if(ring===5)c.addScalar(.027);
       colors.push(c.r, c.g, c.b);
       if (ring < rings && i < sectors) {
         const n = ring * (sectors + 1) + i,

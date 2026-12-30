@@ -1,3 +1,9 @@
+import { workshops } from './orrery-workshops.js';
+import { foundry } from './orrery-foundry.js';
+import { airships } from './orrery-airships.js';
+import { buildClock } from './orrery-clock.js';
+import { Relief } from './relief.js';
+import { deckMechanism, lowerDrive } from './orrery-drive.js';
 import { atlasTexture } from './atlas-finishes.js';
 import { SHARED_STARTS } from './map-rules.js';
 import * as THREE from "three";
@@ -12,46 +18,54 @@ function surfaceTexture(kind) {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 512;
   const g = canvas.getContext("2d");
-  g.fillStyle = kind === "floor" ? "#bec7c3" : "#e5e1d2";
-  g.fillRect(0, 0, 512, 512);
-  let seed = 41;
-  const rnd = () =>
-    (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  for (let i = 0; i < 12000; i++) {
-    g.fillStyle = `rgba(34,53,53,${rnd() * 0.075})`;
-    g.fillRect(rnd() * 512, rnd() * 512, 1 + rnd() * 3, 1 + rnd() * 2);
+  const deck=kind==="floor";
+  const gradient=g.createLinearGradient(0,0,123,512);
+  gradient.addColorStop(0,deck?"#659dbc":"#1e3b59");
+  gradient.addColorStop(.53,deck?"#8cb1c1":"#366981");
+  gradient.addColorStop(1,deck?"#6895b0":"#274460");
+  g.fillStyle=gradient;
+  g.fillRect(0,0,512,512);
+  let seed=41;
+  const rnd=()=>(seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296;
+  const rect=(n,color,w)=>{
+    g.lineWidth=w;
+    g.strokeStyle=color;
+    g.strokeRect(n,n,512-2*n,512-2*n);
+  };
+  rect(4,"#25324a",9);
+  rect(11,deck?"#e4c38e":"#b07745",4);
+  rect(27,deck?"#56829e":"#192e46",4);
+  rect(31,deck?"#bfc8b2":"#527998",3);
+  for(const x of [44,256,468])for(const y of [44,256,468]){
+    if(x===256 && y===256)continue;
+    for(const [r,c] of [[10,"#222239"],[7,"#cd915d"],[5,"#593132"]]) {
+      g.fillStyle=c;
+      g.beginPath();
+      g.arc(x,y,r,0,TAU);
+      g.fill();
+    }
   }
-  g.lineWidth = 2;
-  g.strokeStyle = kind === "floor" ? "#7d8c87" : "#abae9f";
-  for (let y = 0; y <= 512; y += 128) {
+  if(deck){
+    g.lineWidth=3;
+    g.strokeStyle="#4d6c88";
+    for(const y of [83,424]){
+      for(let x=183;x<336;x+=12){
+        g.fillStyle="#314a5f";
+        g.fillRect(x,y,8,16);
+        g.fillStyle="#ced0ae";
+        g.fillRect(x,y+16,8,3);
+      }
+    }
     g.beginPath();
-    g.moveTo(0, y);
-    g.lineTo(512, y);
+    for(const x of [0,512])for(const y of [0,512]){
+      g.moveTo(x*.76+64,y*.88+32);
+      g.lineTo(x*.88+32,y*.76+64);
+    }
     g.stroke();
-    for (let x = ((y / 128) % 2) * 128; x < 512; x += 256) {
-      g.beginPath();
-      g.moveTo(x, y);
-      g.lineTo(x, y + 128);
-      g.stroke();
-    }
   }
-  if (kind === "floor") {
-    g.strokeStyle = "#cdb47b";
-    g.lineWidth = 4;
-    g.strokeRect(12, 12, 488, 488);
-    g.strokeStyle = "#596e6b";
-    g.lineWidth = 1;
-    g.strokeRect(19, 19, 474, 474);
-    for (const [x, y] of [
-      [0, 0],
-      [512, 0],
-      [0, 512],
-      [512, 512],
-    ]) {
-      g.beginPath();
-      g.arc(x, y, 46, 0, TAU);
-      g.stroke();
-    }
+  for (let i=0;i<8700;i++) {
+    g.fillStyle="rgba(16,25,42,"+(rnd()*.16)+")";
+    g.fillRect(rnd()*512,rnd()*512,1+rnd()*5,1+rnd()*2);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -213,6 +227,8 @@ export function buildOrrery(scene, kit) {
     killY: -32,
     waypointLinkDist: 16,
     waypointLinkDy: 3.6,
+    waypointLinkClearance: .41,
+    waypointRequireFloor: true,
     availableWeapons: [
       "blaster",
       "scatter",
@@ -225,10 +241,11 @@ export function buildOrrery(scene, kit) {
     ],
   });
   world.orreryRoutes = [];
+  world.crowdEnergy={value:0};
   world.orreryLandmarks = [];
   world.toneMappingExposure = 1.05;
   scene.background = new THREE.Color(0x0b2435);
-  scene.fog = new THREE.Fog(0x123b47, 105, 320);
+  scene.fog = new THREE.Fog(0x19314b, 70, 258);
   let stormSky;
   const skyMap = aiTex("orrery-storm").map;
   if (skyMap) {
@@ -274,22 +291,23 @@ export function buildOrrery(scene, kit) {
   const fill = new THREE.DirectionalLight(0x63bfd1, 1.4);
   fill.position.set(60, 35, -70);
   scene.add(fill);
-  const stoneMap = surfaceTexture("stone"),
+  const metal=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.38,metalness:.31});
+  const stoneMap = surfaceTexture("iron"),
     floorMap = surfaceTexture("floor");
   const materials = {
     stone: new THREE.MeshStandardMaterial({
       color: 0xc5cabe,
       map: stoneMap,
-      roughness: 0.88,
+      roughness: .46, metalness: .32,
     }),
     floor: new THREE.MeshStandardMaterial({
       color: 0x687f7a,
       map: floorMap,
-      roughness: 0.8,
+      roughness: .64, metalness: .17,
     }),
     dark: mat(0x152d48, { roughness: 0.75, metalness: 0.18 }),
-    brass: mat(0xd2a95e, { roughness: 0.39, metalness: 0.65 }),
-    copper: mat(0x75553d, { roughness: 0.62, metalness: 0.4 }),
+    brass: mat(0xffb855, { roughness: 0.42, metalness: 0.4 }),
+    copper: mat(0xcd592a, { roughness: 0.42, metalness: 0.33 }),
     book: mat(0x294a54, { roughness: 0.93 }),
     red: mat(0x8b5348, { roughness: 0.9 }),
     light: new THREE.MeshBasicMaterial({ color: 0xc3f5dc, toneMapped: false }),
@@ -322,6 +340,13 @@ export function buildOrrery(scene, kit) {
     target = batch,
   ) => {
     const g = new THREE.BoxGeometry(w, h, d);
+    if(m===floor){
+      const uv=g.attributes.uv;
+      for(let i=0;i<uv.count;i++){
+        const side=(i/4)|0;
+        uv.setXY(i,uv.getX(i)*(side<2?d:w)/5.5,uv.getY(i)*(side===2||side===3?d:h)/5.5);
+      }
+    }
     g.rotateY(yaw);
     g.translate(x, y, z);
     if (collide) solid(g, m, "orrery-solid", target);
@@ -382,7 +407,7 @@ export function buildOrrery(scene, kit) {
     g.lineWidth = 4;
     g.strokeRect(10, 10, 1004, 140);
     g.fillStyle = color;
-    g.font = "54px Georgia";
+    g.font = "bold 84px Georgia, serif";
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.fillText(text, 512, 84, 930);
@@ -538,8 +563,10 @@ export function buildOrrery(scene, kit) {
       maxZ: 9,
       h0: 0,
       h1: 10,
-      color: 0x87958a,
+      color: 0x255466,
     });
+    // Approach the foot of each stair around its open end.
+    const first=world.waypoints.length;
     route([
       [x, 0, -10.7],
       [x, 0, -9],
@@ -549,10 +576,8 @@ export function buildOrrery(scene, kit) {
       [x, 10, 9],
       [x, 10, 12],
     ]);
-    for (const z of [-6, -2, 2, 6]) {
-      const y = ((z + 9) / 18) * 10;
-      box(x, y + 0.035, z, 3.7, 0.025, 0.12, brass, false);
-    }
+    world.waypoints[first].manualLinksOnly=world.waypoints[first+1].manualLinksOnly=true;
+    world.manualLinks.push([x,0,-10.7,0,0,-13]);
   }
   route([
     [12.65, 10, 0],
@@ -573,18 +598,7 @@ export function buildOrrery(scene, kit) {
   for (let i = 0; i < 8; i++) {
     const a = Math.PI / 8 + (i * TAU) / 8,
       p = polar(15.25, a);
-    column(p.x, p.z, 0, 23, 0.65);
-    const curve = new THREE.CatmullRomCurve3([
-      polar(15.25, a, 22.5),
-      polar(14, a, 26),
-      polar(10, a, 30),
-      polar(5.5, a, 31.5),
-    ]);
-    batch.add(new THREE.TubeGeometry(curve, 20, 0.36, 7, false), stone);
-    const cap = polar(15.25, a, 23.1);
-    const g = new THREE.SphereGeometry(0.85, 10, 6);
-    g.translate(...cap.toArray());
-    batch.add(g, brass);
+    column(p.x,p.z,0,14.9,.65);
   }
   band(5.8, 31.5, 0.65, brass);
   band(5.8, 31.6, 0.16, light);
@@ -592,7 +606,7 @@ export function buildOrrery(scene, kit) {
   const atlasEnamel = new THREE.MeshBasicMaterial({ map: atlasTexture('orrery'), side: THREE.DoubleSide });
   const pavilionNames = [
     "MERIDIAN",
-    "SOUTH GALLERY",
+    "AIRSHIP DOCK",
     "ENGINE HOUSE",
     "STAR ARCHIVE",
   ];
@@ -645,7 +659,7 @@ export function buildOrrery(scene, kit) {
         batch.add(trim, brass);
       }
     }
-    for (const phi of [-0.24, 0, 0.24]) {
+    for (const phi of [-0.24,0.24]) {
       const angle = a + phi;
       for (const r of [43.8, 59.1]) {
         const p = polar(r, angle);
@@ -660,7 +674,7 @@ export function buildOrrery(scene, kit) {
       rib.rotateY(-angle);
       batch.add(rib, brass);
     }
-    const facade = polar(43.5, a, 6.9);
+    const facade = polar(41.92, a, 8.32);
     sign(pavilionNames[k], facade.x, facade.y, facade.z, 11, -a - Math.PI / 2);
     world.orreryLandmarks.push({
       name: pavilionNames[k],
@@ -767,27 +781,6 @@ export function buildOrrery(scene, kit) {
     box(x, 0.8, -49, 3.2, 1.6, 2, dark);
     box(x, 1.63, -49, 3.3, 0.08, 2.1, brass, false);
   }
-  // Engine house: three housed flywheels, with a protected lane on each side.
-  const turbines = [];
-  for (const z of [-6, 0, 6]) {
-    box(-56, 1.05, z, 3.2, 2.1, 3.7, dark);
-    const g = new THREE.TorusGeometry(1.45, 0.23, 8, 24);
-    g.rotateY(Math.PI / 2);
-    g.translate(-54.35, 3.1, z);
-    batch.add(g, brass);
-    const rotor = new THREE.Group();
-    rotor.position.set(-54.3, 3.1, z);
-    scene.add(rotor);
-    const rb = new EnvironmentBatch(rotor);
-    for (let i = 0; i < 8; i++) {
-      const b = new THREE.BoxGeometry(0.12, 0.33, 2.55);
-      b.rotateX((i * Math.PI) / 4);
-      rb.add(b, copper);
-    }
-    rb.flush("orrery-flywheel");
-    turbines.push(rotor);
-    cylinder(-56, 2.1, z, 0.55, 4, brass, 0.55);
-  }
   // Meridian: an enormous articulated refractor overlooks the open gallery.
   cylinder(53, 0, 0, 1.8, 2.4, dark, 1.3);
   const telescope = new THREE.Group();
@@ -834,8 +827,9 @@ export function buildOrrery(scene, kit) {
     disc.translate(0, 0.05, z);
     batch.add(disc, brass);
   }
-  // Roof lanterns echo the observatory rather than becoming solid box rooms.
-  for (const angle of [Math.PI / 2, -Math.PI / 2]) {
+  // Glass dome over the star archive.
+  {
+    const angle=-Math.PI/2;
     const p = polar(53, angle, 10),
       radius = 5;
     const glass = new THREE.Mesh(
@@ -881,7 +875,7 @@ export function buildOrrery(scene, kit) {
   // A suspended armillary sphere dominates the whole arena, with three
   // independently turning bands. All of it stays above the playable headroom.
   const armillary = new THREE.Group();
-  armillary.position.y = 40;
+  armillary.position.y = 44.5;
   scene.add(armillary);
   const orb = new THREE.Mesh(
     new THREE.IcosahedronGeometry(6.2, 3),
@@ -913,7 +907,7 @@ export function buildOrrery(scene, kit) {
   const rings = [];
   for (let i = 0; i < 3; i++) {
     const root = new THREE.Group();
-    root.rotation.set(0.5 + i * 0.55, 0.2 + i * 0.7, 0.3 + i * 0.35);
+    root.rotation.set([.32,.81,1.13][i],[.46,-.13,.17][i],.3+i*.35);
     armillary.add(root);
     const rb = new EnvironmentBatch(root),
       r = 10 + i * 4.5;
@@ -927,10 +921,15 @@ export function buildOrrery(scene, kit) {
       tick.translate(...p.toArray());
       rb.add(tick, brass);
     }
-    const moon = new THREE.IcosahedronGeometry(0.85 + i * 0.3, 1);
-    moon.translate(r, 0, 0);
-    rb.add(moon, i === 1 ? stone : copper);
     rb.flush("orrery-armillary-band");
+    const planets=new Relief();
+    const planet=planets.at(r,0,0,.2,.38,.05), R=[1.45,1.84,2.05][i];
+    const tint=[0xff5c35,0x08d1ca,0xffb531][i];
+    planet.turn([[0,-R,brass],[.53*R,-.85*R,tint],[.88*R,-.48*R,copper],[R,-.07*R,brass],
+      [R,.07*R,tint],[.88*R,.48*R,tint],[.53*R,.85*R,brass],[0,R]],16);
+    planet.ring(i===1?new THREE.Color(.4,3,4):new THREE.Color(4,1.5,.23),R*1.4,.28,.079,32);
+    if(i!==0)planet.ring(0xffca61,R*1.78,.76,.079,32);
+    planets.mount(root,'Celestial satellites',metal);
     rings.push(root);
   }
   // Static hanging chains and a pointed underside give the station a complete silhouette.
@@ -969,6 +968,17 @@ export function buildOrrery(scene, kit) {
   }
   band(27, 56, 0.8, brass);
   band(27, 56.06, 0.12, light);
+  const frame=new Relief();
+  const clock=buildClock(scene,frame,metal);
+  const fleet=airships(scene,metal,frame,world,triangleMeshColliderFromMesh);
+  route([[0,10,52],[0,10,59],[0,10,69],[0,10,79]]);
+  for(const node of world.waypoints)if(node.pos.z>60)node.manualLinksOnly=true;
+  pk(world,'weapon',0,10.25,79,{weapon:'zooka'});
+  const vents=[];
+  const turn=workshops(scene,world,frame,metal,triangleMeshColliderFromMesh,vents);
+  frame.mount(scene,'Brassworks',metal);
+  const drive=lowerDrive(scene,world,solid,materials,triangleMeshColliderFromMesh,pk);
+  const steam=foundry(scene,vents,world);
   batch.flush("orrery-architecture");
 
   // The annular floor is rotationally symmetric: its exact cylindrical
@@ -992,12 +1002,6 @@ export function buildOrrery(scene, kit) {
     g.translate(27.5, 10.025, 0);
     g.rotateY(-a);
     mb.add(g, brass);
-    if (i % 4 === 0) {
-      const tooth = new THREE.BoxGeometry(0.9, 0.8, 0.5);
-      tooth.translate(31.3, 9.4, 0);
-      tooth.rotateY(-a);
-      mb.add(tooth, brass);
-    }
   }
   const movingRamps = [];
   for (const sign of [-1, 1])
@@ -1030,6 +1034,7 @@ export function buildOrrery(scene, kit) {
       movingRamps.push({ r, cx });
     }
   mb.flush("orrery-rotating-deck");
+  deckMechanism(moving,metal);
   const indicatorMaterials = [0, 1].map(
     () => new THREE.MeshBasicMaterial({ color: 0xc3f5dc, toneMapped: false }),
   );
@@ -1060,6 +1065,10 @@ export function buildOrrery(scene, kit) {
       ch.pos.x = x * c - z * s;
       ch.pos.z = x * s + z * c;
     }
+    drive.update(dt,t,pose,characters);
+    clock(t,pose);
+    fleet(t);
+    steam(t,pose);
     moving.rotation.y = -pose.angle;
     lightTransit(pose);
     for (const { r, cx } of movingRamps) {
@@ -1081,12 +1090,11 @@ export function buildOrrery(scene, kit) {
     for (let i = 0; i < rings.length; i++)
       rings[i].rotation.z =
         0.3 + i * 0.35 + t * (i % 2 ? -0.025 : 0.018) * (i + 1);
-    for (let i = 0; i < turbines.length; i++)
-      turbines[i].rotation.x = t * (0.65 + i * 0.09);
+    turn(t);
     world.orrery.pose = pose;
     lastAngle = pose.angle;
   };
-  world.orrery = { moving, movingRamps, pose: orreryPose(0), update };
+  world.orrery = { drive, moving, movingRamps, pose: orreryPose(0), update };
   update(0, 0, []);
   world.anim.push(update);
   // Weapons pull fights into different rooms and onto both elevation layers.

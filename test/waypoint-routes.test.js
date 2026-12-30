@@ -80,3 +80,22 @@ test('a moving breaker blocks only submerged routes behind its front', () => {
   wave.surfaceY = -5;
   assert.deepEqual(dryRoute(open),[0,4,2]);
 });
+
+test('a clear sightline over a gap needs an explicit launch route', () => {
+  const waypoints=[0,4,10].map(x=>({pos:new Vector3(x,0,0)}));
+  const colliders=[[-1,5],[9,11]].map(([a,b])=>({
+    type:'box', min:new Vector3(a,-1,-1), max:new Vector3(b,0,1),
+  }));
+  const world={waypoints,colliders,ramps:[],waypointLinkClearance:.4,waypointRequireFloor:true};
+  buildWaypointGraph(world);
+  assert.deepEqual(findPath(world,0,1),[0,1]);
+  assert.equal(findPath(world,0,2),null);
+  world.manualLinks=[[4,0,0,10,0,0,'launch']];
+  buildWaypointGraph(world);
+  assert.deepEqual(findPath(world,0,2),[0,1,2]);
+  assert.equal(waypoints[1].launch,2);
+  assert.equal(findPath(world,2,0),null);
+  world.manualLinks=[];
+  buildWaypointGraph(world);
+  assert.equal(waypoints[1].launch,undefined);
+});

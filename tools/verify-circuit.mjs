@@ -33,14 +33,14 @@ try {
         p.spawn(p.pos.clone().set(x,y+.04,z));
         p._vineExitT=0;
       };
-      if(id==='pinball'||id==='city'){
+      if(id==='pinball'||id==='city'||id==='olympus'){
         const start=w._t, time=g.timeLeft;
         w._t=5;
         g.timeLeft=90;
         g.pulse.kill(p,g.characters[1]);
         g.pulse.kill(p,g.characters[2]);
         g.pulse.update();
-        const energy=()=>id==='pinball' ? w.crowdEnergy.value : w.matchLights[0].color.r-1;
+        const energy=()=>id==='city' ? w.matchLights[0].color.r-1 : w.crowdEnergy.value;
         if(energy()<.6)fail('no streak response');
         w._t+=4;
         g.pulse.update();
@@ -142,6 +142,19 @@ try {
         if(p.pos.y<0 || calls!==3)fail('crypt exit or guardian response');
         return report;
       }
+      if(id==='orrery'||id==='olympus'){
+        const reachable=new Set([0]);
+        for(const i of reachable)for(const j of w.waypoints[i].links)reachable.add(j);
+        const incoming=w.waypoints.map(()=>[]);
+        w.waypoints.forEach(({links},i)=>links.forEach(j=>incoming[j].push(i)));
+        const exits=new Set([0]);
+        for(const i of exits)for(const j of incoming[i])exits.add(j);
+        for(const [i,{pos}] of w.waypoints.entries()){
+          if(!reachable.has(i))fail('disconnected waypoint',pos);
+          if(!exits.has(i))fail('one-way trap',pos);
+          if(pointHitsWorld(pos.clone().addScaledVector(p.up,1.2),.36,w))fail('blocked waypoint',pos);
+        }
+      }
       if (id==='orrery') {
         const check=await import('/tools/orrery-audit.js');
         const runs=w.orreryRoutes.flatMap((_,i)=>[true,false].map(reverse=>check.auditOrreryRoute(w,i,reverse)));
@@ -187,21 +200,129 @@ try {
           if(!landed)fail('missed '+axis+' dock from '+r*s,runner.pos);
           else report.crossings++;
         }
+        const {blockedSpawns,blockedPickups}=check.auditOrreryClearance(w);
+        report.errors.push(...blockedSpawns,...blockedPickups);
+        dock.update(0,0,[]);
+        if(w.grindRails.length!==15 || w.skateLinks.length!==6 || dock.drive.wheels.length!==8)
+          fail('missing foundry route');
+        if(!w.pickups.some(item=>item.weapon==='zooka' && item.pos.z>74))fail('missing flagship pickup');
+        for(const [i,node] of w.waypoints.entries()) {
+          if(node.launch==null)continue;
+          const start=w.waypoints[node.links.find(j=>j!==node.launch)].pos;
+          runner.spawn(start.clone().setY(.04));
+          runner.grounded=true;
+          runner.thinkTimer=20;
+          runner.path=[i,node.launch];
+          runner.pathIdx=0;
+          for(let j=0;j<140 && !runner.grind;j++){
+            dock.update(dt,j*dt,[runner]);
+            runner.update(dt,[runner],()=>{});
+          }
+          if(!runner.grind?.rail.loop)fail('bot missed steam launch',runner.pos);
+        }
+        for(const [i,pad] of w.jumpPads.entries()){
+          const t=(i%2)*18;
+          dock.update(0,t+11.6,[]);
+          if(!pad.disabled)fail('vent open below passing bridge');
+          for(const forward of [false,true]){
+            dock.update(0,t+9.5,[]);
+            spawn(pad.x,0,pad.z);
+            p.yaw=Math.atan2(pad.x,pad.z);
+            p.keys.KeyW=forward;
+            for(let j=0;j<110;j++){
+              dock.update(dt,t+9.5+j*dt,[p]);frame();
+              if(p.grind || (j>10 && p.grounded))break;
+            }
+            if(!p.grind?.rail.loop && !(forward && p.pos.y>9.9 && p.grounded))fail('vent missed deck');
+            report.pads.push([i,forward,p.pos.y]);
+          }
+        }
+        for(const [i,rail] of w.grindRails.entries()){
+          const pos=p.pos.clone(),dir=pos.clone();
+          for(let d=0;d<rail.length;d+=.25){
+            sampleGrind(rail,d,pos,dir);
+            if([.46,.9,1.34].some(h=>pointHitsWorld(pos.clone().setY(pos.y+h),.447,w))){
+              fail('blocked rail '+i,pos);
+              break;
+            }
+          }
+          for(const sign of [-1,1]){
+            dock.update(0,0,[]);
+            sampleGrind(rail,sign<0?rail.length:0,pos,dir);
+            const link=w.skateLinks.find(l=>l.rail===rail);
+            if(link)spawn(...w.waypoints[link.nodes[sign>0?0:1]].pos.toArray());
+            else if(rail.loop)spawn(pos.x,10,pos.z);
+            else {
+              // Jump from the walkway next to the solid handrail.
+              const along=dir.clone().multiplyScalar(dir.dot(pos));
+              spawn(...pos.clone().lerp(along,.19).setY(0).toArray());
+            }
+            for(let j=0;j<8;j++)frame();
+            p.yaw=Math.atan2(-sign*dir.x,-sign*dir.z);
+            p.wantJump=true;
+            for(let j=0;j<66 && !p.grind;j++)frame();
+            if(p.grind?.rail!==rail || p.grind.sign!==sign){fail('missed rail '+i+' direction '+sign);continue;}
+            let distance=0;
+            for(let j=0;j<850 && p.grind;j++){
+              dock.update(dt,dt*j,[p]);
+              distance+=p.grind.speed*dt;
+              if(rail.loop && distance>rail.length+.2) p.wantJump=true;
+              frame();
+            }
+            if(p.grind || distance<rail.length-1 || (rail.loop && p.vel.y<8))fail('short ride '+i);
+            else report.rides++;
+            if(!rail.loop){
+              for(let j=0;j<70 && !p.grounded;j++)frame();
+              if(!p.grounded || p.pos.y<-.2 || p.grind) fail('bad exit '+i+' direction '+sign);
+            }
+          }
+        }
         return report;
       }
       if (id==='olympus') {
-        for (const [x,z,y,tx,tz,ty] of [
-          [-120,20,0,-100,28,26],[120,20,0,100,28,26],[0,120,0,0,100,26],
-          [-96,28,26,-60,38,60.5],[96,28,26,60,38,60.5],[0,96,26,36,60,60.5],
+        // The overhead water must not repel a runner on a lower floor.
+        const runner=g.characters.find(c=>!c.isPlayer);
+        const nodeAt=([x,y,z])=>w.waypoints.findIndex(({pos})=>pos.x===x && pos.y===y && pos.z===z);
+        for(const [a,b] of [
+          [[-44,60.5,0],[-14,60.5,0]], [[-15,78.5,-30],[-17,74.5,-22]],
+          [[-45,7,-5],[-28,0,0]], [[45,7,-5],[28,0,0]], [[0,7,36],[-5,0,20]],
         ]) {
-          spawn(x,y+.09,z);
-          p._contactPadCooldown=0;
-          for(let i=0;i<395;i++){
-            frame();
-            if(i>10 && p.grounded) break;
+          runner.spawn(runner.pos.clone().fromArray(a).addScaledVector(p.up,.05));
+          runner.grounded=true;
+          runner.thinkTimer=20;
+          runner.path=[nodeAt(a),nodeAt(b)];
+          runner.pathIdx=0;
+          const end=w.waypoints[runner.path[1]].pos;
+          let arrived=false;
+          for(let j=0;j<260;j++){
+            runner.update(dt,[runner],()=>{});
+            if(runner._inLava(runner.pos.x,runner.pos.y,runner.pos.z))break;
+            if(runner.pos.distanceTo(end)<1.65){arrived=true;break;}
           }
-          if(!p.grounded || Math.hypot(p.pos.x-tx,p.pos.y-ty,p.pos.z-tz)>1) fail('shrine landing');
-          report.pads.push([x,z,...p.pos.toArray().map(n=>+n.toFixed(1))]);
+          if(!arrived)fail('bot stalled under aqueduct',runner.pos);
+        }
+        const routes=[
+          [-120,0,20,-100,26,28],[120,0,20,100,26,28],[0,0,120,0,26,100],
+          [-97.5,26,28,-60,60.5,38],[97.5,26,28,60,60.5,38],[0,26,97.5,36,60.5,60],
+          [134,0,104,113,18,94],[109,18,92,102,34,80],[104,34,79,100,50,65],
+          [103,50,65,96,72,54],[44,74.5,52,38,90.5,28],
+          [0,0,-26,18,18,-8],[22,18,-8,-8,40,0],[-4,40,0,0,60.5,20],
+          [-30,0,-4,-45,7,-5],[30,0,-10,45,7,-5],[0,0,20,0,7,36],
+          // Each rock bounces the rider to the next until the lift catches them.
+          [-30,0,-54,18,18,-8],[-18,6,-44,18,18,-8],[12,13,-30,18,18,-8],[-14,21,-12,18,18,-8],
+        ];
+        if(routes.length!==w.jumpPads.length)fail('untested launch pad');
+        for(const [x,y,z,tx,ty,tz] of routes){
+          for(const [dx,dz] of [[0,0],[1.6,0],[-1.6,0],[0,1.6],[0,-1.6]]) {
+            spawn(x+dx,y+.09,z+dz);
+            p._contactPadCooldown=0;
+            for(let i=0;i<495;i++){
+              frame();
+              if(i>10 && p.grounded)break;
+            }
+            if(!p.grounded || Math.hypot(p.pos.x-tx,p.pos.y-ty,p.pos.z-tz)>1)fail('landing from '+[x,y,z]);
+          }
+          report.pads.push([x,y,z]);
         }
         const wave=g.scene.getObjectByName('Meteor shock front');
         w.onMeteorImpact(p.pos);
@@ -226,6 +347,36 @@ try {
           p.keys.KeyW=true;p.yaw=-s*Math.PI/2;
           for(let f=0;f<55;f++)frame();
           if(Math.abs(p.pos.x)<33)fail('Crown balcony blocked');
+          for(const path of [
+            [[17*s,78.5,-43],[17*s,74.5,-20],[17*s,90.5,15]],
+            [[54*s,60.5,-20],[54*s,74.5,20]],
+            [[38*s,s<0?91.1:90.5,28],[38*s,s<0?91.1:90.5,43.5],[8*s,103.3,43.5],[8*s,103.3,32],[0,103.3,32]],
+            [[44*s,60.5,0],[44*s,60.5,-19],[54*s,60.5,-19],[54*s,74.5,20],[44*s,74.5,20],[44*s,74.5,49]],
+            s<0 ? [[-35,91.1,71],[0,91.1,71],[0,90.5,48]]
+                : [[96,72,54],[86,72.3,54],[59,74.5,54],[47.5,74.5,54]],
+          ])for(const reverse of [false,true]){
+            const [start,...targets]=reverse?[...path].reverse():path;
+            spawn(...start);
+            p.keys.KeyW=true;
+            for(const [x,y,z] of targets){
+              for(let j=0;j<360 && Math.hypot(p.pos.x-x,p.pos.z-z)>.55;j++){
+                p.yaw=Math.atan2(p.pos.x-x,p.pos.z-z);
+                frame();
+              }
+              if(Math.hypot(p.pos.x-x,p.pos.y-y,p.pos.z-z)>.8){
+                fail('blocked palace route to '+[x,y,z]);
+                break;
+              }
+            }
+          }
+        }
+        // The opening above the spring is a jetpack exit.
+        for(const [x,z] of [[0,71],[2.2,71],[-2.2,71],[0,72.74],[0,69.26]]){
+          spawn(x,91.2,z);
+          p.jetpack={fuel:8,cooldown:0,active:false};
+          p.keys.Space=true;
+          for(let j=0;j<201;j++)frame();
+          if(p.pos.y<125)fail('blocked dome exit at '+[x,z]);
         }
         return report;
       }
@@ -615,6 +766,8 @@ try {
     if (id==='orrery') {
       assert.deepEqual(report.ticks,[24,4,0,24]);
       assert.equal(report.crossings,8);
+      assert.equal(report.pads.length,8);
+      assert.equal(report.rides,30);
     }
     if (id==='oldwest') assert.equal(report.relays,4);
     if (id==='city') assert.equal(report.rides,14);

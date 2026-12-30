@@ -56,8 +56,10 @@ export function rayTriangleCandidates(
       result.push(entry);
     }
   };
-  let x = Math.floor((origin.x + direction.x * interval.near) / size);
-  let z = Math.floor((origin.z + direction.z * interval.near) / size);
+  // A clipped entry can round past a face stored only in the boundary cell.
+  const entry = Math.max(0, interval.near - 1e-9);
+  let x = Math.floor((origin.x + direction.x * entry) / size);
+  let z = Math.floor((origin.z + direction.z * entry) / size);
   const sx = Math.sign(direction.x),
     sz = Math.sign(direction.z);
   const dx = sx ? size / Math.abs(direction.x) : Infinity;
@@ -71,7 +73,7 @@ export function rayTriangleCandidates(
   for (;;) {
     addCell(x, z);
     const next = Math.min(nextX, nextZ);
-    if (!Number.isFinite(next) || next > interval.far) break;
+    if (!Number.isFinite(next) || next > interval.far + 1e-9) break;
     if (Math.abs(nextX - nextZ) < 1e-9) {
       addCell(x + sx, z);
       addCell(x, z + sz);

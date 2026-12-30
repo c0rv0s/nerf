@@ -1,3 +1,6 @@
+import { basaltCrags } from './olympus-caldera.js';
+import { olympusPalace, palaceColumn } from './olympus-palace.js';
+import { olympusShrines } from './olympus-shrines.js';
 import { olympusFire } from './olympus-fire.js';
 import { rangeTrails, mineGallery } from './range-trails.js';
 import { prismShell, prismAxisColor, prismBeam, prismFinish, bloomFloor, bloomPanel, petalTrim } from './secret-finishes.js';
@@ -7614,10 +7617,7 @@ function addLava(scene, world, x, z, w, d, floorY = -1.1) {
 // A jagged lava lake whose damaging area follows the rendered polygon. This is
 // intentionally separate from the compact rectangular arena pits above: broad
 // natural caverns look artificial when every shoreline is ruler-straight.
-function addScragglyLava(scene, world, x, z, w, d, floorY, seed, {
-  pointLight = true,
-  qualityControlled = false,
-} = {}) {
+function addHadesPool(scene, world, x, z, w, d, seed) {
   const rnd = seededRandom(seed);
   const outline = [
     [-0.50, -0.34], [-0.37, -0.49], [-0.13, -0.43], [0.10, -0.50], [0.34, -0.43],
@@ -7629,38 +7629,8 @@ function addScragglyLava(scene, world, x, z, w, d, floorY, seed, {
     z + (pz + (rnd() - 0.5) * 0.055) * d,
   ]);
 
-  const shape = new THREE.Shape();
-  outline.forEach(([px, pz], i) => {
-    if (i === 0) shape.moveTo(px, -pz);
-    else shape.lineTo(px, -pz);
-  });
-  shape.closePath();
-
-  const lmat = new THREE.MeshStandardMaterial({
-    color: 0xff8040, roughness: 0.35, emissive: 0xff5a10, emissiveIntensity: 0.9,
-    side: THREE.DoubleSide,
-  });
-  const ai = AI_TEX.lava;
-  if (ai) {
-    lmat.map = ai.map.clone();
-    lmat.map.needsUpdate = true;
-    lmat.map.repeat.set(Math.max(1, Math.round(w / 10)), Math.max(1, Math.round(d / 10)));
-    lmat.emissiveMap = lmat.map;
-    lmat.color = new THREE.Color(0xffffff);
-    lmat.emissive = new THREE.Color(0xcc7040);
-  }
-  const surfY = floorY + 0.85;
-  const lava = new THREE.Mesh(new THREE.ShapeGeometry(shape), lmat);
-  lava.rotation.x = -Math.PI / 2;
-  lava.position.y = surfY;
-  lava.receiveShadow = true;
-  scene.add(lava);
-  world.anim.push((dt, t) => {
-    lmat.emissiveIntensity = 0.52 + Math.sin(t * 2.2 + seed) * 0.15;
-    if (lmat.map) { lmat.map.offset.x = t * 0.012; lmat.map.offset.y = t * 0.008; }
-  });
-
-  const zone = { points: outline, maxY: floorY + 1.0 };
+  const surfY=.13;
+  const zone={points:outline,maxY:surfY+.15,hades:true};
   (world.lavaZones ||= []).push(zone);
   for (let i = 0; i < 2; i++) {
     let px = x, pz = z;
@@ -7672,11 +7642,11 @@ function addScragglyLava(scene, world, x, z, w, d, floorY, seed, {
     const blob = new THREE.Mesh(new THREE.SphereGeometry(0.14 + rnd() * 0.12, 6, 5),
       new THREE.MeshBasicMaterial({ color: 0xffa030 }));
     scene.add(blob);
-    if (qualityControlled) (world._olympusLavaBlobs ||= []).push({ blob, index: i });
+    (world._olympusLavaBlobs ||= []).push({ blob, index: i });
     const phase = rnd() * 4, period = 1.4 + rnd() * 1.3;
     world.anim.push((dt, t) => {
       const tier = world._olympusVisualTier || 'high';
-      const detailVisible = !qualityControlled || tier === 'high' || (tier === 'standard' && i === 0);
+      const detailVisible = tier === 'high' || (tier === 'standard' && i === 0);
       if (!detailVisible) {
         blob.visible = false;
         return;
@@ -7686,11 +7656,6 @@ function addScragglyLava(scene, world, x, z, w, d, floorY, seed, {
       const kk = k / 0.4;
       blob.position.set(px, surfY + 6 * kk * (1 - kk), pz);
     });
-  }
-  if (pointLight) {
-    const glow = new THREE.PointLight(0xff5a20, 24, Math.max(18, Math.min(w, d)));
-    glow.position.set(x, floorY + 2.5, z);
-    scene.add(glow);
   }
 }
 
@@ -7792,7 +7757,9 @@ function addOlympusLavaMoat(
     lmat.emissive = new THREE.Color(0xc86432);
   }
   const surfY = floorY + 0.85;
+  lmat.fog=false;
   const moat = new THREE.Mesh(new THREE.ShapeGeometry(shape), lmat);
+  moat.name='Olympus magma lake';
   moat.rotation.x = -Math.PI / 2;
   moat.position.y = surfY;
   moat.receiveShadow = true;
@@ -11831,23 +11798,28 @@ function addMarsSkyDome(scene) {
       g.beginPath();g.ellipse(x,y,rnd()*78,1.6*rnd(),-.005,0,Math.PI*2);g.fill();
     }
 
-    // Phobos hangs low and visibly irregular over the volcano.
-    const moonX = width * 0.73;
-    const moonY = height * 0.385;
+    // A cold crescent opposite the eclipse.
     g.save();
-    g.translate(moonX, moonY);
-    g.rotate(-0.18);
-    g.scale(1.45, 0.82);
-    const moon = g.createRadialGradient(-10, -10, 3, 0, 0, 56);
-    moon.addColorStop(0, '#ead2ad');
-    moon.addColorStop(0.55, '#8e715f');
-    moon.addColorStop(1, '#352837');
-    g.fillStyle = moon;
-    g.beginPath(); g.arc(0, 0, 58, 0, Math.PI * 2); g.fill();
-    g.fillStyle = 'rgba(45,31,36,.42)';
-    for (const [x, y, r] of [[-18, 3, 10], [15, -13, 8], [22, 15, 6], [-3, -21, 7]]) {
-      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    g.translate(width*.727,height*.388);
+    g.scale(1.085,1);
+    const moon=g.createRadialGradient(-32,-23,0,0,0,38);
+    moon.addColorStop(0,'#fff6da');
+    moon.addColorStop(.49,'#f2ac89');
+    moon.addColorStop(.94,'#883659');
+    moon.addColorStop(1,'#ffc792');
+    g.fillStyle=moon;
+    g.beginPath();g.arc(0,0,37,0,2*Math.PI);g.fill();g.clip();
+    for(let i=0;i<110;i++){
+      const x=(rnd()-.5)*74,y=(rnd()-.5)*74;
+      g.fillStyle=i%3?'#4411331d':'#fff7ad1f';
+      g.beginPath();g.arc(x,y,.4+rnd()**4*6,0,2*Math.PI);g.fill();
     }
+    const dark=g.createRadialGradient(14,12,12,14,12,40);
+    dark.addColorStop(0,'#461e40');
+    dark.addColorStop(.86,'#4d1b42');
+    dark.addColorStop(1,'#813f5f33');
+    g.fillStyle=dark;
+    g.fillRect(-38,-38,76,76);
     g.restore();
 
     const dust = g.createLinearGradient(0, height * 0.72, 0, height);
@@ -11856,7 +11828,7 @@ function addMarsSkyDome(scene) {
     dust.addColorStop(1, 'rgba(86,31,24,.58)');
     g.fillStyle = dust;
     g.fillRect(0, height * 0.7, width, height * 0.3);
-  }, 540);
+  }, 780);
 }
 
 function addOlympusCrag(scene, world, x, y, z, radius, color, seed, { collide = true } = {}) {
@@ -12067,14 +12039,6 @@ function addOlympusCavernShell(scene, world) {
     repeat: [Math.max(1, w / 4), Math.max(1, h / 4)],
     debugName: 'olympus-cavern-gate-frame',
   });
-  const ruinSun = new THREE.Mesh(new THREE.RingGeometry(4.1, 5.0, 12), new THREE.MeshStandardMaterial({
-    color: 0xe8b63e, emissive: 0x9b4b12, emissiveIntensity: 0.46,
-    roughness: 0.48, metalness: 0.38, side: THREE.DoubleSide,
-  }));
-  ruinSun.position.set(0, 12.2, 66.98);
-  ruinSun.rotation.y = Math.PI;
-  scene.add(ruinSun);
-
   // Short, forked fissure networks are flat tapered ribbons, not tubes. A soft
   // orange underlay and a narrower red-hot core sit a few centimetres off the
   // rock, producing a crack-shaped glow without cable-like volume.
@@ -12246,30 +12210,6 @@ function addOlympusCavernShell(scene, world) {
 
 // Flat-topped volcanic fragments for Olympus Mons sky routes. Their collision
 // follows the rotated, tapered low-poly rock itself, including its flat crown.
-function addOlympusFloatingRock(scene, world, x, y, z, w, d, depth, seed, cavern = false) {
-  const visualDepth = cavern ? Math.min(depth, 3.2) : depth;
-  const geo = new THREE.CylinderGeometry(1, 0.42, 1, 7, 2, false);
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i);
-    if (py < 0.42) {
-      const taper = 0.88 + 0.12 * Math.sin(seed + px * 2.7 + pz * 3.1);
-      pos.setXYZ(i, px * taper, py - (0.08 + 0.1 * Math.cos(seed + px)), pz * taper);
-    }
-  }
-  geo.computeVertexNormals();
-  const rock = new THREE.Mesh(geo, mat(seed % 2 ? 0x82412f : 0x6f342b, {
-    tex: 'olympus-rock', repeat: [2.4, 2.4], roughness: 1, metalness: 0,
-    emissive: 0x260d09, emissiveIntensity: 0.16,
-  }));
-  rock.scale.set(w / 2, visualDepth, d / 2);
-  rock.position.set(x, y - visualDepth / 2, z);
-  rock.rotation.y = seed * 0.61;
-  rock.castShadow = rock.receiveShadow = true;
-  scene.add(rock);
-  world.colliders.push(triangleMeshColliderFromMesh(rock, 'olympus-floating-rock'));
-}
-
 // Upright, grounded volcanic mound. Unlike a floating island, it is broad at
 // the floor and narrow at the crown. The rendered cone itself is the collider,
 // so every direction around its perimeter is an equivalent walkable approach.
@@ -12294,61 +12234,10 @@ function addOlympusVolcanicMound(scene, world, x, z, w, d, height, seed) {
   world.colliders.push(triangleMeshColliderFromMesh(mound, 'olympus-volcanic-mound'));
 }
 
-function addOlympusColumn(scene, world, x, z, baseY = 60, height = 17) {
-  // A faceted shaft and stepped square capital read as Greco-futurist Art
-  // Deco from much farther away than the old three smooth cylinders. The
-  // collars stay inside the same footprint, so the visible column and its
-  // collision remain in sync in the palace's narrow roof lanes.
-  const batch = (world._olympusColumnInstances ||= {});
-  const queue = (kind, y, sx, sy, sz) => (batch[kind] ||= []).push({ x, y, z, sx, sy, sz });
-  queue('shaft', baseY + 1.05 + (height - 2.25) / 2, 1, height - 2.25, 1);
-  queue('plinth', baseY + 0.25, 1.8, 0.5, 1.8);
-  queue('base', baseY + 0.8, 1.45, 0.6, 1.45);
-  queue('lowerCollar', baseY + 1.18, 0.82, 0.24, 0.82);
-  queue('upperCollar', baseY + height - 1.1, 0.8, 0.3, 0.8);
-  queue('cap', baseY + height - 0.73, 1.55, 0.55, 1.55);
-  queue('abacus', baseY + height - 0.24, 1.9, 0.42, 1.9);
-  world.colliders.push({
-    type: 'box',
-    min: V(x - 0.95, baseY, z - 0.95),
-    max: V(x + 0.95, baseY + height, z + 0.95),
-  });
-}
-
-function flushOlympusColumns(scene, world) {
-  const batch = world._olympusColumnInstances;
-  if (!batch) return;
-  const stone = new THREE.MeshStandardMaterial({ color: 0xc1a888, roughness: 0.66, metalness: 0.02 });
-  const gold = new THREE.MeshStandardMaterial({ color: 0xc69132, roughness: 0.3, metalness: 0.56 });
-  const defs = {
-    shaft: [new THREE.CylinderGeometry(0.57, 0.72, 1, 12), stone],
-    plinth: [new THREE.BoxGeometry(1, 1, 1), gold],
-    base: [new THREE.BoxGeometry(1, 1, 1), stone],
-    lowerCollar: [new THREE.CylinderGeometry(1, 1, 1, 12), gold],
-    upperCollar: [new THREE.CylinderGeometry(1, 1, 1, 12), gold],
-    cap: [new THREE.BoxGeometry(1, 1, 1), stone],
-    abacus: [new THREE.BoxGeometry(1, 1, 1), gold],
-  };
-  const matrix = new THREE.Matrix4();
-  const identity = new THREE.Quaternion();
-  for (const [kind, instances] of Object.entries(batch)) {
-    const [geometry, material] = defs[kind];
-    const mesh = new THREE.InstancedMesh(geometry, material, instances.length);
-    instances.forEach((inst, i) => {
-      matrix.compose(V(inst.x, inst.y, inst.z), identity, V(inst.sx, inst.sy, inst.sz));
-      mesh.setMatrixAt(i, matrix);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.castShadow = mesh.receiveShadow = true;
-    scene.add(mesh);
-  }
-  delete world._olympusColumnInstances;
-}
-
 function addOlympusStatues(scene, world) {
   const placements = [
     [-18,60.5,43.5,0,'hermes'], [18,60.5,43.5,0,'sun'],
-    [-14,78.5,-52,Math.PI,'guardian'], [14,78.5,-52,Math.PI,'trident'],
+    [-11,78.5,-54,Math.PI,'guardian'], [11,78.5,-54,Math.PI,'trident'],
     [-25,90.5,17,Math.PI/2,'winged'], [25,90.5,17,-Math.PI/2,'thunder'],
   ];
   for (const [x,y,z,yaw,myth] of placements) {
@@ -12385,15 +12274,6 @@ function addOlympusDecoArchitecture(scene, world) {
     collide: false, shadow: false, metalness: 0.5, roughness: 0.3,
   });
 
-  // A stepped crown gives the Aether façade a ceremonial skyline. Its central
-  // opening preserves the sign below and the sky slit behind it. These ledges
-  // are reachable with the jetpack, so their visible boxes must be solid.
-  for (const [y, width] of [[103.8, 42], [105.15, 31], [106.5, 20], [107.85, 9]]) {
-    addBox(scene, world, 0, y, 39.2, width, 0.72, 1.15, y > 106 ? gold : ivory, {
-      shadow: false, tex: 'olympus-aether', repeat: [Math.max(1, width / 8), 1],
-      metalness: y > 106 ? 0.42 : 0.08, roughness: 0.36,
-    });
-  }
   for (const side of [-1, 1]) for (const z of [16, 24, 32]) {
     addBox(scene, world, side * 32.06, 96.2, z, 0.12, 8.8, 0.65, gold, {
       collide: false, shadow: false, metalness: 0.52, roughness: 0.3,
@@ -12443,7 +12323,8 @@ function addOlympusConservatoryPlant(scene, world, x, baseY, z, scale = 1, seed 
   const planterY = hanging ? baseY : baseY + 0.48 * scale;
   conservatoryInstance(world, 'pot', V(x, planterY, z), identity, V(scale, scale, scale), hanging ? 0xb88748 : 0xe0c08b);
   if (hanging) {
-    const chainH = 4.2 * scale;
+    // Meet the underside of the elliptical roof at the planter's anchor.
+    const chainH = 100.12+11.8*Math.sqrt(1-(x/17.32)**2-((z-71)/10.35)**2)-baseY;
     conservatoryInstance(world, 'chain', V(x, baseY + chainH / 2, z), identity, V(scale, chainH, scale), 0x8d7138);
   } else world.colliders.push({
     type: 'box',
@@ -12529,181 +12410,6 @@ function flushOlympusConservatoryFoliage(scene, world) {
   delete world._conservatoryInstances;
 }
 
-function addOlympusConservatoryDome(scene, world, x, baseY, z) {
-  const rx = 21, ry = 18, rz = 16;
-  const oculusTheta = 0.22;
-  const doorwayFrameHeight = 6.2;
-  const doorwayTheta = Math.acos(doorwayFrameHeight / ry);
-  const angleDelta = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
-  const doorwayAngles = [Math.PI, Math.PI * 1.5]; // west terrace + north processional hall
-
-  // One low-poly glass mesh replaces the old closed hemisphere. Cells are
-  // omitted at both palace approaches and around the crown, so the visible
-  // shell now has the same two doors and jetpack oculus as its collision.
-  const glassPositions = [];
-  const glassAzimuths = 24;
-  const glassStep = Math.PI * 2 / glassAzimuths;
-  const doorwayHalfAngle = glassStep / 2;
-  // Make the glass edge land exactly at the lintel height instead of dropping
-  // an entire coarse band above it. That keeps both doors flush with their
-  // gold frames from inside and outside the conservatory.
-  const glassThetaEdges = [
-    ...Array.from({ length: 8 }, (_, i) => oculusTheta + (doorwayTheta - oculusTheta) * i / 7),
-    ...Array.from({ length: 2 }, (_, i) => doorwayTheta + (Math.PI / 2 - doorwayTheta) * (i + 1) / 2),
-  ];
-  const domePoint = (theta, phi) => V(
-    x + rx * Math.sin(theta) * Math.cos(phi),
-    baseY + ry * Math.cos(theta),
-    z + rz * Math.sin(theta) * Math.sin(phi),
-  );
-  const pushTri = (a, b, c) => glassPositions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-  for (let band = 0; band < glassThetaEdges.length - 1; band++) {
-    const theta0 = glassThetaEdges[band];
-    const theta1 = glassThetaEdges[band + 1];
-    for (let i = 0; i < glassAzimuths; i++) {
-      const phi = i * glassStep;
-      const isDoor = theta0 >= doorwayTheta - 1e-6 && doorwayAngles.some(a => angleDelta(phi, a) < glassStep * 0.55);
-      if (isDoor) continue;
-      const phi0 = phi - glassStep / 2, phi1 = phi + glassStep / 2;
-      const a = domePoint(theta0, phi0), b = domePoint(theta1, phi0);
-      const c = domePoint(theta1, phi1), d = domePoint(theta0, phi1);
-      pushTri(a, b, c); pushTri(a, c, d);
-    }
-  }
-  const glassGeo = new THREE.BufferGeometry();
-  glassGeo.setAttribute('position', new THREE.Float32BufferAttribute(glassPositions, 3));
-  glassGeo.computeVertexNormals();
-  // Players spend time inside this dome, where its broad transparent surface
-  // covers much of the screen. It is a decorative tint, so an unlit material
-  // avoids running the full PBR + point-light path over every covered pixel.
-  const glass = new THREE.Mesh(glassGeo, new THREE.MeshBasicMaterial({
-    color: 0x9fe7df, transparent: true, opacity: 0.17,
-    side: THREE.DoubleSide, depthWrite: false,
-  }));
-  // Vertices were emitted in world space so the doorway cuts align exactly
-  // with the separately generated shell colliders and frames.
-  glass.position.set(0, 0, 0);
-  // Double-sided transparent materials normally render two passes. A single
-  // pass is enough for this broad tint and avoids doubling the dome cost.
-  glass.material.forceSinglePass = true;
-  glass.renderOrder = 3;
-  scene.add(glass);
-
-  const frameMat = new THREE.MeshStandardMaterial({
-    color: 0xc99c3f, emissive: 0x4e3308, emissiveIntensity: 0.16,
-    roughness: 0.3, metalness: 0.62,
-  });
-  const frameGeometries = [];
-  const tube = (points, radius = 0.13, closed = false) => {
-    const curve = new THREE.CatmullRomCurve3(points, closed, closed ? 'centripetal' : 'catmullrom', 0.4);
-    frameGeometries.push(new THREE.TubeGeometry(curve, 28, radius, 5, closed));
-  };
-  const doorwayFrameTop = baseY + doorwayFrameHeight + 0.25;
-  const isInsideDoorwayClearance = (point) => {
-    if (point.y > doorwayFrameTop) return false;
-    const phi = Math.atan2((point.z - z) / rz, (point.x - x) / rx);
-    return doorwayAngles.some(angle => angleDelta(phi, angle) < 0.215);
-  };
-  const tubeOutsideDoorways = (points, radius = 0.13) => {
-    let visible = [];
-    const flush = () => {
-      if (visible.length >= 2) tube(visible, radius);
-      visible = [];
-    };
-    for (const point of points) {
-      if (isInsideDoorwayClearance(point)) flush();
-      else visible.push(point);
-    }
-    flush();
-  };
-
-  // Radial greenhouse ribs stop at the oculus instead of crossing it. Latitude
-  // bands make the shell read as architecture rather than a force field. All
-  // ribs are clipped against the same doorway volumes as the glass/colliders,
-  // so later dome edits cannot leave decorative pipes across a usable route.
-  for (const azimuth of [0, Math.PI / 4, Math.PI / 2, Math.PI * 3 / 4]) {
-    for (const [start, end] of [[0, Math.PI / 2 - oculusTheta], [Math.PI / 2 + oculusTheta, Math.PI]]) {
-      const points = [];
-      for (let i = 0; i <= 24; i++) {
-        const t = start + (end - start) * i / 24;
-        points.push(V(
-          x + rx * Math.cos(t) * Math.cos(azimuth),
-          baseY + ry * Math.sin(t),
-          z + rz * Math.cos(t) * Math.sin(azimuth),
-        ));
-      }
-      tubeOutsideDoorways(points, 0.14);
-    }
-  }
-  for (const elevation of [0.08, 0.34, 0.62, 1 - oculusTheta / (Math.PI / 2)]) {
-    const angle = elevation * Math.PI / 2;
-    const points = [];
-    const ringRx = rx * Math.cos(angle), ringRz = rz * Math.cos(angle);
-    // Begin inside the west opening and include the closing sample. That lets
-    // the clipping helper emit clean visible arcs without a seam elsewhere.
-    for (let i = 0; i <= 96; i++) {
-      const a = Math.PI + i / 96 * Math.PI * 2;
-      points.push(V(x + ringRx * Math.cos(a), baseY + ry * Math.sin(angle), z + ringRz * Math.sin(a)));
-    }
-    tubeOutsideDoorways(points, elevation < 0.1 ? 0.2 : 0.11);
-  }
-  const frameGeo = mergeGeometries(frameGeometries, false);
-  if (frameGeo) {
-    const frame = new THREE.Mesh(frameGeo, frameMat);
-    frame.castShadow = frame.receiveShadow = false;
-    scene.add(frame);
-    frameGeometries.forEach(geo => geo.dispose());
-  }
-
-  // Five coarse ellipsoid bands provide a dependable shell collider without
-  // adding render meshes. The lower north/west segments are deliberately
-  // absent for the two doors; the polar cap is absent for the open oculus.
-  const colliderAzimuths = 16;
-  const colliderStep = Math.PI * 2 / colliderAzimuths;
-  const thetaEdges = [oculusTheta, 0.47, 0.72, 0.98, doorwayTheta, Math.PI / 2];
-  for (let band = 0; band < thetaEdges.length - 1; band++) {
-    const theta0 = thetaEdges[band], theta1 = thetaEdges[band + 1];
-    for (let i = 0; i < colliderAzimuths; i++) {
-      const phi = i * colliderStep;
-      const isDoor = band === thetaEdges.length - 2 &&
-        doorwayAngles.some(a => angleDelta(phi, a) < colliderStep * 0.55);
-      if (isDoor) continue;
-      const samples = [];
-      for (const theta of [theta0, (theta0 + theta1) / 2, theta1]) {
-        for (const samplePhi of [phi - colliderStep / 2, phi, phi + colliderStep / 2]) {
-          samples.push(domePoint(theta, samplePhi));
-        }
-      }
-      const min = V(Infinity, Infinity, Infinity), max = V(-Infinity, -Infinity, -Infinity);
-      for (const p of samples) { min.min(p); max.max(p); }
-      min.addScalar(-0.16); max.addScalar(0.16);
-      world.colliders.push({ type: 'box', min, max });
-    }
-  }
-
-  // Gold jambs follow the same cell edges as the glass opening. The previous
-  // hand-set widths left a visible moat between each pane and its frame.
-  const frameThickness = 0.45;
-  const northDoorHalfWidth = rx * Math.sin(doorwayHalfAngle);
-  const westDoorHalfWidth = rz * Math.sin(doorwayHalfAngle);
-  for (const side of [-1, 1]) addBox(scene, world, side * (northDoorHalfWidth + frameThickness / 2), baseY + doorwayFrameHeight / 2, z - rz, frameThickness, doorwayFrameHeight, frameThickness, 0xc99c3f, {
-    metalness: 0.62, roughness: 0.3,
-  });
-  addBox(scene, world, 0, baseY + doorwayFrameHeight, z - rz, (northDoorHalfWidth + frameThickness) * 2, frameThickness, frameThickness, 0xc99c3f, {
-    metalness: 0.62, roughness: 0.3,
-  });
-  for (const side of [-1, 1]) addBox(scene, world, x - rx, baseY + doorwayFrameHeight / 2, z + side * (westDoorHalfWidth + frameThickness / 2), frameThickness, doorwayFrameHeight, frameThickness, 0xc99c3f, {
-    metalness: 0.62, roughness: 0.3,
-  });
-  addBox(scene, world, x - rx, baseY + doorwayFrameHeight, z, frameThickness, frameThickness, (westDoorHalfWidth + frameThickness) * 2, 0xc99c3f, {
-    metalness: 0.62, roughness: 0.3,
-  });
-
-  // The frame's emissive gold supplies the same warm greenhouse read without
-  // adding another per-pixel point-light loop to every material in the scene.
-  frameMat.emissiveIntensity = 0.28;
-}
-
 function addOlympusTower(scene, world, x, z, baseY, height = 22, width = 9) {
   const lowerHeight = height * 0.84;
   const lowerTop = baseY + lowerHeight;
@@ -12724,17 +12430,6 @@ function addOlympusTower(scene, world, x, z, baseY, height = 22, width = 9) {
   addBox(scene, world, x, upperTop + 2.75, z, width * 0.48, 1.5, width * 0.48, 0xe0b851, {
     tex: 'olympus-palace', repeat: [1, 1], metalness: 0.48, roughness: 0.3,
   });
-}
-
-function addOlympusBanner(scene, x, y, z, yaw, color) {
-  const cloth = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 7), new THREE.MeshStandardMaterial({
-    color: 0xffe4c1, map: atlasTexture('olympus'), emissive: color, emissiveIntensity: .06, roughness: .88,
-    side: THREE.DoubleSide,
-  }));
-  cloth.position.set(x, y, z);
-  cloth.rotation.y = yaw;
-  cloth.castShadow = true;
-  scene.add(cloth);
 }
 
 const OLYMPUS_BASE_RADIUS = 88;
@@ -12930,7 +12625,7 @@ function addOlympusArchitecture(scene, world) {
   // twelve-metre open bay; pillars align with solid wall bays beside it.
   for (const side of [-1, 1]) {
     for (const z of [-18, -6, 6, 18])
-      addOlympusColumn(scene, world, side * 22.7, z, 60.5, 13);
+      palaceColumn(world, side * 22.7, z, 60.5, 13);
     const vineZ=side<0?12:-12;
     for(const [a,b] of [[-20,vineZ-2.1],[vineZ+2.1,20]]) {
       batch.box(side*22.7,73.7,(a+b)/2,2.5,.7,b-a,stone);
@@ -12956,36 +12651,9 @@ function addOlympusArchitecture(scene, world) {
     batch.box(side * 9.16, 90.44, 14, 0.26, 0.08, 12, gold);
   }
   batch.box(0, 90.05, 20.2, 18, 0.7, 0.3, stone);
-  // Cavern lift galleries hang from paired chains with underslung beams.
-  // Their collision and launch-pad trajectories remain the authored slabs.
-  for (const [cx, cz, y, w, d] of [
-    [18, -8, 18, 24, 18],
-    [-8, 0, 40, 28, 22],
-  ]) {
-    for (const side of [-1, 1]) {
-      const x = cx + side * (w / 2 - 0.7);
-      batch.box(x, y - 0.7, cz, 0.6, 0.4, d, dark);
-      for (const z of [cz - d / 2 + 0.8, cz + d / 2 - 0.8]) {
-        batch.beam(V(x, y - 0.4, z), V(x, 59.5, z), 0.095, dark, 5);
-        for (let h = y + 1; h < 59; h += 3) {
-          const ring = new THREE.TorusGeometry(0.19, 0.048, 4, 6);
-          ring.translate(x, h, z);
-          batch.add(ring, gold);
-        }
-      }
-    }
-  }
-  const horizon = new THREE.Mesh(
-    martianHorizonGeometry(),
-    mat(0xffffff, {
-      vertexColors: true,
-      roughness: 1,
-      metalness: 0,
-      flatShading: true,
-    }),
-  );
-  horizon.name = 'olympus-continuous-martian-horizon';
-  horizon.receiveShadow = true;
+  const horizon=new THREE.Mesh(martianHorizonGeometry(),
+    new THREE.MeshBasicMaterial({vertexColors:true,fog:false,side:THREE.DoubleSide}));
+  horizon.name='olympus-continuous-martian-horizon';
   scene.add(horizon);
   batch.flush('olympus-architectural-details');
 }
@@ -15270,17 +14938,18 @@ function buildMeteorSurfaceIndex(world, cellSize = 16) {
   world.meteorSurfaceIndex = { cellSize, cells };
 }
 
-/* ============== SECRET MAP — OLYMPUS MONS (340×340, 103m tall) =============
-   A Palutena-style cliff temple: recovery basin, floating return routes,
-   waterfall undercroft, indoor armories, open court, and connected roof city. */
+/* ============== SECRET MAP — OLYMPUS MONS ============== */
 function buildOlympusMons(scene) {
   const world = newWorld({
     killY: -34,
+    crowdEnergy: {value:0},
     matchTime: mapMatchTime('olympus'),
     playerSpeed: 11.2,
     playerCount: 16,
     waypointLinkDist: 38,
-    waypointLinkDy: 24,
+    waypointLinkDy: 4.25,
+    waypointLinkClearance: .44,
+    waypointRequireFloor: true,
     availableWeapons: ['blaster', 'scatter', 'pulsar', 'sidewinder', 'zooka', 'hyper', 'parasite', 'whomper', 'thunderbolt'],
     meteorShower: {
       minInterval: 20, maxInterval: 40,
@@ -15300,8 +14969,13 @@ function buildOlympusMons(scene) {
   // keeps the full shadow pass, while Low already disables shadows globally.
   world.mediumShadows = false;
   scene.background = new THREE.Color(0x7d3b2d);
-  scene.fog = new THREE.Fog(0xa45b3c, 250, 660);
-  baseLighting(scene, 0xe9ac7d, 0x382333, [-120, 175, 80], 220).intensity = 2.3;
+  scene.fog = new THREE.Fog(0xc06c61, 77, 328);
+  const sun=baseLighting(scene,0x95a2da,0x602438,[-155,125,84],136);
+  sun.position.y+=57;
+  sun.target.position.y=57;
+  sun.intensity=3.31;
+  sun.color.setHex(0xffc791);
+  sun.shadow.normalBias=.2;
   addMarsSkyDome(scene);
 
   // Flat recovery basin. Falling from the temple is survivable, but the sparse
@@ -15323,11 +14997,6 @@ function buildOlympusMons(scene) {
     [-30, 88.35, 0, -1], [34, -88.35, 0, 1],
   ]) addVine(scene, world, x, z, 0.15, 60.45, 1.18, exitX * 0.16, exitZ * 0.16,
     exitX, exitZ, 0.22, 1.75, 0xc83a3f);
-
-  addOlympusBanner(scene, -88.02, 34, -28, Math.PI / 2, 0xb8392f);
-  addOlympusBanner(scene, -88.02, 34, 28, Math.PI / 2, 0xd8912d);
-  addOlympusBanner(scene, 88.02, 34, -28, Math.PI / 2, 0x3a74b8);
-  addOlympusBanner(scene, 88.02, 34, 28, Math.PI / 2, 0x6f4bb8);
 
   // Broken pilgrimage markers and half-buried ruins give the recovery basin
   // landmarks without turning its broad movement lanes into another maze.
@@ -15355,46 +15024,20 @@ function buildOlympusMons(scene) {
     });
   }
 
-  // Three fast return shrines turn the basin into circulation, not a second
-  // arena. Each two-pad route lands at a different palace entrance.
-  for (const [x, z, seed] of [[-100, 28, 81], [100, 28, 82], [0, 100, 83]]) {
-    addOlympusFloatingRock(scene, world, x, 26, z, 18, 18, 6, seed);
-  }
-  addJumpPad(scene, world, -120, 0.02, 20, 39, 9.28, 3.71, 0xff7a32);
-  addJumpPad(scene, world, -96, 26.02, 28, 55, 10, 2.7, 0xffb13a);
-  addJumpPad(scene, world, 120, 0.02, 20, 39, -9.28, 3.71, 0xff7a32);
-  addJumpPad(scene, world, 96, 26.02, 28, 55, -10, 2.7, 0xffb13a);
-  addJumpPad(scene, world, 0, 0.02, 120, 39, 0, -9.28, 0xff7a32);
-  // Offset east of the south-arcade trim and descend onto the broad palace
-  // foundation instead of clipping the centered roof rail on the way down.
-  addJumpPad(scene, world, 0, 26.02, 96, 55, 10, -10, 0xffb13a);
+  olympusShrines(scene,world,triangleMeshColliderFromMesh);
   for (const [x, z, color] of [
     [-127, 9, 0xff7a32], [-127, 33, 0xffb13a],
     [127, 9, 0xff7a32], [127, 33, 0x72d8ff],
     [-11, 129, 0xffb13a], [11, 129, 0x72d8ff],
   ]) addOlympusBrazier(scene, world, x, 0, z, color);
 
-  // Southeast skybridge climbs through four differently sized rocks and now
-  // physically meets the palace's upper south arcade instead of ending nearby.
-  const skyRocks = [
-    [113, 18, 94, 18, 14, 5.2],
-    [102, 34, 80, 11, 9, 4.2],
-    [100, 50, 65, 20, 16, 6.4],
-    [96, 72, 54, 14, 12, 4.8],
-  ];
-  skyRocks.forEach(([x, y, z, w, d, depth], i) =>
-    addOlympusFloatingRock(scene, world, x, y, z, w, d, depth, 71 + i));
+  // The skybridge still has a climbable flank.
   for (const [x, z, y0, y1, exitX, exitZ] of [
     [104.4, 94, 0.15, 18.1, 1, 0],
     [90.7, 65, 34, 50.1, 1, 0],
     [89.5, 54, 50, 72.1, 1, 0],
   ]) addVine(scene, world, x, z, y0, y1, 1.0, exitX * 0.14, exitZ * 0.14,
     exitX, exitZ, 0.2, 1.45, 0xc83a3f);
-
-  addJumpPad(scene, world, 134, 0.02, 104, 34, -7.5, -5, 0xff7a32);
-  addJumpPad(scene, world, 109, 18.02, 92, 33, -4.5, -6, 0xffa13a);
-  addJumpPad(scene, world, 104, 34.02, 78, 33, -2, -6.5, 0xffc24a);
-  addJumpPad(scene, world, 102, 50.02, 63, 37, -2.5, -3.75, 0x72d8ff);
 
   // --- CLIFF PALACE FOUNDATION: four non-overlapping slabs around a real
   // central lift shaft. Their edges butt exactly; no coplanar floor layers. ---
@@ -15425,13 +15068,11 @@ function buildOlympusMons(scene) {
   // frame the north temple without occupying its combat roof.
   addOlympusTower(scene, world, -56, -55, 60.5, 22, 9);
   addOlympusTower(scene, world, 56, -55, 60.5, 22, 9);
-  addOlympusBanner(scene, -56, 73, -59.52, 0, 0xb8392f);
-  addOlympusBanner(scene, 56, 73, -59.52, 0, 0x3a74b8);
 
   // Waterfall cave tunnel opens directly into the full under-palace cavern.
   // The old 56x36 rectangular Hades room made the real 136x136 void feel like
   // unused backstage space, so only a rough volcanic cave mouth remains.
-  const fallZ = -83;
+  const fallZ = -89.9;
   addBox(scene, world, -7.4, 5, -69.5, 1.2, 10, 31, 0x4a292b, { tex: 'olympus-rock' });
   addBox(scene, world, 7.4, 5, -69.5, 1.2, 10, 31, 0x4a292b, { tex: 'olympus-rock' });
   // Keep the walkable top at y=10.4, but make the roof deep enough that a
@@ -15515,25 +15156,7 @@ function buildOlympusMons(scene) {
     [-16.5, -40, 17, 22, 401], [16.5, -40, 17, 22, 402],
     [-45, -4, 24, 34, 403], [45, -4, 24, 34, 404],
     [0, 36, 34, 24, 405], [-45, 40, 22, 18, 406], [45, 40, 22, 18, 407],
-  ]) addScragglyLava(scene, world, x, z, w, d, -0.72, seed, {
-    pointLight: false,
-    qualityControlled: true,
-  });
-
-  // The main cave-to-lift chain now crosses the large north lake; additional
-  // fragments spread over the side and south lakes so the whole cavern has a
-  // vertical combat layer rather than one isolated platform puzzle.
-  for (const [x, y, z, w, d, depth, seed] of [
-    [-18, 6, -44, 14, 10, 4.5, 231],
-    [12, 13, -30, 14, 12, 5.2, 232],
-    [-14, 21, -12, 12, 10, 4.6, 233],
-    [-45, 7, -5, 16, 14, 5.2, 234], [-42, 14, 8, 12, 10, 4.4, 235],
-    [45, 7, -5, 16, 14, 5.2, 236], [42, 14, 8, 12, 10, 4.4, 237],
-    [0, 7, 36, 16, 14, 5.2, 238], [-12, 14, 39, 10, 10, 4.2, 239],
-    [12, 20, 34, 10, 10, 4.2, 240],
-    [-48, 29, 30, 14, 12, 5, 241], [48, 32, 28, 14, 12, 5, 242],
-    [-28, 38, 49, 12, 10, 4.5, 243], [28, 43, 46, 12, 10, 4.5, 244],
-  ]) addOlympusFloatingRock(scene, world, x, y, z, w, d, depth, seed, true);
+  ]) addHadesPool(scene, world, x, z, w, d, seed);
 
   // Hanging crimson vines make several Hades fragments into two-way routes,
   // while the highest pair remain dramatic dangling escape lines.
@@ -15548,19 +15171,6 @@ function buildOlympusMons(scene) {
   // without cutting any of its three jump-pad routes. The upright cone and its
   // paired slope fields let players run onto the weapon perch from either side.
   addOlympusVolcanicMound(scene, world, 0, 4, 12, 10, 1.8, 260);
-  // The cave-mouth crown is solid. Launch from its west shoulder rather than
-  // firing straight into the overhead crag.
-  addJumpPad(scene, world, -30, 0.02, -54, 21.5, 8.6, 7.2, 0xff5a24);
-  addJumpPad(scene, world, -18, 6.02, -44, 27, 16.1, 7.5, 0xff7a2e);
-  addJumpPad(scene, world, 12, 13.02, -30, 28, -13.65, 9.45, 0xffa13a);
-  addJumpPad(scene, world, -14, 21.02, -12, 20, 18, 2.2, 0xffc24a);
-  addJumpPad(scene, world, -30, 0.02, -4, 24, -9.6, 0, 0xff7a32);
-  // Offset the east pad from the central-platform vine so entering the climb
-  // zone cannot accidentally trigger a launch. A slight northward push keeps
-  // its landing centered on the same floating rock.
-  addJumpPad(scene, world, 30, 0.02, -10, 24, 9.6, 1.2, 0x72d8ff);
-  addJumpPad(scene, world, 0, 0.02, 20, 24, 0, 10.5, 0xffa13a);
-
   // Slow embers make the full sixty-metre chamber legible without adding
   // collision or turning the view into particle noise.
   const emberCount = 40;
@@ -15609,33 +15219,19 @@ function buildOlympusMons(scene) {
   scene.add(embers);
   world.anim.push((_dt, t) => updateEmbers(t));
 
-  // Three-stage internal lift links cave/lower hall -> mid deck -> storm
-  // gallery -> palace court. Restore the two readable rectangular slabs: the
-  // experimental fractured silhouettes made both landing edges look broken.
+  // Suspended landings between the lake and the palace.
   addBox(scene, world, 18, 17.7, -8, 24, 0.6, 18, 0x9a603e, {
     tex: 'olympus-palace', repeat: [6, 4.5], debugName: 'olympus-cavern-mid-slab',
   });
   addBox(scene, world, -8, 39.7, 0, 28, 0.6, 22, 0x9a603e, {
     tex: 'olympus-palace', repeat: [7, 5.5], debugName: 'olympus-cavern-high-slab',
   });
-  // Three floor-to-platform vines turn the central lift slabs into climbable
-  // cavern landmarks instead of unreachable ceilings viewed from below.
+  // Alternate ascents beside the launch route.
   for (const [x, z, topY, exitX, exitZ] of [
     [5.85, -12, 18.05, 1, 0], [30.15, -4, 18.05, -1, 0],
     [-22.15, 4, 40.05, 1, 0],
   ]) addVine(scene, world, x, z, 0.15, topY, 1.05, exitX * 0.14, exitZ * 0.14,
     exitX, exitZ, 0.2, 1.55, 0xff7042, 'magma-root');
-  // Centered in the 12m doorway gap: the old x=-12 placement intersected the
-  // west wall segment and left half of the visible pad buried in masonry.
-  // Pull the lower lift pad away from the mid-deck lip so its arc rises above
-  // the slab before entering the destination footprint.
-  addJumpPad(scene, world, 0, 0.02, -26, 32.3, 10, 10, 0xff8a32);
-  addJumpPad(scene, world, 22, 18.02, -8, 37, -14.04, 3.75, 0xffc24a);
-  addJumpPad(scene, world, -4, 40.02, 0, 36, 1.9, 9.53, 0x72d8ff);
-  // The broad shadowless cavern lights above replace the former three
-  // overlapping point lights here. Emissive lava, cracks, and jump pads still
-  // provide the local warm landmarks without adding per-fragment light loops.
-
   // West Armory and East Storm Chapel: enclosed ground-floor combat rooms
   // whose internal ramps emerge onto the connected roof city.
   const palaceStone = 0xb38d6e;
@@ -15655,9 +15251,9 @@ function buildOlympusMons(scene) {
     addBox(scene, world, innerRoofX, 74, 0, 25.5, 1, 51, 0xcaa875, { tex: 'olympus-palace' });
     addBox(scene, world, side * 54, 74, -21.75, 8, 1, 7.5, 0xcaa875, { tex: 'olympus-palace' });
     addBox(scene, world, side * 54, 74, 21.75, 8, 1, 7.5, 0xcaa875, { tex: 'olympus-palace' });
-    addRamp(scene, world, {
+    world.ramps.push({
       axis: 'z', minX: laneX0, maxX: laneX1, minZ: -18, maxZ: 18,
-      h0: 60.5, h1: 74.5, color: 0xb88748,
+      h0: 60.5, h1: 74.5,
     });
   }
 
@@ -15679,13 +15275,6 @@ function buildOlympusMons(scene) {
     exitX, exitZ, 0.2, 1.5);
   addArenaSign(scene, 'ARMORY', -26.08, 69.5, 0, 11, 2.75, Math.PI / 2, '#d6ad45', 'olympus');
   addArenaSign(scene, 'STORM CHAPEL', 26.08, 69.5, 0, 11, 2.75, -Math.PI / 2, '#d6ad45', 'olympus');
-  addBox(scene, world, -44, 67, -22.42, 15, 7, 0.16, 0xffffff, {
-    collide: false, tex: 'olympus-relief', repeat: [1, 1],
-  });
-  addBox(scene, world, 44, 67, -22.42, 15, 7, 0.16, 0xbadfff, {
-    collide: false, tex: 'olympus-relief', repeat: [1, 1], emissive: 0x183e58, emissiveIntensity: 0.15,
-  });
-
   // Room-specific silhouettes make the two interior wings identifiable even
   // during a fast chase: weapon racks and warm fire in the armory, suspended
   // storm machinery and cool light in the chapel. The large hanging panels are
@@ -15708,20 +15297,6 @@ function buildOlympusMons(scene) {
   }
   addOlympusBrazier(scene, world, -34, 60.5, 18, 0xff7a32);
   addOlympusBrazier(scene, world, 34, 60.5, 18, 0x72d8ff);
-  const stormCore = new THREE.Mesh(new THREE.IcosahedronGeometry(1.45, 2), new THREE.MeshStandardMaterial({
-    color: 0xbdeeff, emissive: 0x2f9fe8, emissiveIntensity: 1.4, roughness: 0.2, metalness: 0.15,
-  }));
-  stormCore.position.set(38, 67, -12);
-  const stormRing = new THREE.Mesh(new THREE.TorusGeometry(2.7, 0.16, 8, 32), new THREE.MeshStandardMaterial({
-    color: 0xd9b35b, emissive: 0x60420c, emissiveIntensity: 0.4, metalness: 0.7, roughness: 0.25,
-  }));
-  stormRing.position.copy(stormCore.position);
-  stormRing.rotation.x = Math.PI / 2;
-  scene.add(stormCore, stormRing);
-  const stormLight = new THREE.PointLight(0x72d8ff, 10, 22);
-  stormLight.position.copy(stormCore.position);
-  scene.add(stormLight);
-
   // North temple roof wraps the water channel. Its two halves and the channel
   // meet at edges instead of stacking on the same plane.
   for (const [x, z, w, d] of [
@@ -15729,12 +15304,6 @@ function buildOlympusMons(scene) {
     [-15, -62, 18, 3], [15, -62, 18, 3],
     [-15, -30, 18, 3], [15, -30, 18, 3],
   ]) addBox(scene, world, x, 69, z, w, 17, d, palaceStone, { tex: 'olympus-palace' });
-  addBox(scene, world, -15, 69, -60.42, 15, 9, 0.16, 0xffffff, {
-    collide: false, tex: 'olympus-relief', repeat: [1, 1],
-  });
-  addBox(scene, world, 15, 69, -60.42, 15, 9, 0.16, 0xffffff, {
-    collide: false, tex: 'olympus-relief', repeat: [1, 1],
-  });
   // Open the roof above each interior climb and mark the lip from both sides.
   for (const side of [-1, 1]) {
     for (const [x,z,w,d] of [[13.1,-46,14.2,35],[23.25,-46,1.5,35],
@@ -15745,7 +15314,7 @@ function buildOlympusMons(scene) {
       0x79ffd1,{collide:false,shadow:false,emissive:0x29ff99,emissiveIntensity:.8});
   }
   for (const z of [-42, -58]) for (const x of [-9, 9]) {
-    addOlympusColumn(scene, world, x, z, 60.5, 16.8);
+    palaceColumn(world, x, z, 60.5, 16.8);
   }
 
   // Connected roof city: armory <-> central bridge <-> north temple, plus a
@@ -15754,17 +15323,14 @@ function buildOlympusMons(scene) {
   addBox(scene, world, 0, 74, 52, 120, 1, 10, 0xd8b572, { tex: 'olympus-palace' });
   addBox(scene, world, -44, 74, 36.25, 10, 1, 21.5, 0xd8b572, { tex: 'olympus-palace' });
   addBox(scene, world, 44, 74, 36.25, 10, 1, 21.5, 0xd8b572, { tex: 'olympus-palace' });
-  for (const x of [-15, 15]) addRamp(scene, world, {
+  for (const x of [-15, 15]) world.ramps.push({
     axis: 'z', minX: x - 6, maxX: x + 6, minZ: -28.5, maxZ: -24,
-    h0: 78.5, h1: 74.5, color: 0xd8b572,
+    h0: 78.5, h1: 74.5,
   });
-  addRamp(scene, world, {
-    axis: 'x', minX: 60, maxX: 89, minZ: 49, maxZ: 59,
-    h0: 74.5, h1: 72, color: 0x9a603e,
-  });
-  for (const x of [-56, -40, -24, 24, 40, 56]) addOlympusColumn(scene, world, x, 52, 60.5, 13.5);
-  addOlympusColumn(scene, world, -11, 62, 60.5, 13.5);
-  addOlympusColumn(scene, world, 11, 62, 60.5, 13.5);
+  world.ramps.push({axis:'x',minX:60,maxX:89,minZ:49,maxZ:59,h0:74.5,h1:72});
+  for (const x of [-56, -40, -24, 24, 40, 56]) palaceColumn(world, x, 52, 60.5, 13.5);
+  palaceColumn(world, -11, 62, 60.5, 13.5);
+  palaceColumn(world, 11, 62, 60.5, 13.5);
   addBox(scene, world, 0, 74.9, 62, 25, 1.8, 3, 0xc69132, {
     tex: 'olympus-palace', repeat: [6, 1],
   });
@@ -15797,15 +15363,12 @@ function buildOlympusMons(scene) {
   addBox(scene, world, 38, aetherFloorY, 28, 12, 1, 16, 0xf3dfba, {
     tex: 'olympus-aether', repeat: [1, 2],
   });
-  for (const x of [-17, 17]) addRamp(scene, world, {
+  for (const x of [-17, 17]) world.ramps.push({
     axis: 'z', minX: x - 5, maxX: x + 5, minZ: -16, maxZ: 8,
-    h0: 74.5, h1: aetherFloorY + 0.5, color: 0xe3c27d,
+    h0: 74.5, h1: aetherFloorY + 0.5,
   });
-  // The processional hall now occupies the old pad route. The fast flank moves
-  // to the open east arcade and lands on the Aether side balcony instead.
-  addJumpPad(scene, world, 44, 74.52, 52, 31.5, -3.4, -13.4, 0x72d8ff);
   for (const x of [-29, 29]) for (const z of [26, 36]) {
-    addOlympusColumn(scene, world, x, z, 60.5, 29);
+    palaceColumn(world, x, z, 60.5, 29);
   }
 
   // The upper hall is partially enclosed rather than another bare roof. The
@@ -15815,7 +15378,7 @@ function buildOlympusMons(scene) {
     tex: 'olympus-aether', repeat: [2, 2],
   });
   for (const x of [-29, 29]) for (const z of [14, 26, 36]) {
-    addOlympusColumn(scene, world, x, z, 90.5, 12);
+    palaceColumn(world, x, z, 90.5, 12);
   }
   // Solid side panels give ricochet weapons useful bank-shot surfaces without
   // sealing the Crown into a box. Gaps at every column remain movement lanes.
@@ -15831,14 +15394,11 @@ function buildOlympusMons(scene) {
   for(const [x,z,w,d] of [[-20,24,22,32],[20,24,22,32],[-6,30,6,20],[6,30,6,20]]) addBox(scene,world,x,102.9,z,w,.8,d,0xf6e6c6,{
     tex:'olympus-aether',repeat:[2,3],
   });
-  for (const z of [10, 24, 38]) addBox(scene, world, 0, 103.55, z, 6, 0.5, 2, 0xd4a53d, {
-    tex: 'olympus-aether', repeat: [1, 1], metalness: 0.35, roughness: 0.32,
-  });
   addBox(scene, world, 0, 91.2, 27, 14, 1.4, 10, 0xe2b956, {
     tex: 'olympus-aether', repeat: [2, 1], metalness: 0.28, roughness: 0.38,
   });
-  addBox(scene, world, -37.5, 91.25, 20, 11, 1.5, 1, 0xb88748, {
-    tex: 'olympus-aether', repeat: [2, 1],
+  for(const [x,width] of [[-42,2],[-33.5,3]])addBox(scene,world,x,91.25,20,width,1.5,1,0xb88748,{
+    tex:'olympus-aether',repeat:[1,1],
   });
   addBox(scene, world, 37.5, 91.25, 20, 11, 1.5, 1, 0xb88748, {
     tex: 'olympus-aether', repeat: [2, 1],
@@ -15886,14 +15446,10 @@ function buildOlympusMons(scene) {
   // outer bases 35 metres inside the current flat-topped mountain geometry.
   for (const x of [-14, 14]) for (const z of [64, 78]) {
     const baseY = z === 64 ? 60.5 : OLYMPUS_SUMMIT_Y;
-    addOlympusColumn(scene, world, x, z, baseY, 89.5 - baseY);
+    palaceColumn(world, x, z, baseY, 89.5 - baseY);
   }
 
-  // A glass-and-gold conservatory turns the Spring into its own enclosed
-  // biome. The dome rises well above the combat floor; planted beds hug the
-  // perimeter so the pool, aqueduct outlet, and processional doorway remain
-  // clear circulation lanes.
-  addOlympusConservatoryDome(scene, world, 0, 90.55, 70.5);
+  // Perimeter beds leave the hall approach and aqueduct open.
   for (const [x, z, w, d] of [
     [13.5, 70.5, 5, 14], [-13.5, 63.5, 5, 4], [-13.5, 78.5, 5, 4],
   ]) {
@@ -15924,14 +15480,14 @@ function buildOlympusMons(scene) {
   // corners -> long sky channel -> north spillway.
   const sourceWaterY = 91.15;
   const sourceSegments = [
-    [0, 71, 16, 10, true],    // pool: often fills the view inside the dome
+    [0, 71, 16, 10],          // spring
     [-21.5, 71, 27, 6],      // pool to south corner
     [-38, 71, 6, 6],         // south corner
     [-38, 22.5, 6, 91],      // exposed north/south aqueduct
     [-38, -26, 6, 6],        // north corner
     [-16, -26, 38, 6],       // spillway fully feeds the 6m waterfall lip
   ];
-  for (const [x, z, w, d, unlit] of sourceSegments) {
+  for (const [x, z, w, d] of sourceSegments) {
     addBox(scene, world, x, 90.8, z, w, 0.6, d, 0xd5a33e, {
       tex: 'olympus-aether', repeat: [Math.max(1, w / 7), Math.max(1, d / 7)],
       metalness: 0.24, roughness: 0.38,
@@ -15942,7 +15498,7 @@ function buildOlympusMons(scene) {
       // These six exposed sheets join one another, so they must butt exactly.
       // Hidden overlap is reserved for water edges tucked beneath solid walls.
       y: sourceWaterY, depth: 0.55, edgeOverlap: 0,
-      opts: unlit ? { unlit: true, color: 0x287da0, opacity: 0.5 } : {},
+      opts: {color:0x007ecd,opacity:.94},
     });
   }
   // Pool coping butts against the water rather than overlapping it.
@@ -15950,7 +15506,7 @@ function buildOlympusMons(scene) {
   for (const z of [67, 75]) addBox(scene, world, -8.6, 91.35, z, 1.2, 1.7, 2, 0xe1b94f, {
     tex: 'olympus-aether',
   });
-  for (const z of [65.4, 76.6]) addBox(scene, world, 0, 91.35, z, 16, 1.7, 1.2, 0xe1b94f, {
+  for(const [x,z,w] of [[-5.5,65.4,5],[5.5,65.4,5],[0,76.6,16]]) addBox(scene, world, x, 91.35, z, w, 1.7, 1.2, 0xe1b94f, {
     tex: 'olympus-aether', repeat: [3, 1],
   });
   // Repeated side pylons make the hundred-metre sky channel readable without
@@ -15960,24 +15516,24 @@ function buildOlympusMons(scene) {
       tex: 'olympus-aether', repeat: [1, 1],
     });
   }
-  for (const x of [-30, -18, -6]) addOlympusColumn(scene, world, x, -26, 60.5, 30);
+  for (const x of [-30, -22.7, -6, 5]) palaceColumn(world, x, -26, 60.5, 30);
   addWaterfall(scene, world, 0, -28.8, 6, 13, 78.15, sourceWaterY, -1.5, {
     lipColor: 0xd5a33e, lipTex: 'olympus-aether',
   });
-  addArenaSign(scene, 'SPRING OF AETHER', 0, 96.5, 79.94, 12, 3, Math.PI, '#d6ad45', 'olympus');
+  addArenaSign(scene, 'SPRING OF AETHER', 0, 97.33, 79.41, 12, 3, Math.PI, '#d6ad45', 'olympus');
 
   // The receiving aqueduct on the north roof still drops the full cliff face,
   // then becomes a wadeable river running all the way to the map boundary.
-  addBox(scene, world, 0, 77.2, -57, 12, 1.6, 55, 0xcaa875, { tex: 'olympus-palace' });
-  addBox(scene, world, -6.2, 78.35, -57, 0.7, 1.1, 55, 0xd6a947, { tex: 'panel' });
-  addBox(scene, world, 6.2, 78.35, -57, 0.7, 1.1, 55, 0xd6a947, { tex: 'panel' });
+  const channelZ=(fallZ-29.5)/2, channelLength=-29.5-fallZ;
+  addBox(scene,world,0,77.2,channelZ,12,1.6,channelLength,0xcaa875,{tex:'olympus-palace'});
+  for(const x of [-6.2,6.2])addBox(scene,world,x,78.35,channelZ,.7,1.1,channelLength,0xd6a947,{tex:'panel'});
   // Fit to the actual inner faces of the aqueduct walls. The former 10.4m
   // sheet left a visible 65cm dry strip down both sides of the channel.
   addFittedWater(scene, world, {
-    minX: -5.85, maxX: 5.85, minZ: -84.5, maxZ: -29.5,
+    minX: -5.85, maxX: 5.85, minZ: fallZ, maxZ: -29.5,
     y: 78.15, depth: 0.3, edgeOverlap: 0.14,
   });
-  addWaterfall(scene, world, 0, fallZ, 12, 78, -0.4, 77.8, 0, {impactY: .24});
+  addWaterfall(scene, world, 0,fallZ,12,77.91,-.4,78.15,-.8,{impactY:.24,skipLip:true});
   // An opaque riverbed masks the moat below the transparent water sheet, so
   // the outlet reads purely as water rather than a water/lava blend.
   addBox(scene, world, 0, 0.16, -155.5, 12.2, 0.1, 29, 0x123f57, {
@@ -16015,12 +15571,6 @@ function buildOlympusMons(scene) {
   addBox(scene, world, 0, 64.65, 39, 16.8, 0.3, 14.8, 0xf0bf55, {
     emissive: 0x7a3609, emissiveIntensity: 0.22,
   });
-  const throneBack = new THREE.Mesh(new THREE.TorusGeometry(3.5, 0.42, 12, 40, Math.PI), new THREE.MeshStandardMaterial({
-    color: 0xf0b94e, emissive: 0x6d2808, emissiveIntensity: 0.35, metalness: 0.66, roughness: 0.26,
-  }));
-  throneBack.rotation.z = Math.PI;
-  throneBack.position.set(0, 69, 36);
-  scene.add(throneBack);
   // Every Olympus weapon has a primary placement in or on the palace. The
   // desert and Hades placements are deliberately duplicates, so players who
   // fall can re-arm without making the recovery areas the main battlefield.
@@ -16051,6 +15601,7 @@ function buildOlympusMons(scene) {
     ['jetpack', -60, .4, 134, {}], ['jetpack', 60, .4, 134, {}],
     ['shield', 0, .4, 134, {}],
     ['health', -30, 0.65, -26, {}], ['health', 0, 0.25, 102, {}],
+    ['speed', -15, 60.8, -44, {}], ['speed', 15, 60.8, -44, {}],
     ['shield', -44, 60.8, 15, {}], ['shield', 44, 60.8, 15, {}],
     ['shield', 0, 91.55, 71, {}],
     ['jetpack', 100, 50.3, 68, {}],
@@ -16067,19 +15618,19 @@ function buildOlympusMons(scene) {
   world.spawns.blue.push(
     V(-52, 60.6, 38), V(-44, 60.6, -14), V(-18, 60.6, 32), V(-15, 60.6, -52),
     V(-44, 74.6, 20), V(-30, 74.6, 52), V(-17, 78.6, -52), V(-30, 0.1, -22),
-    V(-20, 90.6, 26),
+    V(-20, 90.6, 26), V(-22, 103.4, 14),
   );
   world.spawns.red.push(
     V(52, 60.6, 38), V(44, 60.6, -14), V(18, 60.6, 32), V(15, 60.6, -52),
     V(44, 74.6, 20), V(30, 74.6, 52), V(17, 78.6, -52), V(30, 0.1, -22),
-    V(20, 90.6, 26),
+    V(20, 90.6, 26), V(22, 103.4, 14),
   );
   world.spawns.ffa.push(
     V(-18, 60.6, 32), V(18, 60.6, 32), V(-52, 60.6, 38), V(52, 60.6, 38),
     V(-44, 60.6, -14), V(44, 60.6, -14), V(-15, 60.6, -52), V(15, 60.6, -52),
     V(-44, 74.6, 20), V(44, 74.6, 20), V(-30, 74.6, 52), V(30, 74.6, 52),
     V(-17, 78.6, -52), V(17, 78.6, -52), V(-30, 0.1, -22), V(30, 0.1, -22),
-    V(-20, 90.6, 26), V(20, 90.6, 26),
+    V(-20, 90.6, 26), V(20, 90.6, 26), V(-22, 103.4, 14), V(22, 103.4, 14),
   );
 
   // Staggered lower starts feed the shrine routes without granting free loot.
@@ -16093,108 +15644,99 @@ function buildOlympusMons(scene) {
   const basinLoop=[[-149,-110],[-149,-90],[-134,-60],[-134,-20],[-134,20],[-134,60],[-134,100],[-140,130],[-104,134],[-60,134],[-20,134],[0,134],[20,134],[60,134],[104,134],[130,120],[134,100],[134,60],[134,20],[134,-20],[134,-60],[134,-100],[146,-124],[146,-140],[126,-140],[104,-134],[60,-134],[20,-144],[0,-144],[-20,-144],[-60,-134],[-104,-134],[-140,-126]];
   for(let i=0;i<basinLoop.length;i++) {const [x,z]=basinLoop[i],next=basinLoop[(i+1)%basinLoop.length];wp(world,x,0,z);world.manualLinks.push([x,0,z,next[0],0,next[1]]);}
   world.environmentBasinRoute = basinLoop.map(([x,z])=>[x,0,z]);
+  wp(world,-110,0,-38);
+  wp(world,-66,60.5,-38);
+  wp(world,-30,60.5,64);
+  wp(world,34,60.5,-64);
+  wp(world,34,60.5,-40);
+  wp(world,34,60.5,-27);
+  wp(world,17,60.5,-27);
+  world.manualLinks.push([-89,0,-38,-110,0,-38],[-84,60.5,-38,-66,60.5,-38],
+    [-110,0,-38,-134,0,-20],[-30,60.5,84,-30,60.5,64],
+    [34,60.5,-84,34,60.5,-64],[34,60.5,-64,34,60.5,-40]);
   // The two quiet cliff climbs meet the outer loop through their clear gullies.
   for(const [x,z,endZ,loopX] of [[-30,89,134,-20],[34,-89,-134,20]]) {
     wp(world,x,0,(z+endZ)/2);
     world.manualLinks.push([x,0,z,x,0,(z+endZ)/2],[x,0,(z+endZ)/2,loopX,0,endZ]);
   }
   world.manualLinks.push(
-    [-120, 0, 20, -100, 26, 28], [-96, 26, 28, -62, 60.5, 38],
-    [120, 0, 20, 100, 26, 28], [96, 26, 28, 62, 60.5, 38],
-    [0, 0, 120, 0, 26, 100], [0, 26, 96, 36, 60.5, 60],
     [36, 60.5, 60, 0, 60.5, 60],
-    [134, 0, 104, 113, 18, 94], [109, 18, 92, 102, 34, 80],
-    [104, 34, 78, 100, 50, 65], [102, 50, 63, 96, 72, 54],
-    [113, 18, 94, 109, 18, 92], [102, 34, 80, 104, 34, 78],
-    [100, 50, 65, 102, 50, 63],
+    [113, 18, 94, 109, 18, 92], [102, 34, 80, 104, 34, 79],
+    [100, 50, 65, 103, 50, 65],
     // Red cliff and floating-rock vines are genuine recovery routes, not just
     // decoration, so bots can include them in the circulation graph.
-    [-89, 0, -38, -84, 60.5, -38], [89, 0, 34, 84, 60.5, 34],
-    [-30, 0, 89, -30, 60.5, 84], [34, 0, -89, 34, 60.5, -84],
-    [104, 0, 94, 113, 18, 94],
-    [0, 0, -26, 18, 18, -8], [22, 18, -8, -8, 40, 0],
-    [-4, 40, 0, 0, 60.5, 20],
-    [-30, 0, -54, -18, 6, -44], [-18, 6, -44, 12, 13, -30],
-    [12, 13, -30, -14, 21, -12], [-14, 21, -12, 18, 18, -8],
-    [-30, 0, -4, -45, 7, -5], [30, 0, -10, 45, 7, -5],
+    [-89, 0, -38, -84, 60.5, -38, true], [89, 0, 34, 84, 60.5, 34, true],
+    [-30, 0, 89, -30, 60.5, 84, true], [34, 0, -89, 34, 60.5, -84, true],
+    [104, 0, 94, 113, 18, 94, true],
     [30, 0, -4, 30, 0, -10],
-    [0, 0, 20, 0, 7, 36],
-    [-52, 0, -5, -50, 7, -5], [52, 0, -5, 50, 7, -5],
-    [0, 0, 43, 0, 7, 41],
-    [-54, 0, 30, -52, 29, 30], [54, 0, 28, 52, 32, 28],
-    [6, 0, -12, 8, 18, -12], [30, 0, -4, 28, 18, -4],
-    [-22, 0, 4, -20, 40, 4],
-    // Explicit circulation links keep walls/floor edges from splitting the
-    // bot graph even though each route is physically walkable for players.
-    [-62, 60.5, 38, -52, 60.5, 0], [-52, 60.5, 0, -44, 60.5, 15],
-    [-44, 60.5, 15, -30, 60.5, 0], [-30, 60.5, 0, 0, 60.5, 20],
-    [62, 60.5, 38, 52, 60.5, 0], [52, 60.5, 0, 44, 60.5, 15],
-    [44, 60.5, 15, 30, 60.5, 0], [30, 60.5, 0, 0, 60.5, 20],
-    [0, 60.5, 20, -18, 60.5, 32], [0, 60.5, 20, 18, 60.5, 32],
-    [-18, 60.5, 32, 0, 60.5, 48], [18, 60.5, 32, 0, 60.5, 48],
+    // Run off the short side of each island, clear of the lava and the return pad.
+    [-45, 7, -5, -28, 0, 0, 'drop'], [45, 7, -5, 28, 0, 0, 'drop'],
+    [0, 7, 36, -5, 0, 20, 'drop'],
+    [-54, 0, 30, -52, 29, 30, true], [54, 0, 28, 52, 32, 28, true],
+    [-52, 29, 30, -29, 0, 20, 'drop'], [52, 32, 28, 29, 0, 20, 'drop'],
+    [6, 0, -12, 8, 18, -12, true], [30, 0, -4, 28, 18, -4, true],
+    [8, 18, -12, 0, 0, -22, 'drop'], [0,0,-22,0,0,-26,true], [0,0,-22,6,0,-12],
+    [28, 18, -4, 18, 18, -3], [28, 18, -4, 22, 18, -8, true],
+    [-22, 0, 4, -20, 40, 4, true],
+    [-20, 40, 8, -28, 0, 13, 'drop'],
+    [-18, 60.5, 32, -14, 60.5, 48], [18, 60.5, 32, 14, 60.5, 48],
     [0, 60.5, 48, 0, 60.5, 60],
-    [-44, 60.5, 15, -44, 74.5, 20], [44, 60.5, 15, 44, 74.5, 20],
-    [-44, 74.5, 20, -44, 74.5, -20], [44, 74.5, 20, 44, 74.5, -20],
-    [-44, 74.5, -20, 0, 74.5, -20], [44, 74.5, -20, 0, 74.5, -20],
-    [-44, 74.5, 20, -30, 74.5, 52], [44, 74.5, 20, 30, 74.5, 52],
     // Interior green ladder-vines provide unique roof changes without
     // duplicating the existing Armory and Storm Chapel exterior climbs.
     [-22, 60.5, -46, -19, 78.5, -46, true], [22, 60.5, -46, 19, 78.5, -46, true],
     [30, 74.5, 7.4, 30, 90.5, 10, true],
     // Court-facing and far-side exterior vines climb the Armory and Storm
     // Chapel walls onto their roof strips.
-    [-24, 60.5, 12, -26, 74.5, 12], [-64, 60.5, -12, -61, 74.5, -12],
-    [24, 60.5, -12, 26, 74.5, -12], [64, 60.5, 12, 61, 74.5, 12],
-    [-30, 74.5, 52, 0, 74.5, 52], [30, 74.5, 52, 0, 74.5, 52],
-    [0, 74.5, -20, -15, 78.5, -46], [0, 74.5, -20, 15, 78.5, -46],
-    [-15, 78.5, -46, 15, 78.5, -46],
+    [-24, 60.5, 12, -26, 74.5, 12, true], [-64, 60.5, -12, -61, 74.5, -12, true],
+    [24, 60.5, -12, 26, 74.5, -12, true], [64, 60.5, 12, 61, 74.5, 12, true],
     [0, 74.5, -20, -17, 74.5, -20], [-17, 74.5, -20, -17, 90.5, 10],
     [0, 74.5, -20, 17, 74.5, -20], [17, 74.5, -20, 17, 90.5, 10],
     [-17, 90.5, 10, -17, 90.5, 22], [-17, 90.5, 22, 0, 90.5, 21],
     [17, 90.5, 10, 17, 90.5, 22], [17, 90.5, 22, 0, 90.5, 21],
-    [30, 74.5, 52, 44, 74.5, 52], [44, 74.5, 52, 38, 90.5, 28],
     [-17, 90.5, 22, -8.4, 90.5, 34], [17, 90.5, 22, 8.4, 90.5, 34],
     [-8.4, 90.5, 34, 0, 90.5, 34], [8.4, 90.5, 34, 0, 90.5, 34],
     [0, 90.5, 34, 0, 90.5, 48], [0, 90.5, 48, 0, 90.5, 60],
     [0, 90.5, 60, 0, 91.1, 71], [0, 91.1, 71, -17, 91.1, 71],
     [-17, 91.1, 71, -38, 91.1, 71], [-38, 91.1, 71, -38, 91.1, 38],
     [-38, 91.1, 38, -38, 91.1, 10], [-38, 91.1, 10, -38, 91.1, -20],
-    [-38, 91.1, -20, -17, 91.1, -26], [-17, 91.1, -26, 0, 91.1, -26],
+    [-38, 91.1, -20, -38, 91.1, -26], [-38, 91.1, -26, -17, 91.1, -26],
+    [-17, 91.1, -26, 0, 91.1, -26],
     [96, 72, 54, 89, 72, 54], [89, 72, 54, 60, 74.5, 54],
-    [60, 74.5, 54, 30, 74.5, 52],
+    [60, 74.5, 54, 44, 74.5, 49],
+    [0, 0, -144, 0, 0, -124], [0, 0, -124, 0, 0, -104],
+    [0, 60.5, 20, 0, 40, 8, 'drop'], [0, 60.5, -20, 0, 40, -8, 'drop'],
     [0, 0, -104, 0, 0, -86], [0, 0, -86, 0, 0, -72],
     [0, 0, -72, 0, 0, -56], [0, 0, -56, 0, 0, -54],
-    [0, 0, -54, -30, 0, -54], [-30, 0, -54, -30, 0, -24],
-    [0, 0, -54, 30, 0, -54], [30, 0, -54, 30, 0, -24],
+    [-30, 0, -24, -30, 0, -54, true], [30, 0, -54, 30, 0, -24],
     [-30, 0, -24, 0, 0, -26], [30, 0, -24, 0, 0, -26],
     [0, 0, -26, -30, 0, -4], [0, 0, -26, 30, 0, -4],
     [0, 0, -26, 0, 0, 20],
   );
   for (const [x, y, z] of [
-    [-120, 0, 20], [-100, 26, 28], [-96, 26, 28], [-62, 60.5, 38],
-    [120, 0, 20], [100, 26, 28], [96, 26, 28], [62, 60.5, 38],
-    [0, 0, 120], [0, 26, 100], [0, 26, 96], [36, 60.5, 60], [0, 60.5, 60],
+    [-120, 0, 20], [-100, 26, 28], [-97.5, 26, 28], [-62, 60.5, 38],
+    [120, 0, 20], [100, 26, 28], [97.5, 26, 28], [62, 60.5, 38],
+    [0, 0, 120], [0, 26, 100], [0, 26, 97.5], [36, 60.5, 60], [0, 60.5, 60],
     [134, 0, 104], [113, 18, 94], [109, 18, 92], [102, 34, 80],
-    [104, 34, 78], [100, 50, 65], [102, 50, 63], [96, 72, 54],
+    [104, 34, 79], [100, 50, 65], [103, 50, 65], [96, 72, 54],
     [89, 72, 54], [60, 74.5, 54],
     [-89, 0, -38], [-84, 60.5, -38], [89, 0, 34], [84, 60.5, 34],
     [-30, 0, 89], [-30, 60.5, 84], [34, 0, -89], [34, 60.5, -84],
     [104, 0, 94],
+    [0, 40, 8], [0, 40, -8], [0, 0, -124], [-20, 40, 8], [-28, 0, 13], [0, 0, -22],
     [0, 0, -104], [0, 0, -86], [0, 0, -72], [0, 0, -56], [0, 0, -54],
     [-18, 6, -44], [12, 13, -30], [-14, 21, -12],
     [-30, 0, -54], [30, 0, -54], [-30, 0, -24], [30, 0, -24],
     [0, 0, -26], [-30, 0, -4], [30, 0, -4], [30, 0, -10], [0, 0, 20],
     [-45, 7, -5], [45, 7, -5], [0, 7, 36], [18, 18, -8], [22, 18, -8],
-    [-52, 0, -5], [-50, 7, -5], [52, 0, -5], [50, 7, -5], [0, 0, 43], [0, 7, 41],
+    [-28, 0, 0], [28, 0, 0], [-5, 0, 20],
     [-54, 0, 30], [-52, 29, 30], [54, 0, 28], [52, 32, 28],
+    [-29, 0, 20], [-48, 0, 22], [29, 0, 20], [48, 0, 22], [18, 18, -3],
     [6, 0, -12], [8, 18, -12], [30, 0, -4], [28, 18, -4],
     [-22, 0, 4], [-20, 40, 4],
     [-8, 40, 0], [-4, 40, 0], [0, 60.5, 20],
-    [-52, 60.5, 0], [-44, 60.5, 15], [-30, 60.5, 0],
-    [52, 60.5, 0], [44, 60.5, 15], [30, 60.5, 0],
+    [0, 60.5, -20], [0, 60.5, -44],
     [-18, 60.5, 32], [18, 60.5, 32], [0, 60.5, 48],
     [-44, 74.5, 20], [-44, 74.5, -20], [44, 74.5, 20], [44, 74.5, -20],
-    [-28, 60.5, 8], [-28, 74.5, 8], [28, 60.5, -8], [28, 74.5, -8],
     [-22, 60.5, -46], [-19, 78.5, -46], [22, 60.5, -46], [19, 78.5, -46],
     [30, 74.5, 7.4], [30, 90.5, 10],
     [-24, 60.5, 12], [-26, 74.5, 12], [-64, 60.5, -12], [-61, 74.5, -12],
@@ -16203,10 +15745,10 @@ function buildOlympusMons(scene) {
     [-15, 78.5, -46], [15, 78.5, -46], [0, 74.5, -20],
     [-17, 74.5, -20], [-17, 90.5, 10], [17, 74.5, -20], [17, 90.5, 10],
     [0, 90.5, 21], [-38, 91.1, 28], [38, 90.5, 28],
-    [0, 74.5, 52], [44, 74.5, 52], [0, 90.5, 34],
+    [0, 90.5, 34],
     [0, 90.5, 48], [0, 90.5, 60], [0, 91.1, 71], [-17, 91.1, 71],
     [-38, 91.1, 71], [-38, 91.1, 38], [-38, 91.1, 10], [-38, 91.1, -20],
-    [-17, 91.1, -26], [0, 91.1, -26],
+    [-38, 91.1, -26], [-17, 91.1, -26], [0, 91.1, -26],
   ]) wp(world, x, y, z);
 
   world.setVisualQuality = tier => {
@@ -16231,6 +15773,35 @@ function buildOlympusMons(scene) {
   world.setVisualQuality('high');
 
   for (const side of [-1,1]) {
+    // Approach the wings through the doors, then follow each stair to its landing.
+    for (const [x,y,z] of [
+      [66,60.5,0],[66,60.5,32],[44,60.5,0],[44,60.5,15],[30,60.5,0],
+      [44,60.5,-19],[54,60.5,-19],[54,74.5,20],[44,74.5,49],[44,74.5,52],
+      [14,60.5,48],[14,60.5,19],[14,60.5,0],[14,60.5,-20],[15,60.5,-44],
+      [15,78.5,-30],[17,74.5,-22],[30,74.5,49],[5,74.5,49],
+      [38,74.5,-20],[38,74.5,20],[61,74.5,20],
+    ]) wp(world,x*side,y,z);
+    world.manualLinks.push(
+      [44*side,60.5,-19,54*side,60.5,-19],
+      [54*side,60.5,-19,54*side,74.5,20],
+      [54*side,74.5,20,44*side,74.5,20],
+      [61*side,74.5,20,54*side,74.5,20],
+      [61*side,74.5,20,61*side,74.5,12*side],
+      [38*side,74.5,-20,38*side,74.5,20],
+      [38*side,74.5,20,44*side,74.5,20],
+      [38*side,74.5,-20,44*side,74.5,-20],
+      [44*side,74.5,20,44*side,74.5,49],
+      [44*side,74.5,49,44*side,74.5,52],
+      [44*side,74.5,49,30*side,74.5,49],
+      [30*side,74.5,49,30*side,74.5,52],
+      [30*side,74.5,49,5*side,74.5,49],
+      [5*side,74.5,49,0,74.5,52],
+      [15*side,78.5,-30,17*side,74.5,-22],
+      [15*side,78.5,-30,15*side,78.5,-46],
+      [17*side,74.5,-22,17*side,74.5,-20],
+      [17*side,74.5,-20,44*side,74.5,-20],
+      [14*side,60.5,-20,14*side,60.5,19],
+    );
     wp(world,17*side,90.5,22);
     wp(world,8.4*side,90.5,34);
     wp(world,26*side,90.5,24.7);
@@ -16239,18 +15810,26 @@ function buildOlympusMons(scene) {
       [26*side,90.5,24.7,33.5*side,90.5,24.7],
       [33.5*side,90.5,24.7,38*side,side<0?91.1:90.5,28]);
   }
-  // Eye-height visibility crosses the new opening, but a walking route cannot.
-  // Restrict the upper hall to the explicit links around its light court.
-  for(const node of world.waypoints) if(Math.abs(node.pos.y-90.5)<.1 && Math.abs(node.pos.x)<32 && node.pos.z>=8 && node.pos.z<=40) node.manualLinksOnly=true;
-  world.manualLinks.push([30,90.5,10,17,90.5,10]);
+  wp(world,27,90.5,12.6);
+  wp(world,17,90.5,12.6);
+  for(const node of world.waypoints) {
+    const {x,y,z}=node.pos;
+    if(y===0 && z===-22 && x===0)node.manualLinksOnly=true;
+    if(y===90.5 && Math.abs(x)<32 && z>=8 && z<=40)node.manualLinksOnly=true;
+    if((y===74.5 && x===60 && z===54) || (y===60.5 && Math.abs(x)===54 && z===-19)
+      || (y===18 && x===28 && z===-4))node.manualLinksOnly=true;
+  }
+  world.manualLinks.push([30,90.5,10,27,90.5,12.6],[27,90.5,12.6,17,90.5,12.6],
+    [17,90.5,12.6,17,90.5,10],[17,90.5,12.6,17,90.5,22]);
   // Ground loot and basin navigation sit on the same new talus triangles.
   for(const node of world.waypoints) if(node.pos.y<.5 && Math.max(Math.abs(node.pos.x),Math.abs(node.pos.z))>88) node.pos.y=olympusTalusY(world,node.pos.x,node.pos.z);
   for(const item of world.pickups) if(item.pos.y<1 && Math.max(Math.abs(item.pos.x),Math.abs(item.pos.z))>88) item.pos.y=olympusTalusY(world,item.pos.x,item.pos.z)+.2;
   addOlympusArchitecture(scene,world);
-  flushOlympusColumns(scene, world);
+  const channels=basaltCrags(scene,world,triangleMeshColliderFromMesh);
+  const surfaces=olympusPalace(scene,world,triangleMeshColliderFromMesh,wp,pk);
   buildMeteorSurfaceIndex(world);
-  mergeStatic(scene, world);
-  olympusFire(scene,world);
+  mergeStatic(scene,world,surfaces);
+  olympusFire(scene,world,channels);
   return world;
 }
 
@@ -20789,7 +20368,7 @@ export const MAPS = [
     thumb: 'linear-gradient(135deg,#41198a,#ff328d 60%,#ffb32b)',
     build: scene => buildPinball(scene, { newWorld, triangleMeshColliderFromMesh, baseLighting, addBox, addRamp, mergeStatic, wp, pk, aiTex }) },
   { id: 'orrery', name: 'THE ORRERY', emoji: '⚙️',
-    desc: 'A clockwork observatory in the eye of a storm. Fight through vaulted galleries and a star archive, then ride the turning celestial deck between upper sanctuaries.',
+    desc: 'Ride the gears of a clockwork factory. Launch onto the rotating bridge or grind the south rails to board a zeppelin.',
     thumb: 'linear-gradient(135deg,#0a2536,#427b79 52%,#d2b56e)',
     build: scene => buildOrrery(scene,{newWorld,mat,addRamp,wp,pk,mergeStatic,triangleMeshColliderFromMesh,aiTex}) },
   { id: 'arena', name: 'BLAST COMPLEX', emoji: '🏟️',
@@ -20832,6 +20411,6 @@ export const MAPS = [
     desc: 'A compact two-deck starship beside a colossal sun: tight maintenance tunnels, bridge rooms, a permeable air curtain, and a 45° solar arm climbing to a giant PV wing in the void.',
     thumb: 'linear-gradient(135deg,#080611,#ff5a18 48%,#ffd45a)', build: buildSolarFlare },
   { id: 'olympus', name: 'OLYMPUS MONS', emoji: '🔴', secret: true,
-    desc: 'A Greco-futurist cliff-temple on Mars: stepped golden palaces, Olympian statues, an ornate Aether Crown, connected roof arenas, a mountain-sized Hades cavern, and waterfall caves.',
+    desc: 'The championship palace rises above a Martian caldera. Climb from the lava lakes of Hades past the throne of the gods to claim the Thunderbolt.',
     thumb: 'linear-gradient(135deg,#351a24,#c75b36)', build: buildOlympusMons },
 ];

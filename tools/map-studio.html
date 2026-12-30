@@ -85,6 +85,7 @@
       import { OrbitControls } from "three/addons/controls/OrbitControls.js";
       import { MAPS, buildAtrium, texturesReady } from "/src/maps.js";
       import { triangleMeshSurfaceY, pointHitsWorld } from "/src/engine.js";
+      import { createGrindPass } from "/src/grind-visual.js";
       import { auditEnvironment } from "/tools/map-audit.js";
       const renderer = new THREE.WebGLRenderer({ antialias: true });
       renderer.setPixelRatio(1);
@@ -105,14 +106,17 @@
         atrium: {Overview: [[70,60,85],[0,8,0]], Arrival: [[0,2.2,43],[0,10,-35]], Fountain: [[19,2.2,9],[0,12,-28]], Gates: [[-12,2.2,0],[-31,12,-12]], Skylight: [[0,2.2,20],[0,32,-15]], Cabinets: [[-23,2.2,3],[-29,1.8,0]]},
         tidebreaker: {Overview: [[80,44,80],[0,0,0]], Ocean: [[120,20,40],[145,0,-55]]},
         orrery: {
-          Overview: [[91,58,93],[0,16,0]],
-          Arrival: [[5,2.2,52],[0,28,0]],
-          Sanctuary: [[-6,2.2,-12],[2,25,7]],
-          Archive: [[-6,2.3,-47],[8,3.3,-55]],
-          Engine: [[-46,2.5,-11],[-55,3,5]],
+          Overview: [[54,67,-91],[0,17,-1]],
+          Arrival: [[0,13,-43],[0,24,-3]],
+          Drive: [[-42,12,-24],[-21,1,-17]],
+          Shipyard: [[-39.5,13.8,41],[-10.5,14.4,72]],
+          Gangway: [[0,11.65,49],[0,16,79]],
+          Sanctuary: [[-4,11.6,-11],[2,15,7]],
+          Archive: [[3,1.6,-45],[5,4,-59]],
+          Engine: [[-45,1.65,-4],[-58,4,-2]],
           Crossing: [[45,12.3,4],[0,17,0]],
-          Balcony: [[12.7,12.1,6],[0,36,0]],
-          Underside: [[73,-13,57],[0,16,0]],
+          Balcony: [[-18,25,-25],[0,19,0]],
+          Underside: [[-31,-13,38],[5,7,8]],
         },
         asteroids: {
           Overview: [
@@ -279,36 +283,22 @@
           ],
         },
         olympus: {
-          Guardian: [[-20,82,-60],[-14,82,-52]],
+          Overview: [[-44,113,-57],[5,97,35]],
+          Guardian: [[0,63,-143],[1,60,-54]],
+          Throne: [[-10,68,16],[0,73.5,40]],
+          Victory: [[-15,106,1],[0,111,28]],
+          Spring: [[0,93.2,59],[0,96,80]],
+          Armory: [[-47.25,62.2,-14],[-39.8,65.8,5]],
+          Chapel: [[47.5,62.2,-14],[40,66,5]],
+          Cerberus: [[0,22,31],[0,25,61]],
           Hermes: [[-12,64,51],[-18,64,43.5]],
-          Lava: [
-            [153, 3, 94],
-            [270, -1, 94],
-          ],
-          Vines: [
-            [7, 77, 6],
-            [24, 71, -12],
-          ],
-          Overview: [
-            [190, 145, 205],
-            [0, 51, 0],
-          ],
-          Court: [
-            [16, 63, 25],
-            [0, 81, -9],
-          ],
-          LightCourt: [
-            [0, 93, 26],
-            [0, 79, 8],
-          ],
-          Hades: [
-            [25, 4, 18],
-            [0, 20, -33],
-          ],
-          Mountain: [
-            [134, 9, 112],
-            [0, 52, 0],
-          ],
+          Lava: [[-118,43,-33],[-40,60,-10]],
+          Vines: [[7,77,6],[24,71,-12]],
+          Court: [[17,80.2,-51],[0,97,24]],
+          LightCourt: [[3,98,23],[-2,85,-23]],
+          Chasm: [[0,62.2,-13],[0,65,35]],
+          Hades: [[0,16,42],[0,14,-25]],
+          Mountain: [[-122,78,-72],[-37,71,-45]],
         },
         reef: {
           Crab: [[42,-34.5,-52],[40,-35.8,-49]],
@@ -358,6 +348,7 @@
         document.querySelector("#map").value = id;
         scene = new THREE.Scene();
         world = id === "atrium" ? buildAtrium(scene) : MAPS.find((m) => m.id === id).build(scene);
+        createGrindPass(scene, world)?.([]);
         mapId = id;
         renderer.toneMappingExposure = world.toneMappingExposure || 1;
         document.querySelector("#views").replaceChildren(
@@ -400,7 +391,11 @@
         };
       }
       document.querySelector("#map").onchange = (e) => load(e.target.value);
-      await load(new URLSearchParams(location.search).get("map") || "canopy");
+      const params = new URLSearchParams(location.search);
+      await load(params.get("map") || "canopy");
+      const initialView = params.get("view");
+      if (initialView && Object.hasOwn(views[mapId], initialView)) view(initialView);
+      if (params.get("motion") === "1") document.querySelector("#motion").click();
       renderer.setAnimationLoop(() => {
         const now = performance.now(),
           dt = Math.min((now - last) / 1000, 0.05);

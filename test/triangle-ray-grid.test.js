@@ -41,6 +41,19 @@ test("vertical rays visit only their XZ column", () => {
   );
 });
 
+test("a ray entering the Olympus stair vault keeps the face at x = -10", () => {
+  const face = { id: "stair" };
+  const vault = {
+    min: v(-32, 89.51, 40.035), max: v(-10, 102.29, 46.965),
+    triangleCellSize: 2,
+    triangleCells: new Map([["-5,21", [face]]]),
+  };
+  const origin = v(9.580537701956928, 112.5616531158964, 19.57869537110844);
+  const direction = v(-0.528358486432774, -0.5861733085463988, 0.614197168800245);
+  assert.deepEqual(rayTriangleCandidates(vault, origin, direction), [face]);
+  assert.deepEqual(rayTriangleCandidates(vault, origin, direction, 37), []);
+});
+
 test("ray cell traversal handles negative directions and finite ranges", () => {
   const hits = rayTriangleCandidates(grid(), v(7, 0, 1), v(-1, 0, 0), 8);
   assert.deepEqual(

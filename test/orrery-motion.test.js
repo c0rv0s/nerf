@@ -5,6 +5,8 @@ import {
   orreryRideDelta,
   onOrreryDeck,
   orreryCrossing,
+  pinionAngle,
+  carryPinionRider,
   ORRERY_PERIOD,
 } from "../src/orrery-motion.js";
 test("a bridge run needs clearance and enough of the correct docking window", () => {
@@ -73,5 +75,40 @@ test("Orrery rider transport gives the same landing at different frame rates", (
     }
     assert.ok(Math.abs(x) < 1e-9);
     assert.ok(Math.abs(z - 27) < 1e-9);
+  }
+});
+
+test("meshed gears carry opposite ways through the indexing cycle at any frame rate", () => {
+  const wheel={x:25,z:0,cos:1,sin:0,direction:1};
+  for(const hz of [30,60,120]) for(const sign of [1,-1]){
+    const rider={pos:{x:28,y:0,z:0},grounded:true};
+    wheel.direction=sign;
+    const begin=ORRERY_PERIOD-4;
+    let last=pinionAngle(begin,orreryPose(begin));
+    for(let i=1;i<=18*hz;i++){
+      const t=begin+i/hz;
+      const next=pinionAngle(t,orreryPose(t));
+      const delta=orreryRideDelta(last,next);
+      assert.ok(delta>0 && delta<.86/hz);
+      carryPinionRider(rider,[wheel],delta);
+      if(i===4*hz)assert.ok(sign*rider.pos.z>0);
+      last=next;
+    }
+    const expected=sign*2*(orreryPose(begin+18).angle-orreryPose(begin).angle);
+    assert.ok(Math.abs(rider.pos.x-25-3*Math.cos(expected))<1e-9);
+    assert.ok(Math.abs(rider.pos.z-3*Math.sin(expected))<1e-9);
+  }
+});
+
+test("pinions leave jumpers, skaters and the fixed transfer plates alone", () => {
+  const wheel={x:25,z:0,cos:1,sin:0,direction:1};
+  for(const opts of [
+    {grounded:false},{vel:{y:1}},{grind:{}},{pos:{x:26,y:10,z:0}},
+    {pos:{x:30,y:.06,z:0}},{pos:{x:32,y:0,z:0}},
+  ]){
+    const rider={pos:{x:28,y:0,z:0},grounded:true,...opts};
+    const before={...rider.pos};
+    carryPinionRider(rider,[wheel],.03);
+    assert.deepEqual(rider.pos,before);
   }
 });

@@ -55,3 +55,23 @@ export function onOrreryDeck(position, angle, grounded, verticalVelocity = 0) {
       (Math.abs(x) > 30.8 && Math.abs(x) < 42.9))
   );
 }
+
+// The lower drive coasts at one revolution per docking interval.
+// The indexing clutch adds a half turn each time the bridge changes axes.
+export function pinionAngle(time, pose) {
+  return time * (2*Math.PI/ORRERY_QUARTER) + 2*pose.angle;
+}
+
+export function carryPinionRider(ch, wheels, delta) {
+  if (!ch.grounded || ch.vel?.y > .1 || ch.grind || Math.abs(ch.pos.y) > .09) return;
+  for(const wheel of wheels) {
+    const dx=ch.pos.x-wheel.x, dz=ch.pos.z-wheel.z;
+    if(dx*dx+dz*dz>5.98*5.98)continue;
+    // The fixed thresholds between teeth are flush, safe stepping stones.
+    if(Math.abs(dx*wheel.cos+dz*wheel.sin)>4.85 && Math.abs(dz*wheel.cos-dx*wheel.sin)<2.6)return;
+    const c=Math.cos(delta), s=wheel.direction*Math.sin(delta);
+    ch.pos.x=wheel.x+dx*c-dz*s;
+    ch.pos.z=wheel.z+dx*s+dz*c;
+    return;
+  }
+}

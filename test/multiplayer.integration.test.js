@@ -150,6 +150,8 @@ test('Red Rock Range measures 500 by 400 metres', () => {
 for (const [mapId, fromX, fromZ, x, z] of [
   ['oldwest', 999, 999, 250, 200],
   ['olympus', 999, 999, 430, 430],
+  ['orrery', 0, 79, 0, 79], // Flagship helm
+  ['orrery', 999, 999, 65, 90],
   ['arena', -74, -5, -74, -5],
   ['arena', 999, -999, 80, -62],
 ]) {

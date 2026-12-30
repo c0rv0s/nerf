@@ -94,7 +94,7 @@ export const SHARED_STARTS = {
 
 export const LOBBY_MAPS = [
   { id: 'pinball', name: 'PINBALL PANIC', bounds: 41, spawns: PINBALL_STARTS },
-  { id: 'orrery', name: 'THE ORRERY', bounds: 65, spawns: SHARED_STARTS.orrery },
+  { id: 'orrery', name: 'THE ORRERY', bounds: { x: 65, z: 90 }, spawns: SHARED_STARTS.orrery },
   { id: 'arena', name: 'BLAST COMPLEX', bounds: { x: 80, z: 62 }, spawns: SHARED_STARTS.arena },
   { id: 'fortress', name: 'FORTRESS FALLS', bounds: { x: 115, z: 82 }, spawns: SHARED_STARTS.fortress },
   { id: 'oldwest', name: 'RED ROCK RANGE', bounds: { x: RED_ROCK_RANGE_BOUNDS.halfX, z: RED_ROCK_RANGE_BOUNDS.halfZ }, spawns: SHARED_STARTS.oldwest },

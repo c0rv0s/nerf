@@ -23,7 +23,7 @@ const openings = {
   tidebreaker: [-12, 34, -.08],
   reef: [0, -80, -.09],
   solar: [82, -2, .17],
-  olympus: [17, -52, .155],
+  olympus: [17, -52, .237],
 };
 
 export function openingView(id, starts) {

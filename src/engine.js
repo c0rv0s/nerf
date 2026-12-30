@@ -1511,11 +1511,17 @@ const _routeSample = new THREE.Vector3();
 // pass over a low wall or skim a doorway corner that a character capsule will
 // run straight into. Sample three slightly inset capsule spheres along a route
 // so maps with dense geometry can opt into bot-sized waypoint clearance.
-export function hasRouteClearance(a, b, world, radius = 0.35) {
+export function hasRouteClearance(a, b, world, radius = 0.35, requireFloor = false) {
   const dist = a.distanceTo(b);
   const steps = Math.ceil(dist / 0.75);
   for (let i = 1; i < steps; i++) {
     _routeSample.lerpVectors(a, b, i / steps);
+    // A clear chord between galleries can pass over open air.
+    if (requireFloor) {
+      _routeSample.y -= .14;
+      if (!pointHitsWorld(_routeSample, .23, world)) return false;
+      _routeSample.y += .14;
+    }
     for (const y of [0.55, 0.95, 1.35]) {
       _routeSample.y += y;
       const blocked = pointHitsWorld(_routeSample, radius, world, true);
@@ -1564,6 +1570,7 @@ export function buildWaypointGraph(world) {
   for (const wp of wps) {
     wp.links = [];
     wp.drops?.clear();
+    if (wp.launch != null) delete wp.launch;
   }
   for (let i = 0; i < wps.length; i++) {
     for (let j = i + 1; j < wps.length; j++) {
@@ -1578,7 +1585,7 @@ export function buildWaypointGraph(world) {
       eye.copy(a).y += 1.2; eye2.copy(b).y += 1.2;
       if (!clearBetween(eye, eye2, world, 1.2)) continue;
       if (world.waypointLinkClearance &&
-          !hasRouteClearance(a, b, world, world.waypointLinkClearance)) continue;
+          !hasRouteClearance(a, b, world, world.waypointLinkClearance, world.waypointRequireFloor)) continue;
       wps[i].links.push(j); wps[j].links.push(i);
     }
   }
@@ -1590,6 +1597,7 @@ export function buildWaypointGraph(world) {
       if (a === b) continue;
       if (!wps[a].links.includes(b)) wps[a].links.push(b);
       if (oneWay==='drop') (wps[a].drops ||= new Set()).add(b);
+      if (oneWay==='launch') wps[a].launch = b;
       if (!oneWay && !wps[b].links.includes(a)) wps[b].links.push(a);
     }
   }

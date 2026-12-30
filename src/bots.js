@@ -955,7 +955,10 @@ export class Bot {
       const from = this.path[this.pathIdx], to = this.path[this.pathIdx+1];
       const link = flatD<2.2 && this.world.skateLinks?.find(l=>l.nodes.includes(from) && l.nodes.includes(to));
       const drop = this.world.waypoints[from].drops?.has(to);
-      if(drop && this.grounded && flatD<1.12 && Math.abs(wpTarget.y-this.pos.y)<.6) {
+      // Keep aiming at a narrow pad until it actually launches us.
+      if(to!=null && this.world.waypoints[from].launch===to) {
+        if(this._canalLaunch && this.vel.y>0 && flatD<2.6) this.pathIdx++;
+      } else if(drop && this.grounded && flatD<1.12 && Math.abs(wpTarget.y-this.pos.y)<.6) {
         this._directGoal = this._dropGoal = this.world.waypoints[to].pos;
         this._directTime = this.pos.distanceTo(this._dropGoal)/speed+.4;
         this.pathIdx++;
@@ -1160,7 +1163,7 @@ export class Bot {
         const away = this._waterAvoidVector(hazardX, hazardZ);
         moveX = away.x;
         moveZ = away.z;
-        if (this.grounded && !this._isOpenOceanAt(hazardX, hazardZ)) {
+        if (this.grounded && !this._isOpenWaterAt(hazardX, hazardZ, true)) {
           this.vel.y = Math.max(this.vel.y, this.world.jumpVel * 0.35);
         }
       } else if (this.grounded && !vine && (!water || wading) &&
@@ -1545,21 +1548,15 @@ export class Bot {
     return false;
   }
 
-  _isOpenWaterAt(x, z) {
-    for (const zone of this.world.waterZones || []) {
-      if (!pointInZoneXZ(zone, x, z)) continue;
-      if (this._hasDrySupportOverWater(x, z, zone.surfaceY)) continue;
-      return true;
-    }
-    return false;
+  _openWater(zone, x, z) {
+    // An overhead aqueduct is harmless to the floors below it.
+    if (this.pos.y + this.height < zone.bottomY) return false;
+    return pointInZoneXZ(zone, x, z) && !this._hasDrySupportOverWater(x, z, zone.surfaceY);
   }
 
-  _isOpenOceanAt(x, z) {
+  _isOpenWaterAt(x, z, oceanOnly = false) {
     for (const zone of this.world.waterZones || []) {
-      if (!zone.openOcean) continue;
-      if (!pointInZoneXZ(zone, x, z)) continue;
-      if (this._hasDrySupportOverWater(x, z, zone.surfaceY)) continue;
-      return true;
+      if ((!oceanOnly || zone.openOcean) && this._openWater(zone, x, z)) return true;
     }
     return false;
   }
@@ -1722,8 +1719,7 @@ export class Bot {
   _waterAvoidVector(x, z) {
     let ax = 0, az = 0;
     for (const zone of this.world.waterZones || []) {
-      if (!pointInZoneXZ(zone, x, z)) continue;
-      if (this._hasDrySupportOverWater(x, z, zone.surfaceY)) continue;
+      if (!this._openWater(zone, x, z)) continue;
       if (zone.openOcean) {
         // Ocean AABB walls are hundreds of meters out — steering toward them
         // walks bots off the platform. Retreat toward current footing / center.
