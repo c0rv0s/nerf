@@ -5,7 +5,6 @@ import { createServer, connect } from 'node:net';
 import { once } from 'node:events';
 import { mkdir } from 'node:fs/promises';
 import { LOBBY_MAPS, mapPlayerLimit } from '../src/map-rules.js';
-import { ARENA_THEMES } from '../src/soundtrack.js';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = new URL(process.env.NERF_TEST_URL || 'http://127.0.0.1:3000');
 assert.ok(['localhost', '127.0.0.1'].includes(base.hostname));
@@ -181,12 +180,6 @@ try {
   assert.deepEqual(direct.map(m => m.roster), [limit,limit], 'host and guest roster');
   const fallback = await open('Zip', room, true);
   await ready(fallback);
-  if (ARENA_THEMES[arena]) {
-    for (const client of [host, guest, fallback]) {
-      await client.waitForFunction(title => tracktitle.textContent === title &&
-        soundtrack.currentTime > .1 && !soundtrack.error, ARENA_THEMES[arena].title);
-    }
-  }
   await wait(fallback, () => traffic.frames > 25 && __mp().characters.filter(c => c.human).length === 3);
   assert.equal((await stats(fallback)).network, 'ws');
   assert.ok(await fallback.evaluate(() => traffic.frames > 5 * traffic.fullFrames));

@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { statSync } from 'node:fs';
 import test from 'node:test';
-import { LOBBY_MAPS } from '../src/map-rules.js';
-import { ARENA_THEMES, createMusicRotation, SHARED_MUSIC } from '../src/soundtrack.js';
+import { createMusicRotation, SHARED_MUSIC } from '../src/soundtrack.js';
 
 function history(t, initial = null, blocked = false) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -22,7 +21,7 @@ function history(t, initial = null, blocked = false) {
 }
 
 test('soundtrack entries have distinct files, titles and measured mix levels', () => {
-  const tracks = [...SHARED_MUSIC, ...Object.values(ARENA_THEMES)];
+  const tracks = SHARED_MUSIC;
   assert.equal(new Set(tracks.map(t => t.title)).size, tracks.length);
   assert.equal(new Set(tracks.map(t => t.src)).size, tracks.length);
   for (const { src, lufs } of tracks) {
@@ -31,34 +30,19 @@ test('soundtrack entries have distinct files, titles and measured mix levels', (
   }
 });
 
-test('each theme opens only its own arena and leaves the shared shuffle intact', t => {
-  history(t);
-  const expected = {
-    powderkeg: 'Lift Ticket', oldwest: 'Sundown Stampede', afterhours: 'Escalator Funk',
-    orrery: 'Ratchet Riot', olympus: 'Caldera Crown',
-  };
-  const rotation = createMusicRotation();
-  for (const { id } of LOBBY_MAPS) {
-    const next = rotation.peek(true);
-    const opener = rotation.peek(true, id);
-    assert.equal(rotation.take(true, id), opener);
-    if (expected[id]) {
-      assert.equal(opener.title, expected[id]);
-      assert.equal(rotation.take(true, id), opener);
-      assert.equal(rotation.take(true), next);
-    } else {
-      assert.equal(opener, next);
-    }
-    assert.ok(SHARED_MUSIC.includes(next));
-    assert.ok(SHARED_MUSIC.includes(rotation.take(true)));
-  }
+test('removing tracks preserves play history for the remaining songs', t => {
+  const [first, next] = SHARED_MUSIC;
+  const saved = history(t, JSON.stringify([first.src, './music/retired.mp3']));
+  const rotation = createMusicRotation(() => 0);
+  assert.equal(rotation.take(true), next);
+  assert.deepEqual(JSON.parse(saved.get('nerf-arena-music-history')), [first.src, next.src]);
 });
 
 test('any shared track can open an arena and reloads preserve the rotation', t => {
   history(t);
   SHARED_MUSIC.forEach((track, i) => {
     const rotation = createMusicRotation(() => (i + .5) / SHARED_MUSIC.length);
-    assert.equal(rotation.peek(true, 'pinball'), track);
+    assert.equal(rotation.peek(true), track);
   });
   const take = () => createMusicRotation(() => 0).take(true);
   const first = SHARED_MUSIC.map(take);
@@ -73,7 +57,7 @@ test('preloading and offline fallback leave the next online track queued', t => 
   const queue = createMusicRotation();
   const next = queue.peek(true);
   assert.equal(queue.take(false).src, './music/track1.mp3');
-  assert.equal(queue.peek(false, 'afterhours'), SHARED_MUSIC[0]);
+  assert.equal(queue.peek(false), SHARED_MUSIC[0]);
   assert.equal(queue.peek(true), next);
   assert.equal(saved.size, 0);
   assert.equal(queue.take(true), next);

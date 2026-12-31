@@ -1,6 +1,6 @@
 // Check the live audio graph in a disposable Chrome profile.
 import { enterPortal } from './atrium.mjs';
-import { ARENA_THEMES, SHARED_MUSIC } from '../src/soundtrack.js';
+import { SHARED_MUSIC } from '../src/soundtrack.js';
 import assert from 'node:assert/strict';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const url = new URL(process.env.NERF_TEST_URL || 'http://127.0.0.1:3000');
@@ -88,15 +88,15 @@ try {
     await finishTrack(name);
   }
   console.log('Shared music rotation and reshuffle OK', [...played].join(' → '));
-  for (const [arena, theme] of Object.entries(ARENA_THEMES)) {
+  const openers = new Set([await page.textContent('#tracktitle')]);
+  for (const arena of ['powderkeg', 'oldwest', 'afterhours', 'orrery', 'olympus']) {
     await page.evaluate(id => __start(id, 'ffa'), arena);
-    await page.waitForFunction(title => tracktitle.textContent === title && !soundtrack.paused &&
-      soundtrack.currentTime > .25 && peak() > .01, theme.title);
-    assert.equal(await page.evaluate(() => soundtrack.currentSrc), new URL(theme.src, url).href);
-    await finishTrack(theme.title);
-    const next = await page.textContent('#tracktitle');
-    assert.ok(played.has(next), 'Expected shared music after ' + theme.title);
-    console.log(arena, theme.title, '→', next);
+    await page.waitForFunction(id => __audio().arena === id && !soundtrack.paused &&
+      soundtrack.currentTime > .25 && peak() > .01, arena);
+    const title = await page.textContent('#tracktitle');
+    assert.ok(played.has(title) && !openers.has(title), arena + ' broke the shuffle: ' + title);
+    openers.add(title);
+    console.log(arena, title);
   }
   await page.evaluate(() => document.exitPointerLock());
   await page.click('#pauseprefs');

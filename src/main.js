@@ -220,10 +220,10 @@ function loadTrack(track) {
   try { musicEl.currentTime = 0; } catch { /* metadata may not be ready yet */ }
 }
 
-function playNextTrack(openingArena) {
+function playNextTrack() {
   clearMusicRecovery();
   musicRecoveryAttempts = 0;
-  loadTrack(soundtrack.take(navigator.onLine, openingArena));
+  loadTrack(soundtrack.take(navigator.onLine));
   musicShouldPlay = true;
   updateTrackTitle();
   syncMusicLevel();
@@ -247,7 +247,7 @@ function unlockMusic() {
 }
 
 function musicPlay() {
-  if (!musicShouldPlay) return playNextTrack(G?.mapDef?.id);
+  if (!musicShouldPlay) return playNextTrack();
   syncMusicLevel();
   tryMusicPlay();
 }
@@ -1592,7 +1592,7 @@ async function startMatchProgressively(mapDef, mode, loadingToken, network = nul
   const freshMusic = network?.freshMusic !== false || !musicShouldPlay || G?.mapDef?.id !== mapDef.id;
   if (freshMusic) {
     musicStop();
-    loadTrack(soundtrack.peek(navigator.onLine, mapDef.id));
+    loadTrack(soundtrack.peek(navigator.onLine));
   }
   const stage = async (progress, title) => {
     if (!setMapLoadingProgress(progress, title, loadingToken)) return false;
@@ -1839,7 +1839,7 @@ async function startMatchProgressively(mapDef, mode, loadingToken, network = nul
   setStyle(clickcatch, 'display', gameplayOverlayDisplay());
   renderFrame();
   requestPointerLock();
-  if (freshMusic) playNextTrack(mapDef.id);
+  if (freshMusic) playNextTrack();
   else musicPlay();
   G.lastT = performance.now();
   startGameLoop();

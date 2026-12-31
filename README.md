@@ -194,9 +194,8 @@ Mouse look follows your system pointer settings. Mouse and touch sensitivity
 save separately from 10% to 300%.
 Settings saves separate levels for Master, Effects, Announcer and Music.
 
-Powder Keg, Red Rock Range, After Hours, the Orrery and Olympus Mons
-each open with an exclusive theme. Online play shuffles eleven shared tracks
-between themes and remembers the rotation across visits.
+Online play shuffles the same ten tracks across all arenas and remembers
+the rotation across visits.
 
 ## Offline play
 
